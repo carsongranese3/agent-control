@@ -1,0 +1,18 @@
+MY THOUGHTS: AGENT CONTROL
+==========================
+An app that always runs in the background on my Mac, where I control how my agents code different projects.
+
+ok so the general idea is a central area where I can see/control/add my agent/claude chats. I really want to keep the 
+terminal look claude has so almost if you could paste it into the app exactly that would be ideal. I want a section where
+I can see/control all pluggins/skills I have made or imported. I also would love to have it somehow connected to my github.
+
+The core idea is: the ability to create claude code chats for specific projects within a single app
+- I can see all of them running at the same time (not nessarily them actually running but which ones)
+- can see which projects I have active chats for
+- can have the ability to see subagents running at the same time
+
+Future features:
+- have to ability to track tokens/time claude is working on specific sessions or projects
+- be able to search for different pluggins
+- be able to look at my .claude folder and adjust parts with an agent
+    - be able to look at my agent, teams, and skills

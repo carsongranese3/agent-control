@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest'
+import { parseDecisions, parseNext } from '../../src/main/docs'
+
+describe('parseNext', () => {
+  it('reads the first line after Next: in ## Current run', () => {
+    expect(parseNext('# P\n\n## Current run\n> note\n- **Step:** 1\n- **Next:** Ship `it`\n  more\n- **Done:** x\n')).toBe('Ship it')
+  })
+  it('is null without the section or the line', () => {
+    expect(parseNext('# P\n- **Next:** x')).toBeNull()
+    expect(parseNext('## Current run\n- **Done:** x\n## Other\n- **Next:** y')).toBeNull()
+  })
+})
+
+describe('parseDecisions', () => {
+  const md = ['# Decisions', '', '- 2026-11-01 — **A.** one', '- 2026-11-02 — two', '- 2026-11-03 — three', '- no date [link](http://x)'].join('\n')
+  it('returns the last 3, newest first, markers stripped', () => {
+    expect(parseDecisions(md)).toEqual([
+      { date: null, text: 'no date link' },
+      { date: '2026-11-03', text: 'three' },
+      { date: '2026-11-02', text: 'two' }
+    ])
+  })
+  it('strips markdown from text and drops a partial first line when truncated', () => {
+    expect(parseDecisions('- 2026-11-21 — **X.** Y.')[0]).toEqual({ date: '2026-11-21', text: 'X. Y.' })
+    expect(parseDecisions('- partial\n- 2026-11-02 — ok', true)).toEqual([{ date: '2026-11-02', text: 'ok' }])
+  })
+  it('is empty for no list lines', () => expect(parseDecisions('')).toEqual([]))
+})

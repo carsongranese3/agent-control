@@ -1,0 +1,48 @@
+import { flushSync } from 'react-dom'
+import type { Chat, Decision } from '../shared/types'
+
+export const isNeeds = (c: Chat) => c.status === 'needs_you' || c.status === 'exited'
+
+export function statusLabel(c: Chat): string {
+  if (c.status === 'exited') return `Exited (code ${c.exitCode ?? '?'})`
+  if (c.status === 'working') return 'Working'
+  if (c.status === 'unknown') return 'Open'
+  if (c.needsReason === 'permission') return 'Asking permission'
+  if (c.needsReason === 'finished') return 'Finished, waiting for you'
+  return 'Waiting for input'
+}
+
+export function clock(c: Chat, now: number): string | null {
+  if (c.status === 'exited' || c.status === 'unknown') return null
+  const s = Math.max(0, Math.floor((now - c.statusSince) / 1000))
+  const h = Math.floor(s / 3600)
+  const t = h
+    ? `${h}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+    : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  return c.status === 'needs_you' ? `waiting ${t}` : t
+}
+
+export function when(d: Decision | undefined): string {
+  if (!d) return ''
+  if (!d.date) return 'decisions.md'
+  const [y, m, day] = d.date.split('-').map(Number)
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(y, m - 1, day).getTime()) / 864e5)
+  const w = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? `${days} days ago` : days >= 7 && days <= 13 ? 'last week' : d.date
+  return `decisions.md, ${w}`
+}
+
+// view-transition-name must be a valid CSS ident.
+export const vtName = (prefix: string, key: string) => `${prefix}-${key.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+
+export function go(update: () => void, focusId: string | null) {
+  const done = () => focusId && document.getElementById(focusId)?.focus()
+  // flushSync so the DOM is committed before the transition snapshots the new state.
+  const run = () => flushSync(update)
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (!document.startViewTransition || reduce) {
+    run()
+    done()
+    return
+  }
+  document.startViewTransition(run).finished.finally(done)
+}

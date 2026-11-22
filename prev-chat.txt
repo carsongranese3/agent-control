@@ -1,0 +1,30 @@
+PREVIOUS CHAT
+=============
+Paste what you and the earlier chat discussed below this line.
+
+------------------------------------------------------------
+
+I want to build my own Mac app for creating and managing Claude Code sessions across all my repos from one window. Think of it as a personal version of the Claude desktop app's session sidebar, or of tools like Clave, Canopy and CC Director.
+
+## What it should do
+- Open my main dev folder (~/dev/GitHub/) and list my repos in a sidebar.
+- Start a new Claude Code session in any repo with one click, optionally with a first prompt.
+- Show every open session in tabs or a grid and let me switch between them.
+- Show each session's state: needs me (waiting on a question, or finished), working, idle. Send a macOS notification when one needs me.
+- Reopen sessions after the app restarts (resume via `claude --resume <session-id>`).
+- Optional: start a session in its own git worktree, so two sessions in the same repo don't edit the same files.
+
+## Approach already decided
+Use the real `claude` CLI in embedded terminals. Do NOT build a custom chat UI on the Agent SDK. Running the real CLI means permission prompts, slash commands, and my skills, agents and settings in ~/.claude all work unchanged, and the app picks up Claude Code updates for free.
+- Electron or Tauri for the window (recommend one and say why)
+- xterm.js for the terminal panels, node-pty to run `claude` in each repo's folder
+- Session state from Claude Code hooks (e.g. Stop, Notification) that report back to the app, e.g. over a local socket or file
+- Past sessions from the history Claude Code already saves in ~/.claude/projects/
+
+## Context
+- macOS on Apple Silicon. Only I will use it, so code signing and notarization can wait.
+- Built-in features I already have that this app should improve on, not duplicate badly: agent view (`claude agents`, which opens by default when I run `claude`), and Claudoscope (installed; a read-only board of sessions that jumps to terminal tabs).
+- The appeal of building my own is customizing it later, e.g. tying sessions to my /feature agent-team runs.
+
+## First step
+Build the smallest version that works end to end: a repo sidebar, a "new session" button that opens a working `claude` terminal in that repo, and tabs to switch between sessions. Add status, notifications, restore and worktrees after that works. Before writing code, check current versions of the libraries with context7.

@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+// Stub `claude` for e2e (spec §7). Logs argv/cwd/chat id, echoes input lines, and runs the
+// hook commands from the --settings file (through the real hook.sh and socket) on control lines.
+const fs = require('fs')
+const { spawnSync } = require('child_process')
+const argv = process.argv.slice(2)
+fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv, cwd: process.cwd(), chatId: process.env.AGENT_CONTROL_CHAT_ID, pid: process.pid }) + '\n')
+
+const si = argv.indexOf('--settings')
+const hooks = si >= 0 ? JSON.parse(fs.readFileSync(argv[si + 1], 'utf8')).hooks : {}
+function fire(event, extra = {}) {
+  for (const g of hooks[event] || []) for (const h of g.hooks) {
+    spawnSync('/bin/sh', ['-c', h.command], { input: JSON.stringify({ hook_event_name: event, ...extra }), env: process.env, timeout: 5000 })
+  }
+}
+const cmds = {
+  ':work': () => fire('UserPromptSubmit'),
+  ':perm': () => fire('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }),
+  ':idle': () => fire('Notification', { notification_type: 'idle_prompt' }),
+  ':stop': () => fire('Stop')
+}
+console.log('stub claude ready')
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const t = line.trim()
+  if (cmds[t]) cmds[t]()
+  else if (t.startsWith(':exit')) process.exit(Number(t.split(/\s+/)[1] || 0))
+  else console.log('echo: ' + line)
+})

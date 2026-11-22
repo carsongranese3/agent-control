@@ -1,0 +1,23 @@
+appId: com.carsongranese.agentcontrol
+productName: Agent Control
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - node_modules/node-pty/**
+extraResources:
+  - from: resources
+    to: resources
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  resetAdHocDarwinSignature: true   # flipping fuses breaks the ad-hoc signature; arm64 SIGKILLs unsigned code
+mac:
+  target:
+    - target: dir
+      arch: arm64
+  identity: null   # unsigned: personal use

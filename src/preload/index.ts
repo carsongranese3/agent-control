@@ -1,0 +1,37 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { AgentControlApi } from '../shared/types'
+
+const on = <T>(channel: string, cb: (p: T) => void) => {
+  const h = (_: unknown, p: T) => cb(p)
+  ipcRenderer.on(channel, h)
+  return () => { ipcRenderer.removeListener(channel, h) }
+}
+
+// One ipc listener for all terminals; filtered per chat.
+const ptySubs = new Set<(m: { chatId: string; data: string; end: number }) => void>()
+ipcRenderer.on('pty:data', (_, m) => ptySubs.forEach((f) => f(m)))
+
+const api: AgentControlApi = {
+  refresh: () => ipcRenderer.invoke('projects:refresh'),
+  getProjectDocs: (repo: string) => ipcRenderer.invoke('projects:docs', repo),
+  startChat: (repo: string, prompt?: string) => ipcRenderer.invoke('chats:start', repo, prompt),
+  endChat: (id: string) => ipcRenderer.invoke('chats:end', id),
+  dismissChat: (id: string) => ipcRenderer.invoke('chats:dismiss', id),
+  listChats: () => ipcRenderer.invoke('chats:list'),
+  setViewedChat: (id: string | null) => ipcRenderer.send('chats:setViewed', id),
+  onChatsChanged: (cb) => on('chats:changed', cb),
+  onOpenChat: (cb) => on('chats:open', cb),
+  ptyScrollback: (id: string) => ipcRenderer.invoke('pty:scrollback', id),
+  ptyWrite: (id: string, data: string) => ipcRenderer.send('pty:write', id, data),
+  ptyResize: (id: string, cols: number, rows: number) => ipcRenderer.send('pty:resize', id, cols, rows),
+  onPtyData: (id: string, cb: (data: string, end: number) => void) => {
+    const f = (m: { chatId: string; data: string; end: number }) => { if (m.chatId === id) cb(m.data, m.end) }
+    ptySubs.add(f)
+    return () => { ptySubs.delete(f) }
+  },
+  getAppState: () => ipcRenderer.invoke('app:state'),
+  onAppStateChanged: (cb) => on('app:stateChanged', cb),
+  getOpenAtLogin: () => ipcRenderer.invoke('app:getOpenAtLogin'),
+  setOpenAtLogin: (v: boolean) => ipcRenderer.invoke('app:setOpenAtLogin', v)
+}
+contextBridge.exposeInMainWorld('agentControl', api)

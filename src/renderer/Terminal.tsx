@@ -1,0 +1,78 @@
+import { useEffect, useRef } from 'react'
+import { Terminal as XTerm } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import '@xterm/xterm/css/xterm.css'
+
+const api = window.agentControl
+
+export function Terminal({ chatId, readOnly, autoFocus }: { chatId: string; readOnly: boolean; autoFocus: boolean }) {
+  const host = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    let disposed = false
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const term = new XTerm({
+      fontFamily: '"Geist Mono Variable", "Geist Mono", ui-monospace, monospace',
+      fontSize: 13,
+      scrollback: 10000,
+      disableStdin: readOnly,
+      cursorBlink: !reduce,
+      theme: { background: '#101114', foreground: '#D6D4CE', cursor: '#D6D4CE', selectionBackground: '#3A3D46' }
+    })
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    const cleanups: Array<() => void> = []
+
+    // Catch-up per docs/api.md: queue live chunks, replay scrollback, then drop overlap by `end`.
+    let sbEnd: number | null = null
+    const queue: Array<[string, number]> = []
+    const write = (data: string, end: number) => {
+      const start = end - data.length
+      if (sbEnd === null || end <= sbEnd) return
+      term.write(start < sbEnd ? data.slice(sbEnd - start) : data)
+    }
+    cleanups.push(api.onPtyData(chatId, (d, e) => (sbEnd === null ? queue.push([d, e]) : write(d, e))))
+
+    ;(async () => {
+      await document.fonts.ready // fit needs the real glyph metrics
+      const sb = await api.ptyScrollback(chatId)
+      if (disposed || !host.current) return
+      term.open(host.current)
+      fit.fit()
+      api.ptyResize(chatId, term.cols, term.rows)
+      term.write(sb.data)
+      sbEnd = sb.end
+      queue.forEach(([d, e]) => write(d, e))
+      if (autoFocus && !readOnly) term.focus()
+    })()
+
+    // ⌘Esc is the keyboard-trap exit (WCAG 2.1.2); never reaches the pty.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === 'keydown' && e.metaKey && e.key === 'Escape') {
+        document.getElementById('chat-h1')?.focus()
+        return false
+      }
+      return true
+    })
+    const input = term.onData((d) => !readOnly && api.ptyWrite(chatId, d))
+    const size = term.onResize(({ cols, rows }) => api.ptyResize(chatId, cols, rows))
+    const ro = new ResizeObserver(() => term.element && fit.fit())
+    ro.observe(host.current!)
+
+    return () => {
+      disposed = true
+      cleanups.forEach((f) => f())
+      input.dispose()
+      size.dispose()
+      ro.disconnect()
+      term.dispose()
+    }
+  }, [chatId, readOnly, autoFocus])
+
+  return (
+    <div className="termwrap">
+      <div className="term" role="group" aria-label="Embedded claude terminal"><div className="term-host" ref={host} /></div>
+      {!readOnly && <p className="term-hint">⌘Esc to leave the terminal</p>}
+    </div>
+  )
+}

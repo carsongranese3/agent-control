@@ -1,0 +1,53 @@
+import { expect, test } from '@playwright/test'
+import { launch, stubLog, type Harness } from './helpers'
+
+let h: Harness
+test.beforeEach(async () => { h = await launch() })
+test.afterEach(async () => {
+  // the Quit confirmation defaults to 'cancel' under test, so answer 'quit' before closing
+  await h.app.evaluate(() => { (globalThis as any).__agentControlTest.quitDialog.answer = 'quit' })
+  await h.app.close().catch(() => {})
+})
+
+const startChat = (prompt?: string) =>
+  h.page.evaluate(([p]) => window.agentControl.startChat('alpha', p), [prompt] as const)
+const chats = () => h.page.evaluate(() => window.agentControl.listChats())
+
+test('app launches and shows fixture repos in order', async () => {
+  const { projects, appState } = await h.page.evaluate(() => window.agentControl.refresh())
+  expect(projects.map((p) => p.name)).toEqual(['alpha', 'Beta', 'gamma'])
+  expect(appState.claudeFound).toBe(true)
+  await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
+  expect(await h.page.evaluate(() => [typeof (window as any).require, typeof (window as any).process])).toEqual(['undefined', 'undefined'])
+})
+
+test('startChat spawns the stub with the right argv and cwd', async () => {
+  const r = await startChat('fix it')
+  expect(r.ok && r.value.title).toBe('fix it')
+  await expect.poll(() => stubLog(h).length).toBe(1)
+  const [l] = stubLog(h)
+  expect(l.cwd).toBe(`${h.reposRoot}/alpha`)
+  expect(l.argv.slice(0, 1)).toEqual(['--settings'])
+  expect(l.argv[1]).toContain(h.userData)
+  expect(l.argv.slice(2)).toEqual(['--', 'fix it'])
+  const bad = await h.page.evaluate(() => window.agentControl.startChat('../../etc'))
+  expect(bad).toMatchObject({ ok: false, error: { code: 'INVALID_REPO' } })
+  expect(stubLog(h).length).toBe(1)
+})
+
+test('a :perm hook flips status through the real hook.sh and socket', async () => {
+  const r = await startChat('go')
+  if (!r.ok) throw new Error('start failed')
+  const id = r.value.id
+  expect((await chats())[0].status).toBe('working')
+  await h.page.evaluate((i) => window.agentControl.ptyWrite(i, ':perm\n'), id)
+  await expect.poll(async () => (await chats())[0]?.status).toBe('needs_you')
+  const c = (await chats())[0]
+  expect(c).toMatchObject({ needsReason: 'permission', message: 'Claude needs your permission to use Bash' })
+  const t = await h.app.evaluate(() => (globalThis as any).__agentControlTest)
+  expect(t.notifications).toHaveLength(1)
+  expect(t.notifications[0].title).toBe('alpha needs you')
+  expect(t.trayTitle).toBe('1')
+  const sb = await h.page.evaluate((i) => window.agentControl.ptyScrollback(i), id)
+  expect(sb.data).toContain('stub claude ready')
+})

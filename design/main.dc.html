@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fleet board</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#16171B}
+a{color:#F2B84B}a:hover{color:#FFD27A}
+.a-root{font-family:Geist,system-ui,sans-serif;color:#E8E6E1;background:#16171B}
+.a-btn{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+.a-btn:focus-visible,.a-field:focus-visible{outline:2px solid #F2B84B;outline-offset:2px}
+.a-rail-item{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0;border-radius:10px;color:#A3A3AD;font-size:11px;min-height:44px;width:56px}
+.a-rail-item[aria-current="page"]{background:#24262D;color:#F2B84B}
+.a-repo{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;font-size:14px;min-height:40px;width:100%;box-sizing:border-box}
+.a-repo:hover{background:#202228}
+.a-card{display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:12px;background:#1E2026;border:1px solid #2C2F37;box-sizing:border-box}
+.a-card.needs{background:#2A2418;border-color:#5A4720}
+.a-open{display:flex;flex-direction:column;gap:6px;border-radius:6px}
+.a-open:hover .a-title{text-decoration:underline;text-decoration-color:#5A5E6A;text-underline-offset:4px}
+.a-title{font-size:17px;font-weight:600;color:#F0EEE9}
+.a-proj{display:flex;flex-direction:column;gap:10px;padding:16px 18px;border-radius:12px;border:1px dashed #33363F;box-sizing:border-box}
+.a-pill{font-family:"Geist Mono",monospace;font-size:11px;padding:2px 7px;border-radius:5px;border:1px solid #3A3D46;color:#B9B8B2}
+.a-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.a-meter{height:4px;border-radius:2px;background:#2C2F37;overflow:hidden;flex:1}
+.a-meter > span{display:block;height:100%;border-radius:2px}
+.a-lane{display:grid;grid-template-columns:118px minmax(0,1fr) 52px;align-items:center;gap:8px;font-family:"Geist Mono",monospace;font-size:11px;color:#B9B8B2}
+.a-track{position:relative;height:8px;border-radius:4px;background:#25272E}
+.a-bar{position:absolute;top:0;bottom:0;border-radius:4px;background:#4A4D57}
+.a-bar.run{background:repeating-linear-gradient(-45deg,#5CC8B8 0 6px,#3FA394 6px 12px);background-size:17px 17px}
+.a-ghost{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid #3A3D46;color:#E8E6E1;font-size:13px}
+.a-ghost:hover{border-color:#5A5E6A}
+.a-solid{background:#F2B84B;border-color:#F2B84B;color:#1A1406;font-weight:600}
+.a-solid:hover{background:#FFD27A;border-color:#FFD27A}
+.a-field{font:inherit;color:#E8E6E1;background:#1E2026;border:1px solid #2C2F37;border-radius:10px;min-height:44px;padding:0 12px;box-sizing:border-box}
+.a-kbd{font-family:"Geist Mono",monospace;font-size:11px;color:#9C9CA6;border:1px solid #3A3D46;border-radius:4px;padding:1px 5px}
+.a-term{font-family:"Geist Mono",ui-monospace,monospace;font-size:13px;line-height:1.6;color:#D6D4CE;background:#101114}
+.a-caret{display:inline-block;width:8px;height:16px;background:#D6D4CE;vertical-align:-3px}
+@media (prefers-reduced-motion: no-preference){
+  ::view-transition-group(*){animation-duration:.38s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+  .a-caret{animation:a-blink 1s steps(1) infinite}
+  @keyframes a-blink{50%{opacity:0}}
+  .a-run{animation:a-pulse 1.2s ease-in-out infinite}
+  @keyframes a-pulse{50%{opacity:.35}}
+  .a-bar.run{animation:a-march 1s linear infinite}
+  @keyframes a-march{to{background-position:17px 0}}
+}
+@media (prefers-reduced-motion: reduce){
+  ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none !important}
+}
+</style>
+</helmet>
+<div class="a-root" style="display: flex; flex-wrap: wrap; min-height: 800px">
+
+<nav aria-label="Sections" style="flex: 0 0 72px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0; background: #121317; border-right: 1px solid #24262D">
+<button class="a-btn a-rail-item" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>Chats</button>
+<button class="a-btn a-rail-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .6-4.5 4 1.3 6L12 16.2 6.6 19.2l1.3-6-4.5-4 6-.6z"></path></svg>Skills</button>
+<button class="a-btn a-rail-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.2"></circle><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"></path><path d="M16 4.5a3 3 0 010 6M18 14c2 .7 3 2.8 3 6"></path></svg>Agents</button>
+<button class="a-btn a-rail-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 3v4M15 3v4M7 7h10v4a5 5 0 01-10 0zM12 16v5"></path></svg>Plugins</button>
+<button class="a-btn a-rail-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="9" r="2.5"></circle><path d="M6 8.5v7M18 11.5c0 3-3 4-9.5 5.5"></path></svg>GitHub</button>
+</nav>
+
+<aside aria-label="Projects" style="flex: 0 0 232px; display: flex; flex-direction: column; gap: 4px; padding: 20px 12px; background: #18191D; border-right: 1px solid #24262D; box-sizing: border-box">
+<p style="margin: 0 12px 6px; font-size: 12px; color: #9C9CA6">~/dev/GitHub</p>
+<sc-for list="{{ projects }}" as="p" hint-placeholder-count="6">
+<button class="a-btn a-repo" onClick="{{ p.newChat }}" aria-label="New chat in {{ p.name }}"><span class="a-dot {{ p.anim }}" style="background: {{ p.dot }}"></span><span style="flex: 1">{{ p.name }}</span><span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #9C9CA6">{{ p.openLabel }}</span></button>
+</sc-for>
+</aside>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 28px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 26px">
+
+<sc-if value="{{ board }}" hint-placeholder-val="{{ true }}">
+<header style="display: flex; flex-direction: column; gap: 18px">
+<div>
+<h1 id="a-board-head" tabindex="-1" style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.02em">{{ headline }}</h1>
+<p style="margin: 6px 0 0; color: #A3A3AD; font-size: 15px">{{ subline }}</p>
+</div>
+<form onSubmit="{{ start }}" style="display: flex; flex-wrap: wrap; gap: 8px">
+<label style="display: contents"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Project</span>
+<select class="a-field" value="{{ composeRepo }}" onChange="{{ onRepo }}" style="flex: 0 0 190px">
+<sc-for list="{{ projects }}" as="p" hint-placeholder-count="6"><option value="{{ p.name }}">{{ p.name }}</option></sc-for>
+</select></label>
+<label style="display: contents"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">First prompt</span>
+<input class="a-field" value="{{ composeText }}" onChange="{{ onText }}" placeholder="Start a chat: what should it do?" style="flex: 1 1 280px"></label>
+<button class="a-btn a-ghost a-solid" type="submit" style="min-height: 44px; padding: 0 18px; font-size: 14px">Start chat <span class="a-kbd" style="color: #1A1406; border-color: #B8892F">⏎</span></button>
+</form>
+</header>
+
+<sc-for list="{{ lanes }}" as="lane" hint-placeholder-count="2">
+<section style="display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; color: #C9C7C1"><span class="a-dot" style="background: {{ lane.color }}"></span>{{ lane.label }}<span style="font-family: 'Geist Mono', monospace; font-weight: 400; color: #8E8E98">{{ lane.n }}</span></h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px">
+<sc-for list="{{ lane.chats }}" as="s" hint-placeholder-count="2">
+<article class="a-card {{ s.kind }}" style="view-transition-name: {{ s.vt }}">
+<button class="a-btn a-open" onClick="{{ s.open }}">
+<span style="display: flex; justify-content: space-between; gap: 12px; font-size: 13px"><span style="color: {{ lane.color }}; font-weight: 500">{{ s.status }}</span><span style="font-family: 'Geist Mono', monospace; color: {{ s.clockColor }}">{{ s.clock }}</span></span>
+<span class="a-title">{{ s.title }}</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #A3A3AD">{{ s.repo }}</span>
+</button>
+<sc-if value="{{ s.ask }}" hint-placeholder-val="{{ false }}">
+<code style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #F0EEE9; background: #1C1810; border: 1px solid #5A4720; border-radius: 6px; padding: 6px 10px">{{ s.ask }}</code>
+</sc-if>
+<sc-if value="{{ s.hasSubs }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<sc-for list="{{ s.subs }}" as="ag" hint-placeholder-count="2">
+<div class="a-lane"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ ag.name }}</span><span class="a-track"><span class="a-bar {{ ag.cls }}" style="left: {{ ag.left }}%; width: {{ ag.width }}%"></span></span><span style="text-align: right; color: #8E8E98">{{ ag.time }}</span></div>
+</sc-for>
+<div class="a-lane" style="color: #6E6E78"><span></span><span style="display: flex; justify-content: space-between"><span>5m ago</span><span>now</span></span><span></span></div>
+</div>
+</sc-if>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<span style="display: flex; align-items: center; gap: 8px; flex: 1 1 140px; font-family: 'Geist Mono', monospace; font-size: 11px; color: #A3A3AD">ctx<span class="a-meter"><span style="width: {{ s.ctx }}%; background: {{ s.ctxColor }}"></span></span><span style="color: {{ s.ctxColor }}">{{ s.ctx }}%</span></span>
+<sc-for list="{{ s.actions }}" as="act" hint-placeholder-count="2">
+<button class="a-btn a-ghost {{ act.cls }}" onClick="{{ act.run }}">{{ act.label }}</button>
+</sc-for>
+</div>
+</article>
+</sc-for>
+</div>
+</section>
+</sc-for>
+
+<section style="display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 15px; font-weight: 600; color: #C9C7C1">Projects</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px">
+<sc-for list="{{ projects }}" as="p" hint-placeholder-count="6">
+<div class="a-proj" style="view-transition-name: {{ p.vt }}">
+<span style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-weight: 600">{{ p.name }}</span><span style="font-size: 12px; color: #9C9CA6">{{ p.openLabel }}</span></span>
+<span style="font-size: 13px; color: #B9B8B2; line-height: 1.45">{{ p.decision }}</span>
+<span style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #8E8E98">decisions.md, {{ p.when }}</span><button class="a-btn a-ghost" onClick="{{ p.newChat }}">New chat</button></span>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ focused }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 16px; flex: 1">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px">
+<button class="a-btn a-ghost" onClick="{{ back }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>All chats <span class="a-kbd">esc</span></button>
+<span style="display: flex; gap: 8px; flex-wrap: wrap"><button class="a-btn a-ghost" onClick="{{ endChat }}">End chat</button><button class="a-btn a-ghost a-solid" onClick="{{ handoff }}">Hand off to a new chat</button></span>
+</div>
+<div class="a-card {{ cur.kind }}" style="view-transition-name: {{ cur.vt }}; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h1 id="a-term-head" tabindex="-1" style="margin: 0; font-size: 20px; font-weight: 600">{{ cur.title }}</h1>
+<span style="display: flex; flex-wrap: wrap; gap: 6px"><span class="a-pill">{{ cur.repo }}</span><span class="a-pill">{{ cur.status }}</span></span>
+</div>
+<span style="display: flex; align-items: center; gap: 10px; width: 240px; font-family: 'Geist Mono', monospace; font-size: 11px; color: #A3A3AD">context<span class="a-meter"><span style="width: {{ cur.ctx }}%; background: {{ cur.ctxColor }}"></span></span><span style="color: {{ cur.ctxColor }}">{{ cur.ctx }}%</span></span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; flex: 1">
+<div class="a-term" role="img" aria-label="Embedded claude terminal" style="flex: 999 1 420px; min-height: 440px; border-radius: 12px; border: 1px solid #24262D; padding: 18px 20px; display: flex; flex-direction: column; gap: 2px; overflow: hidden">
+<div style="border: 1px solid #D97757; border-radius: 8px; padding: 8px 14px; align-self: flex-start; margin-bottom: 12px"><span style="color: #D97757">✻</span> Welcome to Claude Code<br><span style="color: #8E8E98">  cwd: ~/dev/GitHub/{{ cur.repo }}</span></div>
+<sc-for list="{{ cur.lines }}" as="ln" hint-placeholder-count="4">
+<div style="color: {{ ln.c }}; white-space: pre-wrap">{{ ln.t }}</div>
+</sc-for>
+<div style="flex: 1"></div>
+<div style="border: 1px solid #3A3D46; border-radius: 8px; padding: 8px 12px"><span style="color: #8E8E98">&gt;</span> <span class="a-caret"></span></div>
+</div>
+<aside aria-label="Chat details" style="flex: 1 1 280px; display: flex; flex-direction: column; gap: 22px">
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 14px; font-weight: 600; color: #C9C7C1">Subagents</h2>
+<sc-if value="{{ cur.hasSubs }}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{ cur.subs }}" as="ag" hint-placeholder-count="2">
+<div class="a-lane" style="grid-template-columns: 110px minmax(0,1fr) 48px"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ ag.name }}</span><span class="a-track"><span class="a-bar {{ ag.cls }}" style="left: {{ ag.left }}%; width: {{ ag.width }}%"></span></span><span style="text-align: right; color: #8E8E98">{{ ag.time }}</span></div>
+</sc-for>
+</sc-if>
+<sc-if value="{{ cur.noSubs }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 13px; color: #9C9CA6">None yet. They show up here as soon as the chat starts one.</p></sc-if>
+</section>
+<section style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 14px; font-weight: 600; color: #C9C7C1">Where the project stands</h2>
+<p style="margin: 0; font-size: 13px; line-height: 1.45; color: #F0EEE9; background: #1E2026; border-radius: 8px; padding: 10px 12px"><span style="color: #9C9CA6">Next, from CLAUDE.md:</span><br>{{ cur.next }}</p>
+<sc-for list="{{ cur.decisions }}" as="d" hint-placeholder-count="3">
+<p style="margin: 0; font-size: 13px; line-height: 1.45; color: #B9B8B2; padding-left: 10px; border-left: 2px solid #3A3D46">{{ d }}</p>
+</sc-for>
+<p style="margin: 0; font-size: 12px; color: #8E8E98">A handed-off chat starts from exactly this, so ending this one loses nothing.</p>
+</section>
+</aside>
+</div>
+</div>
+</sc-if>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  componentDidMount() { this.timer = setInterval(() => this.setState({ tick: ((this.state && this.state.tick) || 0) + 1 }), 1000); }
+  componentWillUnmount() { clearInterval(this.timer); }
+  go(st, focusId) {
+    const done = () => { const el = focusId && document.getElementById(focusId); if (el) el.focus(); };
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!document.startViewTransition || reduce) { this.setState(st, done); return; }
+    const t = document.startViewTransition(() => new Promise((r) => this.setState(st, r)));
+    t.finished.finally(done);
+  }
+  renderVals() {
+    const s = this.state || {};
+    const tick = s.tick || 0;
+    const P = [
+      { name: 'texas-baseball', when: 'today', decision: 'Pitch counts come from the box-score API, cached for 10 minutes.', more: ['Game page charts use the dataviz palette.'], next: 'Review the pitch-count chart, then commit.' },
+      { name: 'navigator', when: 'today', decision: 'The sync job runs migrations before its first pull.', more: ['ADO is read-only from this repo.'], next: 'Run the migration, then backfill work items.' },
+      { name: 'agent-control', when: 'today', decision: 'Electron + React. Each chat is the real claude CLI in a terminal.', more: ['Chats are throwaway; decisions live in docs/.'], next: 'Lock design A into design/ and write CLAUDE.md.' },
+      { name: 'genesisfxmarkets', when: 'yesterday', decision: 'Prices use banker’s rounding at the API edge only.', more: ['QA runs against a throwaway DB.'], next: 'Finish the rounding fix and rerun QA.' },
+      { name: 'dbt-warehouse', when: '2 days ago', decision: 'stg_orders splits into orders and order_lines.', more: ['Every model has a uniqueness test.'], next: 'Build order_lines and its tests.' },
+      { name: 'portfolio-site', when: 'last week', decision: 'Static export on Vercel. No CMS.', more: [], next: 'Nothing in progress.' }
+    ];
+    const sub = (name, start, end, label) => ({ name, start, end, label });
+    const C = [
+      { id: 'c1', lane: 0, kind: 'needs', status: 'Finished, ready for review', wait: 245, title: 'Add pitch-count chart', repo: 'texas-baseball', ctx: 38, subs: [sub('frontend-agent', 20, 180, '2m40s'), sub('qa-agent', 185, 257, '1m12s')], lines: [{ t: '> /feature add a pitch-count chart to the game page', c: '#D6D4CE' }, { t: '⏺ Task(frontend-agent: build PitchCountChart)', c: '#7FC8A9' }, { t: '  ⎿  Done (18 tool uses · 2m 40s)', c: '#8E8E98' }, { t: '⏺ QA gave a go. Decision logged. Ready for review.', c: '#D6D4CE' }] },
+      { id: 'c2', lane: 0, kind: 'needs', status: 'Asking permission', wait: 65, ask: 'Bash  npm run migrate', title: 'Wire work-item sync', repo: 'navigator', ctx: 22, subs: [], lines: [{ t: '> wire the work-item table into the sync job', c: '#D6D4CE' }, { t: '⏺ Bash(npm run migrate)', c: '#7FC8A9' }, { t: '  Do you want to proceed?  1. Yes   2. No', c: '#F2B84B' }] },
+      { id: 'c3', lane: 1, kind: '', status: 'Working', age: 720, title: 'Prototype the look', repo: 'agent-control', ctx: 71, subs: [], lines: [{ t: '> /build-project', c: '#D6D4CE' }, { t: '✻ Rewriting Main.dc.html…', c: '#5CC8B8' }] },
+      { id: 'c4', lane: 1, kind: '', status: 'Working', age: 1860, title: 'Fix order-book rounding', repo: 'genesisfxmarkets', ctx: 41, subs: [sub('explore-agent', 10, 58, '48s'), sub('backend-agent', 70, null, '3m05s'), sub('qa-agent', 230, null, '20s')], lines: [{ t: '> /feature fix rounding in the order book', c: '#D6D4CE' }, { t: '⏺ Task(backend-agent)   running', c: '#5CC8B8' }, { t: '⏺ Task(qa-agent)        running', c: '#5CC8B8' }] },
+      { id: 'c5', lane: 1, kind: '', status: 'Working', age: 400, title: 'Split stg_orders', repo: 'dbt-warehouse', ctx: 12, subs: [sub('source-explorer', 40, 102, '1m02s'), sub('pipeline-engineer', 110, null, '2m18s')], lines: [{ t: '> /feature split stg_orders', c: '#D6D4CE' }, { t: '⏺ Task(pipeline-engineer)   running', c: '#5CC8B8' }] }
+    ];
+    const ended = s.ended || [];
+    const allowed = s.allowed || [];
+    const extra = s.extra || [];
+    const mmss = (n) => Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+    const bars = (subs) => subs.map((g) => { const end = g.end == null ? 300 : g.end; return { name: g.name, time: g.label, cls: g.end == null ? 'run' : '', left: (g.start / 3).toFixed(1), width: Math.max(2, (end - g.start) / 3).toFixed(1) }; });
+    const mk = (repo, prompt, handoff) => {
+      const p = P.find((x) => x.name === repo);
+      const lines = handoff
+        ? [{ t: '> Pick up from CLAUDE.md, Current run', c: '#D6D4CE' }, { t: '⏺ Read CLAUDE.md and docs/decisions.md', c: '#7FC8A9' }, { t: '  ⎿  Next: ' + p.next, c: '#8E8E98' }]
+        : [{ t: '> ' + (prompt || 'What are we doing?'), c: '#D6D4CE' }, { t: '⏺ Read CLAUDE.md and docs/decisions.md', c: '#7FC8A9' }, { t: '✻ Working…', c: '#5CC8B8' }];
+      return { id: 'n' + extra.length + '-' + repo, lane: 1, kind: '', status: 'Working', age: -tick, title: handoff ? 'Handed off: ' + p.next.split(',')[0].replace(/\.$/, '') : (prompt || 'New chat'), repo, ctx: 4, subs: [], lines };
+    };
+    const openNew = (repo, prompt, handoff, endId) => {
+      const n = mk(repo, prompt, handoff);
+      this.go({ extra: extra.concat([n]), focus: n.id, ended: endId ? ended.concat([endId]) : ended, composeText: '' }, 'a-term-head');
+    };
+    const raw = C.concat(extra).filter((c) => !ended.includes(c.id)).map((c) => {
+      if (allowed.includes(c.id)) return { ...c, lane: 1, kind: '', status: 'Working', ask: null, age: c.wait, lines: c.lines.concat([{ t: '  ⎿  Migrated 3 tables', c: '#8E8E98' }, { t: '✻ Backfilling work items…', c: '#5CC8B8' }]) };
+      return c;
+    });
+    const live = raw.map((c) => {
+      const needs = c.lane === 0;
+      const actions = [];
+      if (c.ask) { actions.push({ label: 'Deny', cls: '', run: () => this.setState({ ended: ended.concat([c.id]) }) }); actions.push({ label: 'Allow', cls: 'a-solid', run: () => this.setState({ allowed: allowed.concat([c.id]) }) }); }
+      else if (needs) { actions.push({ label: 'End', cls: '', run: () => this.setState({ ended: ended.concat([c.id]) }) }); actions.push({ label: 'Review', cls: 'a-solid', run: () => this.go({ focus: c.id }, 'a-term-head') }); }
+      else if (c.ctx >= 60) { actions.push({ label: 'Hand off', cls: 'a-solid', run: () => openNew(c.repo, '', true, c.id) }); }
+      return {
+        ...c, ask: c.ask || '', hasSubs: c.subs.length > 0, noSubs: c.subs.length === 0, subs: bars(c.subs), actions,
+        clock: needs ? 'waiting ' + mmss(c.wait + tick) : mmss(Math.max(0, (c.age || 0) + tick)),
+        clockColor: needs ? '#F2B84B' : '#A3A3AD',
+        ctxColor: c.ctx >= 60 ? '#F2B84B' : '#8E8E98',
+        vt: 'card-' + c.id, open: () => this.go({ focus: c.id }, 'a-term-head')
+      };
+    });
+    const projects = P.map((p) => {
+      const mine = live.filter((c) => c.repo === p.name);
+      const needs = mine.some((c) => c.lane === 0), working = mine.length > 0;
+      return { ...p, vt: 'proj-' + p.name, openLabel: mine.length ? String(mine.length) : '', dot: needs ? '#F2B84B' : working ? '#5CC8B8' : '#3A3D46', anim: working && !needs ? 'a-run' : '', newChat: () => openNew(p.name, '', false) };
+    });
+    const L = [{ label: 'Needs you', color: '#F2B84B' }, { label: 'Working', color: '#5CC8B8' }];
+    const lanes = L.map((l, i) => { const cs = live.filter((c) => c.lane === i); return { ...l, n: cs.length, chats: cs }; });
+    const cur = live.find((c) => c.id === s.focus);
+    const proj = cur && P.find((x) => x.name === cur.repo);
+    const needsN = lanes[0].n, subsRunning = live.reduce((a, c) => a + c.subs.filter((x) => x.cls === 'run').length, 0);
+    const composeRepo = s.composeRepo || 'agent-control';
+    return {
+      board: !cur, focused: !!cur, lanes, projects,
+      cur: cur ? { ...cur, next: proj.next, decisions: [proj.decision].concat(proj.more) } : {},
+      headline: needsN === 0 ? 'Nothing needs you' : needsN === 1 ? '1 chat needs you' : needsN + ' chats need you',
+      subline: live.length + ' chats open, ' + subsRunning + ' subagents running',
+      composeRepo, composeText: s.composeText || '',
+      onRepo: (e) => this.setState({ composeRepo: e.target.value }),
+      onText: (e) => this.setState({ composeText: e.target.value }),
+      start: (e) => { e.preventDefault(); openNew(composeRepo, (s.composeText || '').trim(), false); },
+      back: () => this.go({ focus: null }, 'a-board-head'),
+      endChat: () => this.go({ focus: null, ended: ended.concat([s.focus]) }, 'a-board-head'),
+      handoff: () => cur && openNew(cur.repo, '', true, cur.id)
+    };
+  }
+}
+</script>
+</body>
+</html>
