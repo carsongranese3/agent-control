@@ -87,7 +87,6 @@ h1:focus { outline: none; }
 .proj:hover { border-color: #5A5E6A; }
 .desc { margin: 0; font-size: 13px; color: var(--text); line-height: 1.45; }
 .pname { font-weight: 600; }
-.decision { font-size: 13px; color: #B9B8B2; line-height: 1.45; }
 .proj .mono { font-size: 11px; }
 
 .chatview { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; }

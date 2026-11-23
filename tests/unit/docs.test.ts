@@ -40,8 +40,32 @@ describe('parseDescription', () => {
     expect(d.length).toBeLessThanOrEqual(161)
     expect(d.endsWith('…')).toBe(true)
   })
+  it('reads "## What this is" and skips sentences about the file itself', () => {
+    const md = '# CLAUDE.md\n\nThis file provides guidance to Claude Code (claude.ai/code) when working here.\n\n## What this is\n\nA baseball app. This file only covers the shared bits.\n'
+    expect(parseDescription(md)).toBe('A baseball app.')
+    expect(parseDescription('# C\n\nGuidance for working in this repository.\n\nA recipe app.\n')).toBe('A recipe app.')
+  })
+  it('keeps whole sentences within 160 chars', () => {
+    expect(parseDescription('Short one. Long ' + 'x'.repeat(170) + '.')).toBe('Short one.')
+  })
   it('is null without prose', () => {
     expect(parseDescription('')).toBeNull()
     expect(parseDescription('# T\n\n- a\n- b\n')).toBeNull()
+  })
+})
+
+describe('readProjectDocs description', () => {
+  it('falls back to README.md when CLAUDE.md is missing or has no prose', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { readProjectDocs } = await import('../../src/main/docs')
+    const dir = mkdtempSync(join(tmpdir(), 'ac-docs-'))
+    writeFileSync(join(dir, 'README.md'), '# R\n\nA robot soccer labeler.\n')
+    expect(readProjectDocs(dir).description).toBe('A robot soccer labeler.')
+    writeFileSync(join(dir, 'CLAUDE.md'), '# C\n\n- only a list\n')
+    expect(readProjectDocs(dir).description).toBe('A robot soccer labeler.')
+    writeFileSync(join(dir, 'CLAUDE.md'), '# C\n\nThe real app.\n')
+    expect(readProjectDocs(dir).description).toBe('The real app.')
   })
 })

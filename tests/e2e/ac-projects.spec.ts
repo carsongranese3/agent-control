@@ -26,7 +26,14 @@ test('AC1 sidebar and grid list alpha, Beta, gamma only, in that order', async (
   await expect(h.page.getByRole('complementary', { name: 'Projects' })).toContainText(h.reposRoot) // outside $HOME, so shown absolute
 })
 
-test('AC2 decision text on the project card, markdown stripped and shown as text; no file -> no line', async () => {
+// Decisions live in the project view; the card shows only the description (2026-11-23).
+const projDecs = async (h: Harness, name: string) => {
+  await projCard(h, name).click()
+  return h.page.locator('.projdocs .dec')
+}
+const back = (h: Harness) => h.page.keyboard.press('Escape')
+
+test('AC2 decisions: not on the card; in the project view, markdown stripped and shown as text; no file -> no line', async () => {
   h = await launchWith({
     setup: (f) => {
       write(f.reposRoot, 'alpha', 'docs/decisions.md',
@@ -35,16 +42,18 @@ test('AC2 decision text on the project card, markdown stripped and shown as text
     }
   })
   await tab(h, 'Projects')
-  const a = projCard(h, 'alpha')
+  await expect(projCard(h, 'alpha')).not.toContainText('decisions.md')
+  await expect(projCard(h, 'alpha')).not.toContainText('X. Y.')
+  const a = (await projDecs(h, 'alpha')).first()
   await expect(a).toContainText('X. Y. with code and a link and <b>raw</b>')
   await expect(a).not.toContainText('**')
   await expect(a.locator('b')).toHaveCount(0) // text, not HTML
   await expect(a).toContainText('decisions.md, today')
-  await expect(projCard(h, 'gamma')).toContainText('decisions.md, 3 days ago')
-  const b = projCard(h, 'Beta')
-  await expect(b).toBeVisible()
-  await expect(b.locator('.decision')).toHaveCount(0)
-  await expect(b).not.toContainText('decisions.md')
+  await back(h)
+  await expect((await projDecs(h, 'gamma')).first()).toContainText('decisions.md, 3 days ago')
+  await back(h)
+  await expect(await projDecs(h, 'Beta')).toHaveCount(0)
+  await expect(h.page.getByText('No CLAUDE.md or decisions yet.')).toBeVisible()
 })
 
 test('AC2b <when> wording: yesterday, last week, plain date', async () => {
@@ -57,9 +66,11 @@ test('AC2b <when> wording: yesterday, last week, plain date', async () => {
     }
   })
   await tab(h, 'Projects')
-  await expect(projCard(h, 'alpha')).toContainText('decisions.md, yesterday')
-  await expect(projCard(h, 'Beta')).toContainText('decisions.md, last week')
-  await expect(projCard(h, 'gamma')).toContainText(`decisions.md, ${ymd(30)}`)
+  await expect((await projDecs(h, 'alpha')).first()).toContainText('decisions.md, yesterday')
+  await back(h)
+  await expect((await projDecs(h, 'Beta')).first()).toContainText('decisions.md, last week')
+  await back(h)
+  await expect((await projDecs(h, 'gamma')).first()).toContainText(`decisions.md, ${ymd(30)}`)
 })
 
 test('AC3 a repo added while unfocused shows up after focus (sidebar, grid, select)', async () => {

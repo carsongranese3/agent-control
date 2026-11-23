@@ -74,3 +74,5 @@
   - The V2b no-hook-events watchdog was removed, because it only armed after an app-submitted prompt.
   - Chats can't be renamed after start (the user's choice).
   - A future Hand off feature will need a prompt path again.
+- 2026-11-23 — **Project descriptions describe the repo, not the file.** `parseDescription` also reads `## What this is` / `## Overview` / `## About`, drops sentences about CLAUDE.md itself ("This file provides guidance to Claude Code…", "Guidance for working in this repository."), and keeps whole sentences up to 160 chars instead of cutting mid-word. Two of the ten repos had shown that boilerplate.
+- 2026-11-23 — **Project cards show the description only.** The latest decision under it read like part of the description, so it now appears only in the project view. Repos with no `CLAUDE.md` (or no prose in it) take their description from `README.md`; a too-long first sentence is cut at a word boundary.

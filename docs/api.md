@@ -21,7 +21,7 @@ export interface Decision {
 export interface ProjectDocs {
   next: string | null          // first line after "Next:" in CLAUDE.md "## Current run", markers stripped; null if absent
   decisions: Decision[]        // last 3 of docs/decisions.md, NEWEST FIRST; [] if missing/unreadable
-  description: string | null   // v2: first prose paragraph of CLAUDE.md (spec v2 §3), markdown stripped, <=160 chars + '…'; null if none
+  description: string | null   // v2: what the repo is, from CLAUDE.md (spec v2 §3): first prose paragraph, file-meta sentences dropped, whole sentences <=160 chars (else cut at a word + '…'); README.md if CLAUDE.md gives none; null if none
 }
 export interface Root {
   id: string                   // opaque; 'default' for the default root, else a UUID v4 persisted in roots.json

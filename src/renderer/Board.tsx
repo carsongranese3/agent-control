@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AppState, Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
-import { clock, isNeeds, sameProject, statusLabel, useNow, vtName, when } from './util'
+import { clock, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
 
@@ -98,15 +98,12 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
           : (
             <div className="grid projs">
               {inRoot.map((p) => {
-                const d = p.docs.decisions[0]
                 const n = chats.filter((c) => sameProject(c, p.root, p.name)).length
                 const vt = vtName('proj', `${p.root}-${p.name}`)
                 return (
                   <button className="proj" key={p.name} aria-label={`Open ${p.name}`} style={{ viewTransitionName: vt }} onClick={() => onOpenProject(p.root, p.name, vt)}>
                     <span className="row"><span className="pname">{p.name}</span><span className="muted small">{n || ''}</span></span>
                     {p.docs.description && <span className="desc">{p.docs.description}</span>}
-                    {d && <span className="decision">{d.text}</span>}
-                    {d && <span className="mono faint">{when(d)}</span>}
                   </button>
                 )
               })}
