@@ -1,0 +1,36 @@
+Changes for Agent Control
+=========================
+Write one change per line or block, in any order. Tell me when you're done and I'll work through them.
+
+V3 (next round — write here)
+-
+
+
+V2 — DONE 2026-11-22 (spec: specs/v2.md, decisions: docs/decisions.md)
+- [done] the clock that ticks during waiting
+    - I think it should go while the agent is working but not when it is waiting.
+
+- List of projects on the left
+    - [done] I want to have multiple roots
+        - [done] right above ~/dev/GitHub I want the ability to add another root
+        - [done] opens the finder where I can select a folder
+        - [done] have to have a way to delete then -> hover × or right-click "Remove root"
+    - [done] under chats it should have the ability to collapse all projects inside
+    - [done] under projects it should only show the roots here and the selected root is the projects that get shown
+    - [done] Also I want this entire part to be able to collapse to the left (Toggle sidebar on the rail)
+        - [done] also when clicking into a claude chat I do not want to see this (hidden in project view too)
+
+- Project Description
+    - [done] I want the description to be based of claude.md not descisions
+    - [done] I want the desription to be brief
+    - [done] clicking into a project on the Projects tab opens the same view as below
+
+- Clicking into Projects or sessions:
+    - [done] whichever is currently active I want to appear in the center
+    - [done] on the left I want to see a list of files in the repo
+        - [done] I want all the files to auto be in preview mode
+        - [done] I do not need to have the ability to edit these files just view them
+    - [done] On the right I want a list of all the claude sessions currently running
+        - [later] I also want to have a cool way of being able to see the subagents of current session in the middle
+            - idea: a live strip above the terminal, one chip per subagent (name, what it's doing, elapsed), greys out when done
+    - [done] Clicking into a project (on the side) should not open a new claude session; New chat moved to the right side

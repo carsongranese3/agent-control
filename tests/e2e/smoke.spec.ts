@@ -10,7 +10,7 @@ test.afterEach(async () => {
 })
 
 const startChat = (prompt?: string) =>
-  h.page.evaluate(([p]) => window.agentControl.startChat('alpha', p), [prompt] as const)
+  h.page.evaluate(([p]) => window.agentControl.startChat('default', 'alpha', p), [prompt] as const)
 const chats = () => h.page.evaluate(() => window.agentControl.listChats())
 
 test('app launches and shows fixture repos in order', async () => {
@@ -30,7 +30,7 @@ test('startChat spawns the stub with the right argv and cwd', async () => {
   expect(l.argv.slice(0, 1)).toEqual(['--settings'])
   expect(l.argv[1]).toContain(h.userData)
   expect(l.argv.slice(2)).toEqual(['--', 'fix it'])
-  const bad = await h.page.evaluate(() => window.agentControl.startChat('../../etc'))
+  const bad = await h.page.evaluate(() => window.agentControl.startChat('default', '../../etc'))
   expect(bad).toMatchObject({ ok: false, error: { code: 'INVALID_REPO' } })
   expect(stubLog(h).length).toBe(1)
 })

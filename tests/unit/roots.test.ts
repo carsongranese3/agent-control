@@ -1,0 +1,70 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { checkNewRoot, loadRoots, RootStore } from '../../src/main/roots'
+
+const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'ac-roots-')))
+const U1 = '11111111-1111-4111-8111-111111111111'
+
+describe('roots.json', () => {
+  it('missing file is none', () => expect(loadRoots(join(tmp(), 'roots.json'))).toEqual([]))
+  it('corrupt JSON or wrong shape is none', () => {
+    const f = join(tmp(), 'roots.json')
+    for (const c of ['{nope', '[]', '{"roots":5}']) { writeFileSync(f, c); expect(loadRoots(f)).toEqual([]) }
+  })
+  it('drops entries with a non-UUID id or relative path', () => {
+    const f = join(tmp(), 'roots.json')
+    writeFileSync(f, JSON.stringify({ roots: [{ id: U1, path: '/a' }, { id: 'x', path: '/b' }, { id: U1, path: 'rel' }, null] }))
+    expect(loadRoots(f)).toEqual([{ id: U1, path: '/a' }])
+  })
+  it('drops /, home, the default id and duplicates; keeps a missing folder', () => {
+    const f = join(tmp(), 'roots.json'), ok = tmp(), gone = join(tmp(), 'gone')
+    const U2 = '22222222-2222-4222-8222-222222222222', U3 = '33333333-3333-4333-8333-333333333333', U4 = '44444444-4444-4444-8444-444444444444'
+    writeFileSync(f, JSON.stringify({ roots: [{ id: U1, path: '/' }, { id: U2, path: homedir() }, { id: 'default', path: ok }, { id: U3, path: ok }, { id: U4, path: ok }, { id: U2, path: gone }] }))
+    expect(loadRoots(f)).toEqual([{ id: U3, path: ok }, { id: U2, path: gone }])
+  })
+})
+
+describe('checkNewRoot', () => {
+  it('forbids / and home, rejects non-directories', () => {
+    const d = tmp()
+    writeFileSync(join(d, 'file'), '')
+    expect(checkNewRoot('/', d)).toBe('ROOT_FORBIDDEN')
+    expect(checkNewRoot(d, d)).toBe('ROOT_FORBIDDEN')
+    expect(checkNewRoot(join(d, 'file'), '/home')).toBe('ROOT_UNREADABLE')
+    expect(checkNewRoot(join(d, 'gone'), '/home')).toBe('ROOT_UNREADABLE')
+    expect(checkNewRoot(d, '/home')).toBeNull()
+  })
+})
+
+describe('RootStore', () => {
+  it('adds, dedupes (including the default), persists 0600, removes, orders extras before default', () => {
+    const dir = tmp(), def = tmp(), a = tmp(), file = join(dir, 'roots.json')
+    const s = new RootStore(file, def)
+    expect(s.list().map((r) => r.id)).toEqual(['default'])
+    const r1 = s.add(a)
+    expect(r1.added).toBe(true)
+    expect(s.add(a)).toMatchObject({ added: false, root: { id: r1.root.id } })
+    expect(s.add(def)).toMatchObject({ added: false, root: { id: 'default', isDefault: true } })
+    expect(s.list().map((r) => r.id)).toEqual([r1.root.id, 'default'])
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ roots: [{ id: r1.root.id, path: a }] })
+    expect(new RootStore(file, def).list()).toHaveLength(2) // survives restart
+    expect(s.remove('default')).toBe(false)
+    expect(s.remove('nope')).toBe(false)
+    expect(s.remove(r1.root.id)).toBe(true)
+    expect(s.list().map((r) => r.id)).toEqual(['default'])
+  })
+  it('write failure applies nothing', () => {
+    const def = tmp(), a = tmp()
+    const s = new RootStore(join(def, 'no-such-dir', 'roots.json'), def)
+    expect(() => s.add(a)).toThrow()
+    expect(s.list()).toHaveLength(1)
+  })
+  it('reports missing state', () => {
+    const def = join(tmp(), 'gone')
+    expect(new RootStore(join(tmp(), 'r.json'), def).list()[0].state).toBe('missing')
+    mkdirSync(def)
+  })
+})

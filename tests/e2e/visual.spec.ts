@@ -27,7 +27,7 @@ test('screenshots: board with both lanes and the open-chat view', async () => {
   await sleep(1500)
   await h.page.screenshot({ path: `${dir}/board.png` })
   await card(h, 'Refactor the auth middleware').getByRole('button').first().click()
-  await expect(h.page.getByRole('complementary', { name: 'Chat details' })).toBeVisible()
+  await expect(h.page.getByRole('complementary', { name: 'Sessions' })).toBeVisible()
   await sleep(800)
   await h.page.screenshot({ path: `${dir}/chat-view.png` })
 })

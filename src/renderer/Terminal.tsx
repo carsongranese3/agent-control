@@ -56,7 +56,7 @@ export function Terminal({ chatId, readOnly, autoFocus }: { chatId: string; read
     })
     const input = term.onData((d) => !readOnly && api.ptyWrite(chatId, d))
     const size = term.onResize(({ cols, rows }) => api.ptyResize(chatId, cols, rows))
-    const ro = new ResizeObserver(() => term.element && fit.fit())
+    const ro = new ResizeObserver(() => term.element && host.current!.offsetWidth > 0 && fit.fit()) // 0 width = hidden under a file preview; fitting would shrink the pty
     ro.observe(host.current!)
 
     return () => {

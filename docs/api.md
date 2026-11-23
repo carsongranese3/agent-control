@@ -1,11 +1,11 @@
 # IPC contract: main process <-> renderer
 
-Status: locked for v1 (2026-11-21). Source: `specs/v1.md`. Not HTTP. Names below are law for both builders.
+Status: locked for v1 (2026-11-21); v2 additions locked 2026-11-22 (`specs/v2.md`, marked **v2**). Source: `specs/v1.md`. Not HTTP. Names below are law for both builders.
 Spec vocabulary wins: a chat's project is `repo`, per spec §2.
 
 - Renderer reaches main only through `window.agentControl` (preload `contextBridge.exposeInMainWorld`). No Node, no `ipcRenderer` in the renderer.
 - Shared types live in `src/shared/types.ts`: §1 verbatim plus the exported `AgentControlApi` interface (§2); the renderer imports it from there (backend creates it first; frontend may create the identical file if absent, and must not change it). The renderer declares `window.agentControl: AgentControlApi` in `src/renderer/env.d.ts`.
-- Timestamps are epoch milliseconds (`number`). Clocks are computed in the renderer as `Date.now() - statusSince`.
+- Timestamps are epoch milliseconds (`number`). Clocks are computed in the renderer as `Date.now() - statusSince`, and only for `working` chats (v2).
 
 ## 1. Shared types
 
@@ -21,14 +21,24 @@ export interface Decision {
 export interface ProjectDocs {
   next: string | null          // first line after "Next:" in CLAUDE.md "## Current run", markers stripped; null if absent
   decisions: Decision[]        // last 3 of docs/decisions.md, NEWEST FIRST; [] if missing/unreadable
+  description: string | null   // v2: first prose paragraph of CLAUDE.md (spec v2 §3), markdown stripped, <=160 chars + '…'; null if none
+}
+export interface Root {
+  id: string                   // opaque; 'default' for the default root, else a UUID v4 persisted in roots.json
+  path: string                 // absolute real path; informational only, the renderer never sends it back
+  display: string              // '~' for home, e.g. '~/dev/GitHub'
+  isDefault: boolean           // the default root can't be removed
+  state: 'ok' | 'missing' | 'unreadable'   // rechecked on refresh, listRoots, add, remove
 }
 export interface Project {
-  name: string                 // folder name under the repos root
+  root: string                 // Root.id
+  name: string                 // folder name under the root; one-project root: basename of the root's real path
   docs: ProjectDocs            // card shows docs.decisions[0]
 }
 
 export interface Chat {
   id: string                   // UUID v4
+  root: string                 // v2: Root.id it was started in; kept even if the root is later removed
   repo: string                 // project name (may no longer be in the projects list, AC28)
   title: string                // first prompt, newlines -> spaces, trimmed, max 80 chars then '…'; else 'New chat'
   status: ChatStatus
@@ -40,24 +50,40 @@ export interface Chat {
 }
 
 export interface AppState {
-  reposRoot: string            // display form, '~' for home, e.g. '~/dev/GitHub'
+  roots: Root[]                // v2: extra roots oldest first, then the default root last (replaces reposRoot)
   claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
 }
 
 export type ErrorCode =
-  | 'INVALID_REPO'      // failed validation or outside the repos root
+  | 'INVALID_ROOT'      // v2: root id is not a known root
+  | 'CANCELLED'         // v2: addRoot folder dialog cancelled
+  | 'ROOT_FORBIDDEN'    // v2: addRoot choice is '/' or the home folder
+  | 'ROOT_UNREADABLE'   // v2: addRoot choice is not a readable directory
+  | 'ROOT_SAVE_FAILED'  // v2: roots.json could not be written; change not applied
+  | 'INVALID_REPO'      // failed validation or outside the root
   | 'REPO_GONE'         // valid name but folder or .git no longer exists -> show "That repo is gone"
   | 'CLAUDE_MISSING'
   | 'PROMPT_TOO_LONG'
   | 'INVALID_ARGUMENT'  // wrong type, NUL char in prompt, etc.
   | 'SPAWN_FAILED'
+export interface DirEntry {
+  name: string
+  kind: 'dir' | 'file'         // a symlink reports the kind of its target; a broken symlink is 'file'
+  isSymlink: boolean
+}
+export type DirListing =
+  | { state: 'ok'; entries: DirEntry[]; truncated: number }   // sorted dirs first then files, each case-insensitive by name; max 1,000 entries; truncated = count not returned
+  | { state: 'gone' | 'unreadable' | 'outside' | 'invalid' }
+export type FileContent =
+  | { state: 'text'; text: string; truncated: boolean }       // text = first 256KB (bytes) decoded as UTF-8 with replacement chars; truncated = file was larger
+  | { state: 'binary' | 'gone' | 'unreadable' | 'outside' | 'invalid' }
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: ErrorCode; message: string } }
 ```
 
-Errors: `invoke` rejections lose custom fields across the bridge, so the one fallible call (`startChat`) returns `Result<T>`. Every other call never rejects: bad or unknown input is a silent no-op or an empty value.
+Errors: `invoke` rejections lose custom fields across the bridge, so the fallible calls (`startChat`, and v2 `addRoot`, `removeRoot`) return `Result<T>`. `listDir` and `readFile` encode failure in their `state` field. Every other call never rejects: bad or unknown input is a silent no-op or an empty value.
 
 ## 2. `window.agentControl`
 
@@ -65,10 +91,19 @@ Errors: `invoke` rejections lose custom fields across the bridge, so the one fal
 export interface AgentControlApi {
   // Projects and docs
   refresh(): Promise<{ projects: Project[]; appState: AppState }>
-  getProjectDocs(repo: string): Promise<ProjectDocs>
+  getProjectDocs(root: string, repo: string): Promise<ProjectDocs>
+
+  // Roots (v2)
+  listRoots(): Promise<Root[]>
+  addRoot(): Promise<Result<{ root: Root; added: boolean }>>   // added=false: duplicate, root is the existing one
+  removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op, current list
+
+  // Files (v2, read-only)
+  listDir(root: string, repo: string, relDir: string): Promise<DirListing>
+  readFile(root: string, repo: string, relPath: string): Promise<FileContent>
 
   // Chats
-  startChat(repo: string, prompt?: string): Promise<Result<Chat>>
+  startChat(root: string, repo: string, prompt?: string): Promise<Result<Chat>>
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>
   listChats(): Promise<Chat[]>
@@ -91,13 +126,39 @@ export interface AgentControlApi {
 ```
 
 ### Projects, docs, window-focus refresh
-- `refresh()`: rescans the repos root and re-reads every project's docs; rechecks `claude` on PATH. Returns `projects` sorted by name, case-insensitive (spec §2). Renderer calls it at mount and on every `window` `focus` event (a hidden window shown by tray, dock or notification gets focus too). Main does not push projects.
-- `getProjectDocs(repo)`: fresh read for one repo, for the side panel (call on opening a chat view and after each `refresh`). An unknown or deleted `repo` returns `{ next: null, decisions: [] }`, never an error.
+- `refresh()`: rescans every root and re-reads every project's docs (including `description`); also refreshes `appState.roots` (and their `state`); rechecks `claude` on PATH. Returns `projects` of all roots in one array, sorted by name case-insensitive, ties by root order (extra roots oldest first, default last); the renderer groups by `root`. Renderer calls it at mount and on every `window` `focus` event (a hidden window shown by tray, dock or notification gets focus too). Main does not push projects.
+- `getProjectDocs(root, repo)`: fresh read for one repo (call on opening a project or chat view and after each `refresh`). An unknown root, unknown or deleted `repo` returns `{ next: null, decisions: [], description: null }`, never an error.
 - Reading limits (spec §9): last 64KB of `docs/decisions.md`, first 256KB of `CLAUDE.md`. Decisions are `- ` list lines; the leading `YYYY-MM-DD` becomes `date`, the rest becomes `text` with `**`, backticks and links stripped.
 - Renderer derives, not main: per-project open counts and status dot, `<when>` text, last-used project.
 
+### Roots (v2)
+- A root is a folder whose direct `.git`-containing children are projects. The default root (`id: 'default'`) is `~/dev/GitHub`, or `AGENT_CONTROL_REPOS_ROOT` under test; it can't be removed. The renderer refers to roots only by `id` and never sends a path.
+- **One-project root**: if the root's real path itself contains `.git`, it yields exactly one `Project`: `name` = `basename(realpath(root))`, `root` = that root's id, cwd = the root folder; its child folders are ignored. `resolveRepo(rootId, repo)` accepts `repo === basename(root real path)` for such a root and resolves to the root path (this is the one case where `repo` may start with `.`); for any other root `repo` is a direct child (§5).
+- `listRoots()`: fresh list in the order extra roots (oldest first) then default, each with a freshly checked `state` (`missing` = ENOENT/not a dir, `unreadable` = EACCES or similar). Never rejects.
+- `addRoot()`: main shows `dialog.showOpenDialog` (directories only, attached to the window; under test the `folderDialog` hook, §4); the renderer sends nothing. Main `realpath`s the choice, then:
+  - dialog cancelled: `{ok:false, code:'CANCELLED'}`
+  - real path is `/` or the real home folder: `ROOT_FORBIDDEN`
+  - not a readable directory: `ROOT_UNREADABLE`
+  - same real path as an existing root (default included): `{ok:true, value:{root: <existing>, added:false}}`, nothing written. Not an error, so the renderer can expand and focus that group.
+  - otherwise assigns a new UUID id, appends, persists, returns `{ok:true, value:{root, added:true}}`; write failure: `ROOT_SAVE_FAILED` (message = short reason, shown as "Couldn't save roots: <reason>") and the list is unchanged.
+  - On success main also emits `onAppStateChanged` (new `roots`).
+- `removeRoot(rootId)`: removes an extra root and persists. Default or unknown id: `{ok:true, value:<current list>}` unchanged. Write failure: `ROOT_SAVE_FAILED`, unchanged. Emits `onAppStateChanged` when something changed. Never ends chats or touches disk other than `roots.json`.
+- **Persistence**: `<userData>/roots.json`, extra roots only: `{ "roots": [{ "id": "<uuid>", "path": "<absolute real path>" }] }` (oldest first). Written atomically (temp file + rename), mode 0600. Missing file = none. Corrupt or invalid JSON: logged in main, treated as none, rewritten on the next add/remove. Entries with a non-UUID id or relative path are dropped on load.
+
+### Files (v2)
+- Both calls take `root` (Root.id), `repo` (project name) and a repo-relative path; validation is §5. They never reject: failure is in `state`. Neither is cached; each call reads the disk.
+- `listDir(root, repo, relDir)`: `relDir` `''` is the repo's top level. Returns one level only. Entries: hidden ones removed (list below), then sorted directories first, then files, each case-insensitive by name (`localeCompare` with `sensitivity: 'base'` is fine), then cut to the first 1,000; `truncated` = how many were cut (0 if none). `isSymlink` true for symlinks; `kind` comes from following the link. `state`: `gone` (repo or directory missing, or not a directory), `unreadable` (EACCES etc.), `outside` (the real path leaves the repo, e.g. a symlinked dir pointing out), `invalid` (unknown root, bad repo, or a path breaking the §5 rules, including a hidden segment).
+- `readFile(root, repo, relPath)`: reads at most the first 256 KiB (262,144 bytes) of a regular file. If the first 8,192 bytes contain a NUL: `{state:'binary'}`. Else `{state:'text', text, truncated}` with `truncated = file size > 262144`. Not a regular file (directory, fifo, device) or EACCES: `unreadable`. Missing: `gone`. Real path outside the repo: `outside`. Same `invalid` rule as `listDir`.
+- **Hidden entries** (compared case-insensitively against each path segment and, for `listDir`, each entry name; any match is filtered or refused):
+  - exact names `.git`, `node_modules`, `.netrc`, `.npmrc`, `.ssh`, `.aws`, `.gnupg`, `.docker`, `.pypirc`, `.git-credentials`
+  - names starting `credentials` or `secrets.`
+  - names starting `.env` (so `.env`, `.env.local`, `.envrc`)
+  - `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, each with or without a trailing `.<anything>` (so `id_rsa.pub` too)
+  - extensions `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.ppk`, `.p8`, `.kdbx`
+  - Other dotfiles (`.github`, `.gitignore`) are shown. The realpath of a symlink target is checked against the same list (a link to `.env` is `invalid`).
+
 ### Chats
-- `startChat(repo, prompt?)`: main validates (§5), spawns, and resolves `{ok:true, value: chat}`. Initial status per spec §3: with a prompt `working`; without `needs_you`/`input` and no notification; socket down `unknown`. Main sends `onChatsChanged` before resolving; the renderer should still upsert the returned chat if it is missing from its list.
+- `startChat(root, repo, prompt?)`: main validates (§5), spawns, and resolves `{ok:true, value: chat}`. The chat gets `root` = the given root id. Initial status per spec §3: with a prompt `working`; without `needs_you`/`input` and no notification; socket down `unknown`. Main sends `onChatsChanged` before resolving; the renderer should still upsert the returned chat if it is missing from its list.
 - `endChat(chatId)`: SIGHUP, SIGKILL after 2s. Removes the chat, withdraws its notification, broadcasts. Unknown id: no-op.
 - `dismissChat(chatId)`: removes a chat only if `status === 'exited'`; otherwise no-op.
 - `listChats()`: snapshot of all chats ordered by `startedAt` ascending. Lanes and sorting by `statusSince` are the renderer's job.
@@ -131,6 +192,8 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 |---|---|---|
 | `refresh` | `projects:refresh` | invoke |
 | `getProjectDocs` | `projects:docs` | invoke |
+| `listRoots` / `addRoot` / `removeRoot` | `roots:list` / `roots:add` / `roots:remove` | invoke |
+| `listDir` / `readFile` | `files:listDir` / `files:readFile` | invoke |
 | `startChat` / `endChat` / `dismissChat` / `listChats` | `chats:start` / `chats:end` / `chats:dismiss` / `chats:list` | invoke |
 | `setViewedChat` | `chats:setViewed` | send |
 | `ptyScrollback` | `pty:scrollback` | invoke |
@@ -178,7 +241,7 @@ Main accepts only: a first line that is a UUID of a **live** chat, valid JSON ob
 Environment overrides read by main (ignored unless `NODE_ENV=test`, except where noted):
 | Env | Effect |
 |---|---|
-| `AGENT_CONTROL_REPOS_ROOT` | repos root instead of `~/dev/GitHub` (the display `reposRoot` still shows `~` form when under home, else the absolute path) |
+| `AGENT_CONTROL_REPOS_ROOT` | default root instead of `~/dev/GitHub` (its `Root.display` still shows `~` form when under home, else the absolute path) |
 | `AGENT_CONTROL_HOOK_WATCHDOG=1` | enable the 15s "No hook events received" check (V2b), which is off under test by default |
 | `AGENT_CONTROL_SHELL_ENV=inherit` | skip the login-shell capture, use `process.env` (so the test PATH with the stub `claude` is used). `claude` is looked up on the cached PATH on every `refresh()`. |
 | `AGENT_CONTROL_FORCE_SOCKET_FAIL=1` | the socket bind fails on both the data-dir path and the tmp fallback (AC27) |
@@ -191,16 +254,19 @@ interface AgentControlTest {
   trayTitle: string                                  // last value passed to tray.setTitle
   loginItemCalls: Array<{ openAtLogin: boolean }>    // args of every setLoginItemSettings
   quitDialog: { answer: 'quit' | 'cancel'; shown: string[] }  // `shown` = message texts, default answer 'cancel'
+  folderDialog: { answer: string | null; shown: number }  // v2: addRoot's dialog; answer = absolute path "picked" (null = cancel, the default); `shown` counts opens
   chatPids(): Record<string, number>                 // chatId -> pty pid (AC24, AC30, AC32)
   trayShow(): void                                   // same as a tray left-click
   requestQuit(): void                                // same as Cmd+Q
 }
 ```
-Under test: notifications are recorded and **not** shown; `click()` runs the real click handler (show window, send `chats:open`). `setLoginItemSettings` is **not** called for real: calls are recorded and an in-memory flag backs `getLoginItemSettings`, so the test run never registers a login item. The Quit dialog goes through `quitDialog` instead of a native dialog; "quit" kills all ptys then exits.
+Under test: notifications are recorded and **not** shown; `click()` runs the real click handler (show window, send `chats:open`). `setLoginItemSettings` is **not** called for real: calls are recorded and an in-memory flag backs `getLoginItemSettings`, so the test run never registers a login item. `addRoot` goes through `folderDialog` instead of the native picker (increments `shown`, returns `answer`; the same realpath and validation then run). The Quit dialog goes through `quitDialog` instead of a native dialog; "quit" kills all ptys then exits.
 
 ## 5. Validation (at the main boundary; the renderer is untrusted)
 
-- `repo`: a string, 1..255 chars, not `.` or `..`, no `/`, `\` or NUL, not starting with `.`. Else `INVALID_REPO`. Main joins it to the repos root, `realpath`s it, and requires a direct child of the real root containing `.git` (a file or folder). A symlink escaping the root is `INVALID_REPO`; a missing folder or `.git` is `REPO_GONE`. The renderer never sends a path.
+- `root`: a string equal to `'default'` or a UUID of a configured root, else `INVALID_ROOT` (`listDir`/`readFile`: `invalid`; `getProjectDocs`: empty docs). Roots are never given as paths (`addRoot` takes none; the dialog is in main).
+- `repo`: a string, 1..255 chars, not `.` or `..`, no `/`, `\` or NUL, not starting with `.`. Else `INVALID_REPO`. Main joins it to the root, `realpath`s it, and requires a direct child of the root's real path containing `.git` (a file or folder). A symlink escaping the root is `INVALID_REPO`; a missing folder or `.git` is `REPO_GONE`. **Exception, one-project root** (the root's real path has `.git`): `repo` must equal `basename(root real path)` and resolves to the root itself (the leading-`.` rule does not apply); any other value is `INVALID_REPO`. A configured root whose folder is gone: `REPO_GONE`. The renderer never sends a path.
+- `relDir` / `relPath` (`listDir`, `readFile`): a string, at most 4,096 chars, `''` allowed only for `relDir`; split on `/`, no empty segment, no `.` or `..` segment, no leading `/` (absolute), no `\`, no NUL; no segment on the hidden list (§2 Files). Violations: `invalid`. Then main joins to the repo's real path, `realpath`s the result and requires it equal to or inside the repo's real path (else `outside`), and that its repo-relative segments are not hidden (else `invalid`). Non-string arguments: `invalid`.
 - `prompt`: optional string. Main trims it; empty after trim means no prompt. More than 100,000 characters (`String.length`, after trim) is `PROMPT_TOO_LONG`. A non-string or a prompt containing NUL is `INVALID_ARGUMENT`. Otherwise passed byte-for-byte as one argv element.
 - `startChat` also returns `CLAUDE_MISSING` (rechecked at call time) and `SPAWN_FAILED`.
 - `chatId`: must match the UUID regex, else the call is a no-op / empty value. Unknown ids are the same.

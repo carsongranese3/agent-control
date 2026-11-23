@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, Chat, Project } from '../shared/types'
+import { Sidebar } from './Sidebar'
+import { Workspace } from './Workspace'
 import { Board } from './Board'
-import { ChatView } from './ChatView'
-import { go, isNeeds, vtName } from './util'
+import { go } from './util'
 
 const api = window.agentControl
-type View = { chatId: string; fresh: boolean; vt?: string } | null
+// The three-pane view; `prev` is where Back goes (null = the tab's board/grid).
+interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; prev: View }
+interface ChatV { kind: 'chat'; chatId: string; fresh: boolean; vt?: string; prev: View }
+type View = ProjView | ChatV | null
+export type Tab = 'chats' | 'projects'
 
+const TABS: [Tab, string, string][] = [
+  ['chats', 'Chats', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
+  ['projects', 'Projects', 'M3 6.5A1.5 1.5 0 014.5 5H9l2 2h8.5A1.5 1.5 0 0121 8.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 17.5z']
+]
+
+const TOGGLE = 'M4 5h16v14H4zM9 5v14'
 const RAIL = [
   ['Skills', 'M12 3l2.6 5.6 6 .6-4.5 4 1.3 6L12 16.2 6.6 19.2l1.3-6-4.5-4 6-.6z'],
   ['Agents', 'M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 010 6M18 14c2 .7 3 2.8 3 6M12 8a3.2 3.2 0 11-6.4 0 3.2 3.2 0 016.4 0z'],
@@ -20,8 +31,11 @@ export default function App() {
   const [loadError, setLoadError] = useState(false)
   const [chats, setChats] = useState<Chat[]>([])
   const [view, setView] = useState<View>(null)
+  const [tab, setTab] = useState<Tab>('chats')
   const [error, setError] = useState<string | null>(null)
-  const [lastRepo, setLastRepo] = useState<string | null>(null)
+  const [lastProj, setLastProj] = useState<{ root: string; name: string } | null>(null)
+  const [sbOpen, setSbOpen] = useState(true)
+  const [selRoot, setSelRoot] = useState('default')
   const chatsRef = useRef(chats)
   chatsRef.current = chats
 
@@ -40,62 +54,87 @@ export default function App() {
       api.onAppStateChanged(setAppState),
       api.onOpenChat((id) =>
         id && chatsRef.current.some((c) => c.id === id)
-          ? go(() => setView({ chatId: id, fresh: false }), 'chat-h1')
-          : go(() => setView(null), 'board-h1'))
+          ? go(() => setView({ kind: 'chat', chatId: id, fresh: false, prev: null }), 'chat-h1')
+          : go(() => { setView(null); setTab('chats') }, 'board-h1'))
     ]
     api.listChats().then(setChats)
     return () => { window.removeEventListener('focus', load); offs.forEach((f) => f()) }
   }, [load])
 
-  useEffect(() => api.setViewedChat(view?.chatId ?? null), [view?.chatId])
+  const viewedChat = view?.kind === 'chat' ? view.chatId : null
+  useEffect(() => api.setViewedChat(viewedChat), [viewedChat])
 
-  // The open chat vanished (self-exit 0, ended elsewhere): back to the board.
+  // The open chat vanished (self-exit 0, ended elsewhere): back to its project view (spec §11).
   useEffect(() => {
-    if (view && !chats.some((c) => c.id === view.chatId)) {
-      setView(null)
-      setTimeout(() => document.getElementById('board-h1')?.focus())
+    if (view?.kind === 'chat' && !chats.some((c) => c.id === view.chatId)) {
+      setView(view.prev)
+      setTimeout(() => document.getElementById(view.prev ? 'project-h1' : 'board-h1')?.focus())
     }
   }, [chats, view])
 
-  const back = useCallback(() => go(() => setView(null), 'board-h1'), [])
+  const back = useCallback(() => {
+    if (!view) return
+    go(() => setView(view.prev), view.prev ? (view.prev.kind === 'project' ? 'project-h1' : 'chat-h1') : 'board-h1')
+  }, [view])
 
-  // Esc goes Back only from outside the terminal; inside, claude uses it to interrupt.
+  // Esc goes Back only from outside the terminal (inside, claude uses it to interrupt).
+  // An open preview or context menu takes the Esc first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && view && !(e.target as Element).closest?.('.xterm')) back()
+      if (e.key !== 'Escape' || !view || (e.target as Element).closest?.('.xterm')) return
+      if (document.querySelector('[data-preview], [role="menu"]')) return
+      back()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [view, back])
 
-  async function newChat(repo: string, prompt?: string, vt?: string) {
+  async function newChat(root: string, repo: string, prompt?: string) {
     setError(null)
-    setLastRepo(repo)
-    const r = await api.startChat(repo, prompt)
+    setLastProj({ root, name: repo })
+    const r = await api.startChat(root, repo, prompt)
     if (!r.ok) {
       setError(r.error.code === 'REPO_GONE' ? 'That repo is gone.' : r.error.message)
       return false
     }
     const chat = r.value
+    // Back from a new chat goes to the project view it was started from, if any.
+    const prev = view?.kind === 'project' ? view : view?.kind === 'chat' ? view.prev : null
     go(() => {
       setChats((cs) => (cs.some((c) => c.id === chat.id) ? cs : [...cs, chat]))
-      setView({ chatId: chat.id, fresh: true, vt })
+      setView({ kind: 'chat', chatId: chat.id, fresh: true, prev })
     }, null)
     return true
   }
 
   const end = (id: string) => { api.endChat(id) }
   const dismiss = (id: string) => { api.dismissChat(id) }
-  const open = (chatId: string) => go(() => setView({ chatId, fresh: false }), 'chat-h1')
-  const current = view && chats.find((c) => c.id === view.chatId)
+  const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, fresh: false, prev: null }), 'chat-h1')
+  const openFromWs = (chatId: string) =>
+    go(() => setView({ kind: 'chat', chatId, fresh: false, prev: view?.kind === 'chat' ? view.prev : view }), 'chat-h1')
+  const openProject = (root: string, repo: string, vt?: string) =>
+    go(() => setView({ kind: 'project', root, repo, vt, prev: null }), 'project-h1')
+
+  const roots = appState?.roots ?? []
+  const sel = roots.some((r) => r.id === selRoot) ? selRoot : 'default'
   const noClaude = appState ? !appState.claudeFound : false
-  const needsDot = (name: string) => chats.some((c) => c.repo === name && isNeeds(c))
+  const current = view?.kind === 'chat' ? chats.find((c) => c.id === view.chatId) : undefined
+  const wsRoot = view?.kind === 'project' ? view.root : current?.root
+  const wsRepo = view?.kind === 'project' ? view.repo : current?.repo
+  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : tab === 'projects' && view?.kind === 'project' ? 'All projects' : 'All chats'
 
   return (
     <div className="shell">
       <nav aria-label="Sections" className="rail">
-        <button className="rail-item" aria-current="page" onClick={back}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>Chats
+        {TABS.map(([t, name, d]) => (
+          <button key={t} className="rail-item" aria-current={tab === t ? 'page' : undefined}
+            onClick={() => go(() => { setView(null); setTab(t) }, 'board-h1')}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>{name}
+          </button>
+        ))}
+        <button className="rail-item" aria-expanded={sbOpen} aria-disabled={view ? 'true' : undefined}
+          onClick={() => !view && setSbOpen((o) => !o)}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d={TOGGLE} /></svg>Toggle sidebar
         </button>
         {RAIL.map(([name, d]) => (
           <button key={name} className="rail-item" aria-disabled="true" tabIndex={-1} title="Coming later" onClick={(e) => e.preventDefault()}>
@@ -104,34 +143,23 @@ export default function App() {
         ))}
       </nav>
 
-      <aside aria-label="Projects" className="sidebar">
-        <p className="root">{appState?.reposRoot ?? '~/dev/GitHub'}</p>
-        {projects?.length === 0 && <p className="muted small pad">No repos found in {appState?.reposRoot ?? '~/dev/GitHub'}</p>}
-        {projects?.map((p) => {
-          const n = chats.filter((c) => c.repo === p.name)
-          const color = needsDot(p.name) ? 'var(--needs)' : n.length ? 'var(--working)' : '#3A3D46'
-          return (
-            <button key={p.name} className="repo" aria-label={`New chat in ${p.name}`} disabled={noClaude}
-              title={noClaude ? "claude isn't on your PATH" : undefined} onClick={() => newChat(p.name)}>
-              <span className={`dot ${n.length && !needsDot(p.name) ? 'pulse' : ''}`} style={{ background: color }} />
-              <span className="grow">{p.name}</span>
-              <span className="mono muted small">{n.length || ''}</span>
-            </button>
-          )
-        })}
-      </aside>
+      <Sidebar tab={tab} hidden={!!view || !sbOpen} roots={roots} projects={projects ?? []} chats={chats}
+        selRoot={sel} onSelRoot={setSelRoot} onOpenProject={(r, n) => openProject(r, n)} onRootsChanged={load} />
 
-      <main>
+      <main className={view ? 'wide' : undefined}>
         {error && <p className="banner warn" role="alert">{error}</p>}
-        {current && view ? (
-          <ChatView
-            key={current.id} chat={current} projects={projects ?? []} fresh={view.fresh} vt={view.vt ?? vtName('card', current.id)}
-            onBack={back}
-            onEnd={() => { go(() => setView(null), 'board-h1'); current.status === 'exited' ? dismiss(current.id) : end(current.id) }}
+        {view && wsRoot !== undefined && wsRepo !== undefined ? (
+          <Workspace
+            key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current}
+            fresh={view.kind === 'chat' && view.fresh} vt={view.vt}
+            rootInfo={roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
+            projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
+            onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
+            onEnd={() => { if (current) { go(() => setView(null), 'board-h1'); current.status === 'exited' ? dismiss(current.id) : end(current.id) } }}
           />
         ) : (
-          <Board projects={projects} loadError={loadError} appState={appState} chats={chats} lastRepo={lastRepo}
-            onOpen={open} onEnd={end} onDismiss={dismiss} onNewChat={newChat} />
+          <Board tab={tab} projects={projects} roots={roots} selRoot={sel} loadError={loadError} appState={appState} chats={chats} lastProj={lastProj}
+            onOpen={openFromBoard} onEnd={end} onDismiss={dismiss} onNewChat={newChat} onOpenProject={openProject} />
         )}
       </main>
     </div>

@@ -18,6 +18,19 @@ export function parseMarkedEnv(out: string): Record<string, string> | null {
   return Object.keys(env).length ? env : null
 }
 
+// Set by a running Claude Code session for its own children. Inherited (e.g. the app was launched
+// from inside a claude terminal), they make every chat think it's a subagent and skip transcripts.
+const SESSION_VARS = ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT', 'AI_AGENT', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID',
+  'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_CHILD_NOTES_DIR', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_MESSAGING_SOCKET',
+  'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_CODE_EXECPATH']
+
+/** Copy of env without a parent Claude session's markers; user config like CLAUDE_CODE_USE_BEDROCK is kept. */
+export function withoutClaudeSession(env: Record<string, string>): Record<string, string> {
+  const out = { ...env }
+  for (const k of SESSION_VARS) delete out[k]
+  return out
+}
+
 /** Fixed, app-authored command; no user input reaches the shell. */
 export function captureLoginEnv(): Promise<Record<string, string>> {
   const fallback = () => process.env as Record<string, string>

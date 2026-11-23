@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, card, closeApp, launchWith, refocus, stubLog, type Harness } from './helpers'
+import { api, card, closeApp, launchWith, refocus, stubLog, tab, type Harness,  } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -15,14 +15,14 @@ const write = (root: string, repo: string, file: string, text: string) => {
   writeFileSync(join(root, repo, file), text)
 }
 const projCard = (h: Harness, name: string) => h.page.locator('.proj').filter({ has: h.page.locator('.pname', { hasText: new RegExp(`^${name}$`) }) })
-const sidebarNames = (h: Harness) => h.page.getByRole('complementary', { name: 'Projects' }).getByRole('button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
+const sidebarNames = (h: Harness) => h.page.getByRole('complementary', { name: 'Projects' }).locator('.repo').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
 
 test('AC1 sidebar and grid list alpha, Beta, gamma only, in that order', async () => {
   h = await launchWith({})
-  await expect.poll(() => sidebarNames(h)).toEqual(['New chat in alpha', 'New chat in Beta', 'New chat in gamma'])
-  const names = await h.page.locator('.proj .pname').allTextContents()
-  expect(names).toEqual(['alpha', 'Beta', 'gamma'])
+  await expect.poll(() => sidebarNames(h)).toEqual(['Open alpha', 'Open Beta', 'Open gamma'])
   expect(await h.page.getByRole('combobox', { name: 'Project' }).locator('option').allTextContents()).toEqual(['alpha', 'Beta', 'gamma'])
+  await tab(h, 'Projects')
+  await expect(h.page.locator('.proj .pname')).toHaveText(['alpha', 'Beta', 'gamma'])
   await expect(h.page.getByRole('complementary', { name: 'Projects' })).toContainText(h.reposRoot) // outside $HOME, so shown absolute
 })
 
@@ -34,6 +34,7 @@ test('AC2 decision text on the project card, markdown stripped and shown as text
       write(f.reposRoot, 'gamma', 'docs/decisions.md', `- ${ymd(3)} — three days\n`)
     }
   })
+  await tab(h, 'Projects')
   const a = projCard(h, 'alpha')
   await expect(a).toContainText('X. Y. with code and a link and <b>raw</b>')
   await expect(a).not.toContainText('**')
@@ -55,6 +56,7 @@ test('AC2b <when> wording: yesterday, last week, plain date', async () => {
       write(f.reposRoot, 'gamma', 'docs/decisions.md', `- ${ymd(30)} — thirty\n`)
     }
   })
+  await tab(h, 'Projects')
   await expect(projCard(h, 'alpha')).toContainText('decisions.md, yesterday')
   await expect(projCard(h, 'Beta')).toContainText('decisions.md, last week')
   await expect(projCard(h, 'gamma')).toContainText(`decisions.md, ${ymd(30)}`)
@@ -62,19 +64,24 @@ test('AC2b <when> wording: yesterday, last week, plain date', async () => {
 
 test('AC3 a repo added while unfocused shows up after focus (sidebar, grid, select)', async () => {
   h = await launchWith({})
+  await tab(h, 'Projects')
   await expect(h.page.locator('.proj')).toHaveCount(3)
   mkdirSync(join(h.reposRoot, 'delta', '.git'), { recursive: true })
   await expect(h.page.locator('.proj')).toHaveCount(3) // no focus yet, no refresh
   await refocus(h)
   await expect(h.page.locator('.proj .pname')).toHaveText(['alpha', 'Beta', 'delta', 'gamma'])
-  await expect(h.page.getByRole('button', { name: 'New chat in delta' })).toBeVisible()
+  await tab(h, 'Chats')
+  await expect(h.page.getByRole('button', { name: 'Open delta', exact: true })).toBeVisible()
   await expect(h.page.getByRole('combobox', { name: 'Project' }).locator('option')).toHaveText(['alpha', 'Beta', 'delta', 'gamma'])
 })
 
 test('AC4 empty repos root: "No repos found" and the quick-start controls are disabled', async () => {
   h = await launchWith({ repos: [] })
-  await expect(h.page.getByText(/^No repos found in /)).toHaveCount(2) // sidebar + grid
+  await expect(h.page.getByText(/^No repos found$/)).toHaveCount(1) // sidebar, under the root
+  await tab(h, 'Projects')
+  await expect(h.page.getByText(/^No repos found in /)).toHaveCount(1) // grid (the Projects sidebar lists roots only)
   await expect(h.page.getByText('Clone or create one, then come back to this window.')).toBeVisible()
+  await tab(h, 'Chats')
   await expect(h.page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
   await expect(h.page.getByRole('textbox', { name: 'First prompt' })).toBeDisabled()
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeDisabled()
@@ -83,7 +90,9 @@ test('AC4 empty repos root: "No repos found" and the quick-start controls are di
 
 test('AC4b missing repos root behaves like an empty one', async () => {
   h = await launchWith({ env: { AGENT_CONTROL_REPOS_ROOT: '/nonexistent/ac-e2e-root' } })
-  await expect(h.page.getByText(/^No repos found in /)).toHaveCount(2)
+  await tab(h, 'Projects')
+  await expect(h.page.getByText('Folder not found')).toHaveCount(1) // the grid (Projects sidebar lists roots only), spec §5
+  await tab(h, 'Chats')
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeDisabled()
 })
 
@@ -97,7 +106,7 @@ test('AC15 side panel: Next text + last 3 decisions newest first; absent without
   })
   await api.start(h, 'alpha', 'p1')
   await card(h, 'p1').getByRole('button', { name: /p1/ }).first().click()
-  const side = h.page.getByRole('complementary', { name: 'Chat details' })
+  const side = h.page.getByRole('complementary', { name: 'Sessions' })
   await expect(side.getByRole('heading', { name: 'Where the project stands' })).toBeVisible()
   await expect(side.locator('.next')).toContainText('Next, from CLAUDE.md:')
   await expect(side.locator('.next')).toContainText('Ship it')
@@ -108,7 +117,6 @@ test('AC15 side panel: Next text + last 3 decisions newest first; absent without
   await api.start(h, 'Beta', 'p2')
   await card(h, 'p2').getByRole('button', { name: /p2/ }).first().click()
   await expect(h.page.getByRole('heading', { level: 1, name: 'p2' })).toBeVisible()
-  await expect(h.page.getByRole('complementary', { name: 'Chat details' })).toHaveCount(0)
   await expect(h.page.getByText('Where the project stands')).toHaveCount(0)
 })
 
@@ -120,9 +128,11 @@ test('AC28 deleting a repo with an open chat: chat survives; refocus drops it fr
   await expect.poll(() => stubLog(h).length).toBe(1) // the stub must have started in alpha before it is deleted
   rmSync(join(h.reposRoot, 'alpha'), { recursive: true, force: true })
   await refocus(h)
+  await tab(h, 'Projects')
   await expect(h.page.locator('.proj .pname')).toHaveText(['Beta', 'gamma'])
-  await expect(h.page.getByRole('button', { name: 'New chat in alpha' })).toHaveCount(0)
-  await expect(h.page.getByRole('combobox', { name: 'Project' })).toHaveValue('Beta')
+  await expect(h.page.getByRole('button', { name: 'Open alpha', exact: true })).toHaveCount(0)
+  await tab(h, 'Chats')
+  await expect(h.page.getByRole('combobox', { name: 'Project' })).toHaveValue('default|Beta')
   expect((await api.chats(h)).some((x) => x.id === c.id && x.status === 'working')).toBe(true)
   // still on the board, and the card is still there
   await expect(h.page.getByRole('heading', { level: 1 }).first()).toBeVisible()
@@ -130,7 +140,7 @@ test('AC28 deleting a repo with an open chat: chat survives; refocus drops it fr
   await expect(k).toBeVisible()
   await k.getByRole('button', { name: /keep me/ }).first().click()
   await expect(h.page.getByRole('heading', { level: 1, name: 'keep me' })).toBeVisible()
-  await expect(h.page.getByRole('complementary', { name: 'Chat details' })).toHaveCount(0)
+  await expect(h.page.getByText('Where the project stands')).toHaveCount(0)
   // starting a chat in the vanished repo is refused with REPO_GONE
-  expect(await h.page.evaluate(() => window.agentControl.startChat('alpha'))).toMatchObject({ ok: false, error: { code: 'REPO_GONE' } })
+  expect(await h.page.evaluate(() => window.agentControl.startChat('default', 'alpha'))).toMatchObject({ ok: false, error: { code: 'REPO_GONE' } })
 })

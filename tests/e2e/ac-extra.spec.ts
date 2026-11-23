@@ -64,14 +64,14 @@ test('EDGE IPC with unknown ids / bad payloads is a silent no-op and never rejec
     const out: unknown[] = []
     for (const b of bad) {
       await a.endChat(b as never); await a.dismissChat(b as never)
-      out.push(await a.ptyScrollback(b as never), await a.getProjectDocs(b as never))
+      out.push(await a.ptyScrollback(b as never), await a.getProjectDocs('default', b as never))
       a.ptyWrite(b as never, 'x'); a.ptyResize(b as never, 80, 24); a.setViewedChat(b as never)
     }
     return out
   })
   for (let i = 0; i < r.length; i += 2) {
     expect(r[i]).toEqual({ data: '', end: 0 })
-    expect(r[i + 1]).toEqual({ next: null, decisions: [] })
+    expect(r[i + 1]).toEqual({ next: null, decisions: [], description: null })
   }
   const c = await api.start(h, 'alpha', 'bad resize')
   await h.page.evaluate((i) => { window.agentControl.ptyResize(i, 0, 5); window.agentControl.ptyResize(i, 5000, 5); window.agentControl.ptyResize(i, 1.5, 5); window.agentControl.ptyWrite(i, 5 as never) }, c.id)

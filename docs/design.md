@@ -9,13 +9,14 @@ One user who keeps Claude Code chats **short and throwaway**, writes decisions t
 
 ## Screens covered
 
-1. **Board** (default): a header ("N chats need you" plus a count of open chats and running subagents), the quick-start bar, a **Needs you** lane, a **Working** lane, and a **Projects** grid.
-2. **Open chat**: a back button, End chat / Hand off, a header card with a context meter, the embedded terminal (left), and a side panel (right) with the subagent timeline and "Where the project stands" (the Next line from CLAUDE.md plus recent decisions).
-3. Chrome: a 72px icon rail (Chats active; Skills, Agents, Plugins and GitHub are placeholders for later), and a 232px projects sidebar with a status dot and open count per project. Clicking a project starts a new chat there.
+1. **Board** (default): a header ("N chats need you" plus a count of open chats and running subagents), the quick-start bar, a **Needs you** lane and a **Working** lane. The **Projects** grid moved to its own rail tab on 2026-11-21 (see `docs/decisions.md`).
+2. **Open chat** (v1, superseded 2026-11-22 by 4): a back button, End chat / Hand off, a header card with a context meter, the embedded terminal, and a side panel with the subagent timeline and "Where the project stands".
+3. Chrome: a 72px icon rail (**Chats** and **Projects** tabs, the active one marked; a **Toggle sidebar** button; Skills, Agents, Plugins and GitHub are placeholders for later), and a 232px sidebar. On Chats it shows projects grouped under their roots (per-root collapse, Collapse all / Expand all), and on Projects it shows only the roots, where the selected root filters the grid. **Add root** sits above the roots; each extra root has a hover × and a right-click in-app menu ("Remove root", disabled for the default). Clicking a project opens the project view. The sidebar collapses to the left and is hidden in the project/chat view.
+4. **Project / chat view (v2)**: three panes (`.ws`: 240px Files tree / 1fr centre / 280px Sessions; one column under 900px). Left is the read-only file tree. The centre is the project (description, Next, decisions) or the chat (Back, End chat, header card, terminal). A file preview (rendered markdown or `<pre>` text, with a Close preview button) replaces the centre, and the terminal stays mounted behind it. Right is the Sessions list ("Open <title>"), the New chat box ("New chat in <repo>", optional first prompt) and "Where the project stands".
 
 ## Chat card anatomy
 
-Status and a live clock ("waiting m:ss" in amber for Needs you, elapsed time for Working), title, repo, the pending tool call for a permission ask, subagent timeline rows (name | bar over the last 5 min | duration; running bars have animated stripes), a context meter, and inline actions:
+Status and a live clock (elapsed time, shown only while Working; v2), title, repo, the pending tool call for a permission ask, subagent timeline rows (name | bar over the last 5 min | duration; running bars have animated stripes), a context meter, and inline actions:
 - permission ask: **Deny** / **Allow** (sends the answer to the chat's terminal)
 - finished: **End** / **Review**
 - working with context at 60% or more: **Hand off**
@@ -23,7 +24,7 @@ Status and a live clock ("waiting m:ss" in amber for Needs you, elapsed time for
 ## Signature interaction
 
 **Card to terminal morph.** A View Transition: `document.startViewTransition(() => setState(...))`. The clicked card's `view-transition-name: card-<id>` matches the open chat's header card. It takes .38s with `cubic-bezier(.2,.8,.2,1)`, and is skipped under `prefers-reduced-motion: reduce`. After `transition.finished`, focus moves to the heading (`tabindex="-1"`). With the React renderer, the update inside the callback must have committed before the callback resolves (use `flushSync`).
-It recurs on **Back** (morphs back to the card), **New chat** from a project card (`proj-<name>` morphs into the new chat's header), and **Hand off**.
+It recurs on **Back** (morphs back to the card), **Open <repo>** from a project card (`proj-<rootId>-<name>` morphs into the project view header), and **Hand off**.
 
 Small motion elsewhere: running subagent bars march (1s linear), working dots pulse (1.2s), and the terminal caret blinks. All of it is off under reduced motion.
 
@@ -41,6 +42,7 @@ Small motion elsewhere: running subagent bars march (1s linear), working dots pu
 | needs (amber) | `#F2B84B`, hover `#FFD27A`; needs-card bg `#2A2418`, border `#5A4720` | needs you, primary buttons, context of 60% or more |
 | working (teal) | `#5CC8B8`, stripe `#3FA394` | working, running subagents |
 | terminal bg | `#101114` | terminal panel |
+| menu border | `#3A3D46` | root context menu (`.ctxmenu`) |
 
 - Type: **Geist** (UI) and **Geist Mono** (data: repo names, clocks, the context meter, timelines). Bundle the fonts locally in the app rather than loading them from Google Fonts.
 - Sizes: board headline 34/600, card title 17/600, body 13–15, data 11–12 mono.

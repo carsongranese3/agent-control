@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseDecisions, parseNext } from '../../src/main/docs'
+import { parseDecisions, parseDescription, parseNext } from '../../src/main/docs'
 
 describe('parseNext', () => {
   it('reads the first line after Next: in ## Current run', () => {
@@ -25,4 +25,23 @@ describe('parseDecisions', () => {
     expect(parseDecisions('- partial\n- 2026-11-02 — ok', true)).toEqual([{ date: '2026-11-02', text: 'ok' }])
   })
   it('is empty for no list lines', () => expect(parseDecisions('')).toEqual([]))
+})
+
+describe('parseDescription', () => {
+  it('prefers the first paragraph under "## What this app is"', () => {
+    const md = '# P\n\nIntro line.\n\n## What this app is\n> quote\nA **personal** app for [chats](http://x)\nacross repos.\n\nSecond.\n## Next\nx'
+    expect(parseDescription(md)).toBe('A personal app for chats across repos.')
+  })
+  it('falls back to the first prose paragraph, skipping headings, lists, fences, badges', () => {
+    expect(parseDescription('# T\n\n![b](x)\n\n```\ncode\n```\n\n- item\n\nReal text.\n')).toBe('Real text.')
+  })
+  it('cuts at 160 chars with an ellipsis', () => {
+    const d = parseDescription('word '.repeat(60))!
+    expect(d.length).toBeLessThanOrEqual(161)
+    expect(d.endsWith('…')).toBe(true)
+  })
+  it('is null without prose', () => {
+    expect(parseDescription('')).toBeNull()
+    expect(parseDescription('# T\n\n- a\n- b\n')).toBeNull()
+  })
 })

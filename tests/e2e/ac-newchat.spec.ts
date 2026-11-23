@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, card, closeApp, launchWith, startUI, stubLog, type Harness } from './helpers'
+import { api, card, closeApp, launchWith, startUI, stubLog, tab, type Harness, newChatIn, cardNewChat } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -21,7 +21,7 @@ test('AC5 quick start: argv, cwd, title and terminal', async () => {
   expect(l.argv.slice(2)).toEqual(['--', 'fix it'])
   await expect(h1()).toHaveText('fix it')
   await expect(term()).toContainText('stub claude ready')
-  await expect(h.page.getByRole('textbox', { name: 'First prompt' })).toHaveCount(0) // moved to the chat view
+  await expect(h.page.getByRole('button', { name: /Start chat/ })).toHaveCount(0) // quick-start is on the board only
 })
 
 test('AC5b the quick-start field clears after a successful start', async () => {
@@ -89,22 +89,22 @@ test('AC9 20,000-char prompt intact; 100,001 chars disables Start chat with the 
   await ta.fill('y'.repeat(100_000))
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeEnabled()
   // main enforces the same cap independently of the UI
-  expect(await h.page.evaluate(() => window.agentControl.startChat('alpha', 'z'.repeat(100_001)))).toMatchObject({ ok: false, error: { code: 'PROMPT_TOO_LONG' } })
-  expect(await h.page.evaluate(() => window.agentControl.startChat('alpha', 'a\0b'))).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
-  expect(await h.page.evaluate(() => window.agentControl.startChat('alpha', 42 as unknown as string))).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
+  expect(await h.page.evaluate(() => window.agentControl.startChat('default', 'alpha', 'z'.repeat(100_001)))).toMatchObject({ ok: false, error: { code: 'PROMPT_TOO_LONG' } })
+  expect(await h.page.evaluate(() => window.agentControl.startChat('default', 'alpha', 'a\0b'))).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
+  expect(await h.page.evaluate(() => window.agentControl.startChat('default', 'alpha', 42 as unknown as string))).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
   expect(stubLog(h)).toHaveLength(1)
 })
 
 test('AC10 sidebar row and project-card New chat start a prompt-less chat in gamma', async () => {
   h = await launchWith({})
-  await h.page.getByRole('button', { name: 'New chat in gamma' }).click()
+  await newChatIn(h, 'gamma')
   await expect.poll(() => stubLog(h).length).toBe(1)
   expect(stubLog(h)[0].cwd).toBe(`${h.reposRoot}/gamma`)
   expect(stubLog(h)[0].argv).toHaveLength(2)
   await expect(h1()).toHaveText('New chat')
   await expect(h.page.locator('.pill', { hasText: 'gamma' })).toBeVisible()
-  await h.page.getByRole('button', { name: /All chats/ }).click()
-  await h.page.locator('.proj').filter({ hasText: 'gamma' }).getByRole('button', { name: 'New chat' }).click()
+  await tab(h, 'Projects')
+  await cardNewChat(h, 'gamma')
   await expect.poll(() => stubLog(h).length).toBe(2)
   expect(stubLog(h)[1].cwd).toBe(`${h.reposRoot}/gamma`)
   expect(stubLog(h)[1].argv).toHaveLength(2)
@@ -121,7 +121,7 @@ test('AC11 the renderer cannot start a chat outside the repos root', async () =>
   const bad = ['../../etc', '..', '.', '/etc', '/', '', 'a/b', 'a\\b', '.hidden', 'alpha/../Beta', 'escape', 'notes', 'nope']
   const codes: Record<string, string> = {}
   for (const b of bad) {
-    const r = await h.page.evaluate((x) => window.agentControl.startChat(x), b)
+    const r = await h.page.evaluate((x) => window.agentControl.startChat('default', x), b)
     expect(r.ok, b).toBe(false)
     codes[b] = r.ok ? '' : r.error.code
   }
@@ -130,7 +130,7 @@ test('AC11 the renderer cannot start a chat outside the repos root', async () =>
   expect(codes['escape']).toBe('INVALID_REPO')
   expect(codes['notes']).toBe('REPO_GONE')
   for (const v of [null, 5, {}, ['alpha']]) {
-    expect(await h.page.evaluate((x) => window.agentControl.startChat(x as never), v)).toMatchObject({ ok: false })
+    expect(await h.page.evaluate((x) => window.agentControl.startChat('default', x as never), v)).toMatchObject({ ok: false })
   }
   expect(stubLog(h)).toHaveLength(0)
   expect(await api.chats(h)).toHaveLength(0)
@@ -148,13 +148,13 @@ test('AC21b every new-chat entry point focuses the terminal and keys reach the s
   await startUI(h, 'alpha', 'go')
   await typeAndCheck('viaquick')
   await h.page.getByRole('button', { name: /All chats/ }).click()
-  await h.page.getByRole('button', { name: 'New chat in Beta' }).click()
+  await newChatIn(h, 'Beta')
   await typeAndCheck('viasidebar')
-  await h.page.getByRole('button', { name: /All chats/ }).click()
-  await h.page.locator('.proj').filter({ hasText: 'gamma' }).getByRole('button', { name: 'New chat' }).click()
+  await tab(h, 'Projects')
+  await cardNewChat(h, 'gamma')
   await typeAndCheck('viacard')
   // an existing chat opened from the board focuses the h1, not the terminal (Q5)
-  await h.page.getByRole('button', { name: /All chats/ }).click()
+  await tab(h, 'Chats')
   await card(h, 'go').getByRole('button', { name: /go/ }).first().click()
   await expect(h.page.locator('#chat-h1')).toBeFocused()
 })

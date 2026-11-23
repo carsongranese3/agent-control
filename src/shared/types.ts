@@ -9,14 +9,24 @@ export interface Decision {
 export interface ProjectDocs {
   next: string | null          // first line after "Next:" in CLAUDE.md "## Current run", markers stripped; null if absent
   decisions: Decision[]        // last 3 of docs/decisions.md, NEWEST FIRST; [] if missing/unreadable
+  description: string | null   // v2: first prose paragraph of CLAUDE.md, markdown stripped, <=160 chars + '…'; null if none
+}
+export interface Root {
+  id: string                   // opaque; 'default' for the default root, else a UUID v4 persisted in roots.json
+  path: string                 // absolute real path; informational only, the renderer never sends it back
+  display: string              // '~' for home, e.g. '~/dev/GitHub'
+  isDefault: boolean           // the default root can't be removed
+  state: 'ok' | 'missing' | 'unreadable'   // folder gone / can't be read; rechecked on refresh, listRoots, add, remove
 }
 export interface Project {
-  name: string                 // folder name under the repos root
+  root: string                 // Root.id
+  name: string                 // folder name under the root; for a one-project root, basename of the root's real path
   docs: ProjectDocs            // card shows docs.decisions[0]
 }
 
 export interface Chat {
   id: string                   // UUID v4
+  root: string                 // Root.id it was started in; kept even if the root is later removed
   repo: string                 // project name (may no longer be in the projects list, AC28)
   title: string                // first prompt, newlines -> spaces, trimmed, max 80 chars then '…'; else 'New chat'
   status: ChatStatus
@@ -28,18 +38,34 @@ export interface Chat {
 }
 
 export interface AppState {
-  reposRoot: string            // display form, '~' for home, e.g. '~/dev/GitHub'
+  roots: Root[]                // v2: extra roots oldest first, then the default root last (replaces reposRoot)
   claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
 }
 
 export type ErrorCode =
-  | 'INVALID_REPO'      // failed validation or outside the repos root
+  | 'INVALID_ROOT'      // v2: root id is not a known root
+  | 'CANCELLED'         // v2: addRoot folder dialog cancelled
+  | 'ROOT_FORBIDDEN'    // v2: addRoot choice is '/' or the home folder
+  | 'ROOT_UNREADABLE'   // v2: addRoot choice is not a readable directory
+  | 'ROOT_SAVE_FAILED'  // v2: roots.json could not be written; change not applied
+  | 'INVALID_REPO'      // failed validation or outside the root
   | 'REPO_GONE'         // valid name but folder or .git no longer exists -> show "That repo is gone"
   | 'CLAUDE_MISSING'
   | 'PROMPT_TOO_LONG'
   | 'INVALID_ARGUMENT'  // wrong type, NUL char in prompt, etc.
   | 'SPAWN_FAILED'
+export interface DirEntry {
+  name: string
+  kind: 'dir' | 'file'         // a symlink reports the kind of its target; a broken symlink is 'file'
+  isSymlink: boolean
+}
+export type DirListing =
+  | { state: 'ok'; entries: DirEntry[]; truncated: number }   // dirs first, then files, each case-insensitive; max 1,000 entries; truncated = how many more were not returned
+  | { state: 'gone' | 'unreadable' | 'outside' | 'invalid' }
+export type FileContent =
+  | { state: 'text'; text: string; truncated: boolean }       // text = first 256KB (bytes) decoded UTF-8 with replacement; truncated = file was larger
+  | { state: 'binary' | 'gone' | 'unreadable' | 'outside' | 'invalid' }
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: ErrorCode; message: string } }
@@ -47,8 +73,13 @@ export type Result<T> =
 // docs/api.md §2: the shape of window.agentControl
 export interface AgentControlApi {
   refresh(): Promise<{ projects: Project[]; appState: AppState }>
-  getProjectDocs(repo: string): Promise<ProjectDocs>
-  startChat(repo: string, prompt?: string): Promise<Result<Chat>>
+  getProjectDocs(root: string, repo: string): Promise<ProjectDocs>
+  listRoots(): Promise<Root[]>
+  addRoot(): Promise<Result<{ root: Root; added: boolean }>>   // added=false: duplicate, root is the existing one
+  removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op
+  listDir(root: string, repo: string, relDir: string): Promise<DirListing>
+  readFile(root: string, repo: string, relPath: string): Promise<FileContent>
+  startChat(root: string, repo: string, prompt?: string): Promise<Result<Chat>>
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>
   listChats(): Promise<Chat[]>

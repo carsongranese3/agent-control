@@ -65,18 +65,22 @@ export const T = (h: Harness) => h.app.evaluate(() => {
   }
 })
 
+/** Switch the left-rail tab: 'Chats' (board) or 'Projects' (project boxes). */
+export const tab = (h: Harness, name: 'Chats' | 'Projects') =>
+  h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name }).click()
+
 export async function closeApp(h: Harness) {
   await h.app.evaluate(() => { (globalThis as any).__agentControlTest.quitDialog.answer = 'quit' }).catch(() => {})
   await h.app.close().catch(() => {})
 }
 
 export const api = {
-  start: (h: Harness, repo: string, prompt?: string) =>
-    h.page.evaluate(async ([r, p]) => {
-      const res = await window.agentControl.startChat(r, p)
+  start: (h: Harness, repo: string, prompt?: string, root = 'default') =>
+    h.page.evaluate(async ([r, p, ro]) => {
+      const res = await window.agentControl.startChat(ro, r, p)
       if (!res.ok) throw new Error(res.error.code)
       return res.value
-    }, [repo, prompt] as const),
+    }, [repo, prompt, root] as const),
   chats: (h: Harness) => h.page.evaluate(() => window.agentControl.listChats()),
   write: (h: Harness, id: string, data: string) => h.page.evaluate(([i, d]) => window.agentControl.ptyWrite(i, d), [id, data] as const),
   scrollback: (h: Harness, id: string) => h.page.evaluate((i) => window.agentControl.ptyScrollback(i), id)
@@ -89,6 +93,23 @@ export async function startUI(h: Harness, repo: string, prompt?: string) {
   await ta.fill(prompt ?? '')
   await ta.press('Enter')
 }
+
+/** Sidebar (Chats tab) -> "Open <repo>" -> Sessions "New chat in <repo>", with an optional first prompt. */
+export async function newChatIn(h: Harness, repo: string, root?: string, prompt?: string) {
+  const sb = h.page.getByRole('complementary', { name: 'Projects' })
+  await (root ? sb.getByRole('group', { name: root }) : sb).getByRole('button', { name: `Open ${repo}`, exact: true }).click()
+  const s = sessions(h)
+  if (prompt) await s.getByRole('textbox', { name: 'First prompt' }).fill(prompt)
+  await s.getByRole('button', { name: `New chat in ${repo}` }).click()
+}
+
+/** Projects tab card -> project view -> Sessions "New chat in <repo>". */
+export async function cardNewChat(h: Harness, repo: string) {
+  await h.page.getByRole('button', { name: `Open ${repo}`, exact: true }).click()
+  await sessions(h).getByRole('button', { name: `New chat in ${repo}` }).click()
+}
+
+export const sessions = (h: Harness) => h.page.getByRole('complementary', { name: 'Sessions' })
 
 /** The window 'focus' event is what triggers refresh() (api.md). */
 export const refocus = (h: Harness) => h.page.evaluate(() => window.dispatchEvent(new Event('focus')))

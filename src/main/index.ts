@@ -1,13 +1,14 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, Tray, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, writeFileSync } from 'node:fs'
+import { chmodSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AppState, Chat, ErrorCode, Result } from '../shared/types'
+import type { AppState, Chat, ErrorCode, Result, Root } from '../shared/types'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
-import { captureLoginEnv, findClaude } from './env'
-import { discoverProjects, displayPath, resolveRepo } from './repos'
+import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
+import { discoverProjects, listDir, readFile, resolveRepo, type Resolved } from './repos'
+import { checkNewRoot, RootStore } from './roots'
 import { startSocket } from './socket'
 import { isUuid } from './status'
 
@@ -15,6 +16,8 @@ const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
 if (!app.requestSingleInstanceLock()) app.quit()
 app.on('second-instance', () => showWindow())
 const REPOS_ROOT = (TEST && process.env.AGENT_CONTROL_REPOS_ROOT) || join(homedir(), 'dev', 'GitHub')
+const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
+let store: RootStore // created in whenReady (needs userData)
 const MAX_PROMPT = 100_000
 const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources')
 const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure']
@@ -38,6 +41,7 @@ const T = {
   trayTitle: '',
   loginItemCalls: [] as Array<{ openAtLogin: boolean }>,
   quitDialog: { answer: 'cancel' as 'quit' | 'cancel', shown: [] as string[] },
+  folderDialog: { answer: null as string | null, shown: 0 },
   chatPids: () => chats.pids(),
   trayShow: () => showWindow(),
   requestQuit: () => app.quit()
@@ -82,12 +86,14 @@ const chats: ChatManager = new ChatManager({
   }
 })
 
-function appState(): AppState { return { reposRoot: displayPath(REPOS_ROOT), claudeFound, status } }
-function setState(patch: { claudeFound?: boolean; status?: AppState['status'] }) {
-  const before = JSON.stringify(appState())
+function appState(): AppState { return { roots: store ? store.list() : [], claudeFound, status } }
+let lastState = ''
+function setState(patch: { claudeFound?: boolean; status?: AppState['status'] } = {}) {
   if (patch.claudeFound !== undefined) claudeFound = patch.claudeFound
   if (patch.status) status = patch.status
-  if (JSON.stringify(appState()) !== before) win?.webContents.send('app:stateChanged', appState())
+  const s = appState()
+  const j = JSON.stringify(s)
+  if (j !== lastState) { lastState = j; win?.webContents.send('app:stateChanged', s) }
 }
 function recheckClaude() { setState({ claudeFound: !!findClaude(loginEnv.PATH) }) }
 
@@ -97,9 +103,14 @@ const makeTitle = (p: string) => {
 }
 const err = (code: ErrorCode, message: string): Result<never> => ({ ok: false, error: { code, message } })
 
-async function startChat(repo: unknown, prompt: unknown): Promise<Result<Chat>> {
-  const r = resolveRepo(REPOS_ROOT, repo)
-  if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : 'Invalid repo')
+const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 'INVALID_ROOT' } => {
+  const p = store.path(root)
+  return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
+}
+
+async function startChat(root: unknown, repo: unknown, prompt: unknown): Promise<Result<Chat>> {
+  const r = resolveIn(root, repo)
+  if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
   if (prompt !== undefined && (typeof prompt !== 'string' || prompt.includes('\0'))) return err('INVALID_ARGUMENT', 'Invalid prompt')
   const p = ((prompt as string | undefined) ?? '').trim()
   if (p.length > MAX_PROMPT) return err('PROMPT_TOO_LONG', `Prompt too long (max ${MAX_PROMPT.toLocaleString('en-US')} characters)`)
@@ -110,7 +121,7 @@ async function startChat(repo: unknown, prompt: unknown): Promise<Result<Chat>> 
   const id = randomUUID()
   const now = Date.now()
   const chat: Chat = {
-    id, repo: r.path.split('/').pop()!, startedAt: now, statusSince: now,
+    id, root: root as string, repo: r.path.split('/').pop()!, startedAt: now, statusSince: now,
     title: makeTitle(p),
     ...(!status.on ? { status: 'unknown' } : p ? { status: 'working' } : { status: 'needs_you', needsReason: 'input' })
   }
@@ -208,13 +219,55 @@ const own = (e: IpcMainInvokeEvent | { sender: unknown }) => !!win && e.sender =
 const handle = (ch: string, empty: unknown, fn: (...a: any[]) => unknown) => ipcMain.handle(ch, (e, ...a) => (own(e) ? fn(...a) : empty))
 const listen = (ch: string, fn: (...a: any[]) => void) => ipcMain.on(ch, (e, ...a) => { if (own(e)) fn(...a) })
 
+const NO_DOCS = { next: null, decisions: [], description: null }
+
+async function addRoot(): Promise<Result<{ root: Root; added: boolean }>> {
+  let choice: string | null
+  if (TEST) { T.folderDialog.shown++; choice = T.folderDialog.answer }
+  else {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] })
+    choice = r.canceled ? null : r.filePaths[0] ?? null
+  }
+  if (!choice) return err('CANCELLED', 'Cancelled')
+  let p: string
+  try { p = realpathSync(choice) } catch { return err('ROOT_UNREADABLE', 'Not a readable folder') }
+  const bad = checkNewRoot(p, real(homedir()))
+  if (bad) return err(bad, bad === 'ROOT_FORBIDDEN' ? 'That folder cannot be a root' : 'Not a readable folder')
+  try {
+    const v = store.add(p)
+    if (v.added) setState()
+    return { ok: true, value: v }
+  } catch (e) { return err('ROOT_SAVE_FAILED', (e as Error).message.slice(0, 120)) }
+}
+
+function removeRoot(id: unknown): Result<Root[]> {
+  try { if (store.remove(id)) setState() } catch (e) { return err('ROOT_SAVE_FAILED', (e as Error).message.slice(0, 120)) }
+  return { ok: true, value: store.list() }
+}
+
+function fileCall<T extends { state: string }>(root: unknown, repo: unknown, fn: (path: string) => T): T | { state: 'gone' | 'invalid' } {
+  const r = resolveIn(root, repo)
+  return r.ok ? fn(r.path) : { state: r.code === 'REPO_GONE' ? 'gone' : 'invalid' }
+}
+
 function registerIpc() {
-  handle('projects:refresh', { projects: [], appState: appState() }, () => { recheckClaude(); return { projects: discoverProjects(REPOS_ROOT), appState: appState() } })
-  handle('projects:docs', { next: null, decisions: [] }, (repo: unknown) => {
-    const r = resolveRepo(REPOS_ROOT, repo)
-    return r.ok ? readProjectDocs(r.path) : { next: null, decisions: [] }
+  handle('projects:refresh', { projects: [], appState: appState() }, () => {
+    recheckClaude()
+    setState()
+    const projects = store.list().flatMap((r) => discoverProjects(r.id, r.path)) // stable sort keeps root order on ties
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+    return { projects, appState: appState() }
   })
-  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (repo, prompt) => startChat(repo, prompt))
+  handle('projects:docs', NO_DOCS, (root: unknown, repo: unknown) => {
+    const r = resolveIn(root, repo)
+    return r.ok ? readProjectDocs(r.path) : NO_DOCS
+  })
+  handle('roots:list', [], () => store.list())
+  handle('roots:add', err('INVALID_ARGUMENT', 'Invalid sender'), () => addRoot())
+  handle('roots:remove', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => removeRoot(id))
+  handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel)))
+  handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel)))
+  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, prompt) => startChat(root, repo, prompt))
   handle('chats:end', undefined, (id) => { if (isUuid(id)) chats.end(id) })
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
@@ -228,12 +281,13 @@ function registerIpc() {
 }
 
 app.whenReady().then(async () => {
+  store = new RootStore(join(app.getPath('userData'), 'roots.json'), real(REPOS_ROOT))
   registerIpc()
   const hidden = !TEST && (() => { try { return app.getLoginItemSettings().wasOpenedAtLogin } catch { return false } })()
   createWindow(hidden)
   createTray()
   powerMonitor.on('shutdown', () => { quitting = true })
-  loginEnv = TEST && process.env.AGENT_CONTROL_SHELL_ENV === 'inherit' ? (process.env as Record<string, string>) : await captureLoginEnv()
+  loginEnv = withoutClaudeSession(TEST && process.env.AGENT_CONTROL_SHELL_ENV === 'inherit' ? (process.env as Record<string, string>) : await captureLoginEnv())
   recheckClaude()
   await setupStatus()
 })

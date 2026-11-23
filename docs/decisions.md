@@ -29,3 +29,41 @@
   - The tray icon is a generated placeholder, and there is no app icon.
   - An Esc interrupt or a manual permission deny leaves a stale status until the next hook event (spec §3).
 - 2026-11-21 — **Packaged-app fix: `resetAdHocDarwinSignature: true` in electronFuses.** Flipping fuses broke the ad-hoc signature and arm64 macOS SIGKILLed the app at launch (exit 137). Found during the manual AC34 install; e2e doesn't cover it because it runs the unpackaged build.
+- 2026-11-21 — **Projects grid moved to its own rail tab.** The rail now has **Chats** (header, quick-start, Needs you / Working) and **Projects** (the project boxes), one view at a time; the 232px repo sidebar is unchanged. The tab is renderer state only (no IPC change) and isn't remembered across launches. Back returns to the tab the chat was opened from; a tray/notification open with an unknown chat id lands on Chats. Tests switch tabs with `tab(h, name)` in `tests/e2e/helpers.ts`.
+- 2026-11-21 — **Chats never inherit a parent Claude session's markers.** `withoutClaudeSession` (`src/main/env.ts`) drops `CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION`, the session id/messaging vars etc. from the captured env. Launching the app from inside a `claude` terminal had made every chat think it was a subagent, which turned transcript saving off. Only that fixed list is removed, so user config like `CLAUDE_CODE_USE_BEDROCK` still passes through.
+- 2026-11-22 — **V2 scope (from `changes.txt`) answers.** Clicking a project card on the Projects tab opens the same three-pane view as a sidebar project or chat (files left, active project/chat centre, sessions right). Roots are removed with a hover × plus a right-click "Remove root" menu, and `~/dev/GitHub` stays the default root. The subagent view in the centre is held for a later feature. The new layout matches the existing design tokens and components, with no prototype.
+- 2026-11-22 — **V2 orchestrator calls (before the spec).**
+  - The clock shows only while Working. `clock()` returns null for `needs_you`, so the "waiting" label goes too.
+  - A project is identified by root + folder name. `Project`, `Chat`, `startChat` and `getProjectDocs` gain a `root` field, because folder names can collide across roots.
+  - Roots persist in `<userData>/roots.json`, the app's only new write. That location is allowed because it isn't `~/.claude` or a repo.
+  - Roots are added only through the main-process folder dialog. The renderer never sends a root path; it sends the id of a known root.
+  - `/` and the home folder are rejected as roots, and `~/dev/GitHub` (or `AGENT_CONTROL_REPOS_ROOT` under test) is the default root and can't be removed.
+  - Collapse state (sidebar, collapse-all) is kept in memory only.
+  - The file viewer is read-only and runs in main, with these limits:
+    - Paths are realpath-confined to the repo, and `..`, absolute paths, NUL and symlink escapes are rejected.
+    - `.git` and `node_modules` are hidden. `.env*` and key files are hidden too, so secrets never reach the UI.
+    - Files are capped at 256KB, and binary files (NUL sniff) show "binary file".
+  - Markdown preview uses `react-markdown`, which renders without innerHTML and with raw HTML disabled. It is the one new dependency. Code shows as plain text in a `<pre>`, with no syntax highlighting.
+  - The project description is the first prose paragraph of the repo's `CLAUDE.md` (under "## What this app is" if present), stripped of markdown and cut to about 160 characters. `decisions` stays for the chat side panel.
+- 2026-11-22 — **V2 spec approved** (`specs/v2.md`), with these answers:
+  - A folder that is itself a repo becomes a one-project root.
+  - The sidebar hides in both the project and chat views.
+  - Files over 256KB show the first 256KB with a note.
+  - The in-app Remove root menu (role menu) is used instead of a native one, so it can be tested.
+- 2026-11-22 — **V2 IPC contract locked** (`docs/api.md`, `src/shared/types.ts`).
+  - The default root's id is `'default'`, and extra roots get UUIDs.
+  - Adding a duplicate root returns `ok:true` with `added:false` and the existing root, so the UI can focus it.
+  - A one-project root's project name is `basename(realpath(root))`, the one case where the name may start with `.`.
+  - The hidden-entry list is fixed in api.md §5.
+- 2026-11-22 — **Exit-0 return target.** A chat that exits with code 0 returns to wherever it was opened from: the project view if opened from a project's Sessions pane, the board otherwise. This keeps v1 AC25 and overrides spec v2 §11's "always the project view". Project-card view-transition names are `proj-<rootId>-<name>`.
+- 2026-11-22 — **V2 built.** QA gate: GO (unit 83/83, e2e 64/64, two runs, no AC32 flake). Security: GO (0 Critical/High).
+  - The security lows were fixed:
+    - The hidden list now includes `.ssh`, `.aws`, `.gnupg`, `.docker`, `.pypirc`, `.git-credentials`, `credentials*`, `secrets.*`, `*.p8` and `*.kdbx`.
+    - `loadRoots` re-checks stored roots (realpath, and drops `/`, home, the `default` id and duplicates).
+    - An e2e test covers markdown with a `javascript:` link and an onerror image.
+    - After the fixes: unit 98/98, e2e 64/64.
+  - The realpath→open race (TOCTOU) was accepted, because it needs local write access to the repo.
+- 2026-11-22 — **Known gaps (V2):**
+  - No e2e tests for the tree's arrow, Home, End and Enter keys, the window-focus re-list, the notification-to-Chats-board path, or the Working-only clock (it is unit-tested).
+  - The hidden list matches `credentials`/`secrets.` by prefix only.
+  - The new layout has not been reviewed visually yet.

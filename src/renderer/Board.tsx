@@ -1,29 +1,25 @@
-import { useEffect, useState } from 'react'
-import type { AppState, Chat, Project } from '../shared/types'
-import { clock, isNeeds, statusLabel, vtName, when } from './util'
+import { useState } from 'react'
+import type { AppState, Chat, Project, Root } from '../shared/types'
+import type { Tab } from './App'
+import { clock, isNeeds, sameProject, statusLabel, useNow, vtName, when } from './util'
 
 const MAX_PROMPT = 100_000
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
 
 interface Props {
+  tab: Tab
   projects: Project[] | null
   loadError: boolean
   appState: AppState | null
   chats: Chat[]
-  lastRepo: string | null
+  roots: Root[]
+  selRoot: string
+  lastProj: { root: string; name: string } | null
   onOpen(id: string): void
   onEnd(id: string): void
   onDismiss(id: string): void
-  onNewChat(repo: string, prompt?: string, vt?: string): Promise<boolean>
-}
-
-function useNow() {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [])
-  return now
+  onNewChat(root: string, repo: string, prompt?: string): Promise<boolean>
+  onOpenProject(root: string, repo: string, vt?: string): void
 }
 
 function Card({ chat, now, onOpen, onEnd, onDismiss }: { chat: Chat; now: number } & Pick<Props, 'onEnd' | 'onDismiss'> & { onOpen(): void }) {
@@ -62,27 +58,65 @@ function Lane({ label, color, empty, chats, now, ...h }: { label: string; color:
   )
 }
 
-export function Board({ projects, loadError, appState, chats, lastRepo, onOpen, onEnd, onDismiss, onNewChat }: Props) {
+export function Board({ tab, projects, roots, selRoot, loadError, appState, chats, lastProj, onOpen, onEnd, onDismiss, onNewChat, onOpenProject }: Props) {
   const now = useNow()
   const [text, setText] = useState('')
   const list = projects ?? []
-  const repo = list.some((p) => p.name === lastRepo) ? lastRepo! : list[0]?.name ?? ''
+  const key = (p: { root: string; name: string }) => `${p.root}|${p.name}` // root ids never contain '|'
   const [pick, setPick] = useState<string | null>(null)
-  const selected = pick && list.some((p) => p.name === pick) ? pick : repo
+  const selected = [pick, lastProj && key(lastProj)].find((k) => k && list.some((p) => key(p) === k)) ?? (list[0] ? key(list[0]) : '')
 
   const needs = chats.filter(isNeeds).sort((a, b) => a.statusSince - b.statusSince)
   const working = chats.filter((c) => !isNeeds(c)).sort((a, b) => a.statusSince - b.statusSince)
   const noClaude = appState ? !appState.claudeFound : false
   const blocked = noClaude || list.length === 0
   const tooLong = text.trim().length > MAX_PROMPT
-  const noRepos = projects !== null && list.length === 0 && !loadError
-  const root = appState?.reposRoot ?? '~/dev/GitHub'
+  const rootInfo = roots.find((r) => r.id === selRoot)
+  const root = rootInfo?.display ?? '~/dev/GitHub'
+  const inRoot = list.filter((p) => p.root === selRoot)
+  const noRepos = projects !== null && inRoot.length === 0 && !loadError
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault()
     if (blocked || tooLong || !selected) return
-    if (await onNewChat(selected, text.trim() || undefined)) setText('')
+    const i = selected.indexOf('|')
+    if (await onNewChat(selected.slice(0, i), selected.slice(i + 1), text.trim() || undefined)) setText('')
   }
+
+  if (tab === 'projects') return (
+    <>
+      <header className="boardhead">
+        <div>
+          <h1 id="board-h1" tabIndex={-1}>Projects</h1>
+          <p className="sub">{inRoot.length === 1 ? '1 project' : `${inRoot.length} projects`} in {root}</p>
+        </div>
+        {noClaude && <p className="banner warn" role="alert">{NO_CLAUDE.replaceAll('`', '')}</p>}
+        {loadError && <p className="banner warn" role="alert">Couldn't read your projects. Focus this window to try again.</p>}
+      </header>
+      <section className="lane">
+        {projects === null && !loadError ? <p className="muted note">Loading projects…</p>
+          : rootInfo && rootInfo.state !== 'ok' ? <p className="muted note">{rootInfo.state === 'missing' ? 'Folder not found' : "Can't read this folder"}</p>
+          : noRepos ? <p className="muted note">No repos found in {root}. Clone or create one, then come back to this window.</p>
+          : (
+            <div className="grid projs">
+              {inRoot.map((p) => {
+                const d = p.docs.decisions[0]
+                const n = chats.filter((c) => sameProject(c, p.root, p.name)).length
+                const vt = vtName('proj', `${p.root}-${p.name}`)
+                return (
+                  <button className="proj" key={p.name} aria-label={`Open ${p.name}`} style={{ viewTransitionName: vt }} onClick={() => onOpenProject(p.root, p.name, vt)}>
+                    <span className="row"><span className="pname">{p.name}</span><span className="muted small">{n || ''}</span></span>
+                    {p.docs.description && <span className="desc">{p.docs.description}</span>}
+                    {d && <span className="decision">{d.text}</span>}
+                    {d && <span className="mono faint">{when(d)}</span>}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+      </section>
+    </>
+  )
 
   return (
     <>
@@ -99,7 +133,10 @@ export function Board({ projects, loadError, appState, chats, lastRepo, onOpen, 
         <form onSubmit={submit} className="quick">
           <label className="sr" htmlFor="quick-project">Project</label>
           <select id="quick-project" className="field" value={selected} disabled={blocked} title={noClaude ? NO_CLAUDE : undefined} onChange={(e) => setPick(e.target.value)}>
-            {list.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+            {roots.map((r) => {
+              const mine = list.filter((p) => p.root === r.id)
+              return mine.length ? <optgroup key={r.id} label={r.display}>{mine.map((p) => <option key={key(p)} value={key(p)}>{p.name}</option>)}</optgroup> : null
+            })}
           </select>
           <textarea
             className="field prompt" rows={1} aria-label="First prompt" autoComplete="off" placeholder="Start a chat: what should it do?…"
@@ -116,29 +153,6 @@ export function Board({ projects, loadError, appState, chats, lastRepo, onOpen, 
       <Lane label="Needs you" color="var(--needs)" empty="Nothing waiting on you." chats={needs} now={now} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
       <Lane label="Working" color="var(--working)" empty="No chats working." chats={working} now={now} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
 
-      <section className="lane">
-        <h2>Projects</h2>
-        {projects === null && !loadError ? <p className="muted note">Loading projects…</p>
-          : noRepos ? <p className="muted note">No repos found in {root}. Clone or create one, then come back to this window.</p>
-          : (
-            <div className="grid projs">
-              {list.map((p) => {
-                const d = p.docs.decisions[0]
-                const n = chats.filter((c) => c.repo === p.name).length
-                return (
-                  <div className="proj" key={p.name} style={{ viewTransitionName: vtName('proj', p.name) }}>
-                    <span className="row"><span className="pname">{p.name}</span><span className="muted small">{n || ''}</span></span>
-                    {d && <span className="decision">{d.text}</span>}
-                    <span className="row">
-                      <span className="mono faint">{when(d)}</span>
-                      <button className="btn ghost" disabled={noClaude} title={noClaude ? NO_CLAUDE : undefined} onClick={() => onNewChat(p.name, undefined, vtName('proj', p.name))}>New chat</button>
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-      </section>
     </>
   )
 }

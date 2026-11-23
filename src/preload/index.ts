@@ -13,8 +13,13 @@ ipcRenderer.on('pty:data', (_, m) => ptySubs.forEach((f) => f(m)))
 
 const api: AgentControlApi = {
   refresh: () => ipcRenderer.invoke('projects:refresh'),
-  getProjectDocs: (repo: string) => ipcRenderer.invoke('projects:docs', repo),
-  startChat: (repo: string, prompt?: string) => ipcRenderer.invoke('chats:start', repo, prompt),
+  getProjectDocs: (root: string, repo: string) => ipcRenderer.invoke('projects:docs', root, repo),
+  listRoots: () => ipcRenderer.invoke('roots:list'),
+  addRoot: () => ipcRenderer.invoke('roots:add'),
+  removeRoot: (id: string) => ipcRenderer.invoke('roots:remove', id),
+  listDir: (root: string, repo: string, rel: string) => ipcRenderer.invoke('files:listDir', root, repo, rel),
+  readFile: (root: string, repo: string, rel: string) => ipcRenderer.invoke('files:readFile', root, repo, rel),
+  startChat: (root: string, repo: string, prompt?: string) => ipcRenderer.invoke('chats:start', root, repo, prompt),
   endChat: (id: string) => ipcRenderer.invoke('chats:end', id),
   dismissChat: (id: string) => ipcRenderer.invoke('chats:dismiss', id),
   listChats: () => ipcRenderer.invoke('chats:list'),

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { alive, api, card, closeApp, launchWith, refocus, sleep, startUI, stubLog, T, ROOT, type Harness } from './helpers'
+import { alive, api, card, closeApp, launchWith, refocus, sleep, startUI, stubLog, sessions, T, ROOT, tab, type Harness, newChatIn } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -25,7 +25,7 @@ test('AC24 End on a Needs you card kills the pty, removes the card, drops counts
   await expect(card(h, 'end me')).toHaveCount(0)
   await expect(h.page.getByText('No chats open')).toBeVisible()
   await expect(h1()).toHaveText('Nothing needs you')
-  await expect(h.page.getByRole('button', { name: 'New chat in alpha' })).toHaveText('alpha')
+  await expect(h.page.getByRole('button', { name: 'Open alpha', exact: true })).toHaveText('alpha')
   await expect.poll(async () => (await T(h)).trayTitle).toBe('')
   expect((await T(h)).notifications[0].withdrawn).toBe(true)
 })
@@ -83,15 +83,17 @@ test('AC26 no claude on PATH: banner, every new-chat control disabled; adding it
   await expect(h.page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
   await expect(h.page.getByRole('textbox', { name: 'First prompt' })).toBeDisabled()
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeDisabled()
-  for (const n of ['alpha', 'Beta', 'gamma']) await expect(h.page.getByRole('button', { name: `New chat in ${n}` })).toBeDisabled()
-  await expect(h.page.locator('.proj').getByRole('button', { name: 'New chat' })).toHaveCount(3)
-  for (const b of await h.page.locator('.proj').getByRole('button', { name: 'New chat' }).all()) await expect(b).toBeDisabled()
-  expect(await h.page.evaluate(() => window.agentControl.startChat('alpha'))).toMatchObject({ ok: false, error: { code: 'CLAUDE_MISSING' } })
+  await h.page.getByRole('button', { name: 'Open alpha', exact: true }).click() // opening still works
+  await expect(sessions(h).getByRole('button', { name: 'New chat in alpha' })).toBeDisabled()
+  await expect(sessions(h).getByRole('textbox', { name: 'First prompt' })).toBeDisabled()
+  await tab(h, 'Chats')
+  expect(await h.page.evaluate(() => window.agentControl.startChat('default', 'alpha'))).toMatchObject({ ok: false, error: { code: 'CLAUDE_MISSING' } })
   symlinkSync(join(ROOT, 'tests/fixtures/claude'), join(bin, 'claude'))
   await refocus(h)
   await expect(h.page.getByText("isn't on your PATH")).toHaveCount(0)
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeEnabled()
-  await expect(h.page.getByRole('button', { name: 'New chat in alpha' })).toBeEnabled()
+  await h.page.getByRole('button', { name: 'Open alpha', exact: true }).click()
+  await expect(sessions(h).getByRole('button', { name: 'New chat in alpha' })).toBeEnabled()
 })
 
 test('AC27 socket cannot bind: "Chat status is off" banner; chat still spawns without --settings and shows as Open', async () => {
@@ -103,7 +105,7 @@ test('AC27 socket cannot bind: "Chat status is off" banner; chat still spawns wi
   await h.page.getByRole('button', { name: /All chats/ }).click()
   const w = h.page.locator('section.lane').filter({ has: h.page.getByRole('heading', { level: 2, name: /Working/ }) })
   await expect(w.locator('article').filter({ hasText: 'no hooks' })).toContainText('Open')
-  await h.page.getByRole('button', { name: 'New chat in Beta' }).click()
+  await newChatIn(h, 'Beta')
   await expect.poll(() => stubLog(h).length).toBe(2)
   expect(stubLog(h)[1].argv).toEqual([]) // no prompt, no settings
 })
@@ -193,6 +195,6 @@ test('AC33 security config: contextIsolation, no nodeIntegration, sandbox; rende
     ipc: typeof (window as any).ipcRenderer, keys: Object.keys(window.agentControl).sort()
   }))
   expect(r).toMatchObject({ req: 'undefined', proc: 'undefined', mod: 'undefined', ipc: 'undefined' })
-  expect(r.keys).toEqual(['dismissChat', 'endChat', 'getAppState', 'getOpenAtLogin', 'getProjectDocs', 'listChats', 'onAppStateChanged',
-    'onChatsChanged', 'onOpenChat', 'onPtyData', 'ptyResize', 'ptyScrollback', 'ptyWrite', 'refresh', 'setOpenAtLogin', 'setViewedChat', 'startChat'])
+  expect(r.keys).toEqual(['addRoot', 'dismissChat', 'endChat', 'getAppState', 'getOpenAtLogin', 'getProjectDocs', 'listChats', 'listDir', 'listRoots', 'onAppStateChanged',
+    'onChatsChanged', 'onOpenChat', 'onPtyData', 'ptyResize', 'ptyScrollback', 'ptyWrite', 'readFile', 'refresh', 'removeRoot', 'setOpenAtLogin', 'setViewedChat', 'startChat'])
 })

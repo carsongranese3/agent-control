@@ -23,9 +23,9 @@ test('AC18 working clock ticks; :perm moves to Needs you within 1s with label, m
   const n = card(h, 'status test')
   await expect(n).toContainText('Asking permission')
   await expect(n).toContainText('Claude needs your permission to use Bash')
-  await expect(n).toContainText(/waiting 0:0\d/)
+  await expect(n).not.toContainText(/waiting|\d:\d\d/) // no clock while Needs you (V2-AC1)
   await expect(h1()).toHaveText('1 chat needs you')
-  await expect(h.page.getByRole('button', { name: 'New chat in alpha' }).locator('.dot')).toHaveCSS('background-color', 'rgb(242, 184, 75)')
+  await expect(h.page.getByRole('button', { name: 'Open alpha', exact: true }).locator('.dot')).toHaveCSS('background-color', 'rgb(242, 184, 75)')
 })
 
 test('AC19 :work -> Working; :stop -> Finished; :idle right after :stop keeps the clock and adds no notification', async () => {

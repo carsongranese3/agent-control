@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Chat, Decision } from '../shared/types'
 
@@ -13,13 +14,13 @@ export function statusLabel(c: Chat): string {
 }
 
 export function clock(c: Chat, now: number): string | null {
-  if (c.status === 'exited' || c.status === 'unknown') return null
+  if (c.status !== 'working') return null // only Working shows a clock (v2 §4)
   const s = Math.max(0, Math.floor((now - c.statusSince) / 1000))
   const h = Math.floor(s / 3600)
   const t = h
     ? `${h}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
     : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-  return c.status === 'needs_you' ? `waiting ${t}` : t
+  return t
 }
 
 export function when(d: Decision | undefined): string {
@@ -46,3 +47,14 @@ export function go(update: () => void, focusId: string | null) {
   }
   document.startViewTransition(run).finished.finally(done)
 }
+
+export function useNow() {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return now
+}
+
+export const sameProject = (c: Chat, root: string, repo: string) => c.root === root && c.repo === repo

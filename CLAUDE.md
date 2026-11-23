@@ -5,7 +5,7 @@
 ## What this app is
 A personal macOS app that lives in the menu bar and runs Claude Code chats across every repo in `~/dev/GitHub` from one window. Each chat is the real `claude` CLI in an embedded terminal, so permissions, slash commands, skills, agents and `~/.claude` settings all work unchanged. Built for short, throwaway chats: the project and its documented decisions are what last, chats are cheap to start and end, and subagents are shown live.
 
-**v1 scope:** projects sidebar (repos in `~/dev/GitHub`); New chat in any repo with an optional first prompt (quick-start bar); the board of open chats and the open-chat view with the live terminal; End chat; **chat status** (needs you / working, from Claude Code hooks) with the board's Needs you and Working lanes, and a **macOS notification** when a chat needs you; lives in the menu bar (closing the window hides it, the tray icon reopens it) and can open at login. Later, via `/feature`: subagent timelines; Allow/Deny from the board; the context meter and Hand off; git worktrees; the Skills/Agents/Plugins/GitHub sections.
+**v1 scope:** projects sidebar (repos in `~/dev/GitHub`); New chat in any repo with an optional first prompt (quick-start bar); the board of open chats and the open-chat view with the live terminal; End chat; **chat status** (needs you / working, from Claude Code hooks) with the board's Needs you and Working lanes, and a **macOS notification** when a chat needs you; lives in the menu bar (closing the window hides it, the tray icon reopens it) and can open at login. **v2:** multiple roots (Add root via the folder picker, remove with × or right-click; `~/dev/GitHub` is the default); a collapsible sidebar grouped by root (roots only on the Projects tab); a brief project description from each repo's `CLAUDE.md`; a three-pane project/chat view (read-only file tree and preview on the left, project or terminal in the centre, Sessions with New chat on the right); the clock ticks only while Working. Later, via `/feature`: subagent timelines; Allow/Deny from the board; the context meter and Hand off; git worktrees; the Skills/Agents/Plugins/GitHub sections.
 
 ## Tech stack
 - Language / runtime: TypeScript, Electron (Node in the main process), macOS on Apple Silicon only. Use Node 24 for npm (`export PATH=~/.nvm/versions/node/v24.16.0/bin:$PATH`); nvm's default v20 is too old for the tooling
@@ -16,28 +16,29 @@ A personal macOS app that lives in the menu bar and runs Claude Code chats acros
 
 ## Data sources
 - Local only, no external APIs in v1.
-- `~/dev/GitHub/*` — the repo list (folders containing `.git`).
-- `claude` CLI on the user's PATH. The env is captured once with `$SHELL -ilc` (interactive + login, because the user's PATH is set in `~/.zshrc`), and `claude` is spawned with an args array: `--settings <file> -- <prompt>`.
-- Per repo, read-only: `CLAUDE.md` (`## Current run` Next line) and the tail of `docs/decisions.md`, for "Where the project stands".
+- Repo roots: `~/dev/GitHub` (default) plus any roots the user adds, saved in `<userData>/roots.json`. Each root lists its direct children containing `.git`, or is itself a one-project root if it has `.git`.
+- Per repo, read-only, through the file viewer: one directory level at a time and files up to 256KB, with the hidden list in `docs/api.md` §5.
+- `claude` CLI on the user's PATH. The env is captured once with `$SHELL -ilc` (interactive + login, because the user's PATH is set in `~/.zshrc`) and stripped of a parent Claude session's markers (`withoutClaudeSession`), and `claude` is spawned with an args array: `--settings <file> -- <prompt>`.
+- Per repo, read-only: `CLAUDE.md` (`## Current run` Next line) and the tail of `docs/decisions.md`, for "Where the project stands", and the first prose paragraph of `CLAUDE.md` for the project description.
 - Claude Code hooks (v1: status). Each chat the app starts gets its hooks through `claude --settings <app-owned hooks-settings.json in userData>`, never by editing `~/.claude/settings.json` (checked: they merge with the user's own hooks). The hook is `/bin/sh resources/hook/hook.sh`, which pipes the chat id plus the raw hook JSON to the app's Unix socket with `/usr/bin/nc -U`. The wire format is in `docs/api.md` §3.
 - Later: subagent events from the same hooks; `~/.claude/projects/` transcripts (context %).
 - Refresh requirements: terminals are live (pty stream); the repo list and project docs refresh on window focus.
 
 ## Conventions
 - `docs/api.md` is the **IPC contract** between main and renderer (channel names, payload shapes). It plays the role an HTTP API doc plays on other carson-team projects. Match its names exactly.
-- Security: the renderer runs with `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`; preload exposes only the contract's functions. Never pass a renderer string to a shell — spawn `claude` with an args array and a repo path validated to sit under `~/dev/GitHub`.
-- In v1 the app never writes to `~/.claude` or to a repo's files; only the `claude` process it runs does.
+- Security: the renderer runs with `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`; preload exposes only the contract's functions. Never pass a renderer string to a shell — spawn `claude` with an args array and a repo path validated to sit under a configured root. The renderer sends root ids, never paths; file paths are confined in main (`docs/api.md` §5).
+- The app never writes to `~/.claude` or to a repo's files; only the `claude` process it runs does. Its only own write is `<userData>/roots.json` (0600, atomic).
 - Folders:
-  - `src/main/`: `index.ts` (window, IPC, tray, notifications), `chats.ts` (pty manager and scrollback), `status.ts` (pure status machine and wire parsing), `socket.ts`, `env.ts`, `repos.ts`, `docs.ts`
+  - `src/main/`: `index.ts` (window, IPC, tray, notifications), `chats.ts` (pty manager and scrollback), `status.ts` (pure status machine and wire parsing), `socket.ts`, `env.ts`, `repos.ts` (roots discovery, file listing and reading), `roots.ts` (roots.json store), `docs.ts`
   - `src/preload/`
   - `src/shared/types.ts`: the contract types plus `AgentControlApi`
-  - `src/renderer/`: React; `App`, `Board`, `ChatView`, `Terminal`, `styles.css`
+  - `src/renderer/`: React; `App`, `Sidebar`, `Board`, `Workspace` (three-pane view), `FileTree`, `Preview`, `ChatView`, `Terminal`, `styles.css`
   - `resources/`: `hook/hook.sh` and the tray icons, shipped via extraResources outside the asar
   - `tests/unit/`: vitest
   - `tests/e2e/`: Playwright `_electron`, with the stub in `tests/fixtures/claude`
-- Tests: e2e must set `__agentControlTest.quitDialog.answer = 'quit'` before closing the app, or the run hangs (see `tests/e2e/helpers.ts`). Find UI elements by role and accessible name. Sidebar project buttons are named "New chat in <repo>".
+- Tests: e2e must set `__agentControlTest.quitDialog.answer = 'quit'` before closing the app, or the run hangs (see `tests/e2e/helpers.ts`). Find UI elements by role and accessible name. Sidebar rows and project cards are named "Open <repo>" and open the project view; "New chat in <repo>" lives in its Sessions pane (helper `newChatIn`). The folder picker is driven by `__agentControlTest.folderDialog.answer`. The project boxes (`.proj`) live on the **Projects** rail tab; switch with `tab(h, 'Projects')` from `tests/e2e/helpers.ts`.
 - Test-only surfaces exist only when `NODE_ENV=test` and the app is unpackaged. Main is single-instance, and window navigation and new windows are denied. Keep it that way.
-- Keyboard: Esc outside the terminal goes Back; ⌘Esc leaves the terminal. Every other key belongs to `claude`.
+- Keyboard: Esc outside the terminal closes an open menu, then the file preview, then goes Back (chat → project → tab); ⌘Esc leaves the terminal. Every other key belongs to `claude`.
 - Field names are defined in specs and endpoint docs — match them exactly, do not invent.
 - Large files (over ~2,000 lines or ~200KB: logs, data extracts, long specs): use the headroom skill to outline them first and read only the needed line ranges, never Read them whole.
 

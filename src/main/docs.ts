@@ -29,7 +29,7 @@ export function parseDecisions(text: string, truncated = false): Decision[] {
     })
 }
 
-function readBytes(file: string, from: 'start' | 'end', max: number): { text: string; truncated: boolean } | null {
+export function readBytes(file: string, from: 'start' | 'end', max: number): { text: string; truncated: boolean; buf: Buffer } | null {
   try {
     const fd = openSync(file, 'r')
     try {
@@ -37,13 +37,34 @@ function readBytes(file: string, from: 'start' | 'end', max: number): { text: st
       const len = Math.min(size, max)
       const buf = Buffer.alloc(len)
       readSync(fd, buf, 0, len, from === 'end' ? size - len : 0)
-      return { text: buf.toString('utf8'), truncated: size > max }
+      return { text: buf.toString('utf8'), truncated: size > max, buf }
     } finally { closeSync(fd) }
   } catch { return null }
+}
+
+/** First prose paragraph, preferring the "## What this app is" section; markdown stripped, <=160 chars + '…'. */
+export function parseDescription(md: string): string | null {
+  const sec = md.search(/^##\s+What this app is\s*$/m)
+  const inSec = sec < 0 ? null : firstParagraph(md.slice(sec).replace(/^.*\n/, '').split(/^##\s/m)[0])
+  const p = inSec ?? firstParagraph(md)
+  if (!p) return null
+  return p.length > 160 ? p.slice(0, 160).trimEnd() + '…' : p
+}
+function firstParagraph(text: string): string | null {
+  const cur: string[] = []
+  let fence = false
+  for (const l of text.split('\n')) {
+    const t = l.trim()
+    if (/^(```|~~~)/.test(t)) { fence = !fence; if (cur.length) break; continue }
+    const prose = !fence && t !== '' && !/^(#|>|[-*+]\s|\d+[.)]\s|\||<|!\[|(-{3,}|\*{3,}|_{3,})$)/.test(t)
+    if (prose) cur.push(t)
+    else if (cur.length) break
+  }
+  return stripMd(cur.join(' ')) || null
 }
 
 export function readProjectDocs(repoPath: string): ProjectDocs {
   const c = readBytes(join(repoPath, 'CLAUDE.md'), 'start', 256 * 1024)
   const d = readBytes(join(repoPath, 'docs', 'decisions.md'), 'end', 64 * 1024)
-  return { next: c ? parseNext(c.text) : null, decisions: d ? parseDecisions(d.text, d.truncated) : [] }
+  return { next: c ? parseNext(c.text) : null, decisions: d ? parseDecisions(d.text, d.truncated) : [], description: c ? parseDescription(c.text) : null }
 }
