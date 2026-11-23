@@ -16,6 +16,8 @@ One user who keeps Claude Code chats **short and throwaway**, writes decisions t
 
 ## Chat card anatomy
 
+This is the mockup's anatomy. Built so far: status, clock, title, repo, Open/End and Dismiss (exited chats); subagent timelines, the context meter, Allow/Deny and Hand off are "Later" (see `CLAUDE.md`).
+
 Status and a live clock (elapsed time, shown only while Working; v2), title, repo, the pending tool call for a permission ask, subagent timeline rows (name | bar over the last 5 min | duration; running bars have animated stripes), a context meter, and inline actions:
 - permission ask: **Deny** / **Allow** (sends the answer to the chat's terminal)
 - finished: **End** / **Review**

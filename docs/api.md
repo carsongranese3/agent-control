@@ -33,7 +33,7 @@ export interface Root {
 export interface Project {
   root: string                 // Root.id
   name: string                 // folder name under the root; one-project root: basename of the root's real path
-  docs: ProjectDocs            // card shows docs.decisions[0]
+  docs: ProjectDocs            // card shows docs.description; decisions appear in the project view
 }
 
 export interface Chat {
@@ -178,7 +178,7 @@ export interface AgentControlApi {
 - `ptyResize(chatId, cols, rows)`: integers 1..1000, otherwise ignored. The pty starts at 120x32 and the renderer resizes after mount.
 
 ### App state
-- `getAppState()` returns the cached state. `onAppStateChanged` fires when `claudeFound` or `status` changes (for example the "No hook events received" case, spec V2b). `refresh()` is what rechecks `claude`.
+- `getAppState()` returns the cached state. `onAppStateChanged` fires when `claudeFound` or `status` changes (`status` changes only for the "Unsupported install path" or socket-down reasons). `refresh()` is what rechecks `claude`.
 - `getOpenAtLogin()` reads `app.getLoginItemSettings().openAtLogin`. `setOpenAtLogin(v)` calls `app.setLoginItemSettings({ openAtLogin: v })` and returns the re-read value. The tray checkbox uses the same code in main.
 
 ### Main-only (no renderer API)
@@ -241,7 +241,6 @@ Environment overrides read by main (ignored unless `NODE_ENV=test`, except where
 | Env | Effect |
 |---|---|
 | `AGENT_CONTROL_REPOS_ROOT` | default root instead of `~/dev/GitHub` (its `Root.display` still shows `~` form when under home, else the absolute path) |
-| `AGENT_CONTROL_HOOK_WATCHDOG=1` | enable the 15s "No hook events received" check (V2b), which is off under test by default |
 | `AGENT_CONTROL_SHELL_ENV=inherit` | skip the login-shell capture, use `process.env` (so the test PATH with the stub `claude` is used). `claude` is looked up on the cached PATH on every `refresh()`. |
 | `AGENT_CONTROL_FORCE_SOCKET_FAIL=1` | the socket bind fails on both the data-dir path and the tmp fallback (AC27) |
 | `--user-data-dir=<dir>` (Chromium flag) | `app.getPath('userData')`: socket, settings file |

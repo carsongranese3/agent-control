@@ -19,7 +19,7 @@ A personal macOS app that lives in the menu bar and runs Claude Code chats acros
 - Repo roots: `~/dev/GitHub` (default) plus any roots the user adds, saved in `<userData>/roots.json`. Each root lists its direct children containing `.git`, or is itself a one-project root if it has `.git`.
 - Per repo, read-only, through the file viewer: one directory level at a time and files up to 256KB, with the hidden list in `docs/api.md` §5.
 - `claude` CLI on the user's PATH. The env is captured once with `$SHELL -ilc` (interactive + login, because the user's PATH is set in `~/.zshrc`) and stripped of a parent Claude session's markers (`withoutClaudeSession`), and `claude` is spawned with an args array: `--settings <file>` (no prompt; the chat name stays in the app).
-- Per repo, read-only: `CLAUDE.md` (`## Current run` Next line) and the tail of `docs/decisions.md`, for "Where the project stands", and the first prose paragraph of `CLAUDE.md` (else `README.md`) for the project description.
+- Per repo, read-only: `CLAUDE.md` (`## Current run` Next line) and the tail of `docs/decisions.md`, for "Where the project stands", and the project description (first prose paragraph of `CLAUDE.md`, else `README.md`; rules in `docs/api.md` §1).
 - Claude Code hooks (v1: status). Each chat the app starts gets its hooks through `claude --settings <app-owned hooks-settings.json in userData>`, never by editing `~/.claude/settings.json` (checked: they merge with the user's own hooks). The hook is `/bin/sh resources/hook/hook.sh`, which pipes the chat id plus the raw hook JSON to the app's Unix socket with `/usr/bin/nc -U`. The wire format is in `docs/api.md` §3.
 - Later: subagent events from the same hooks; `~/.claude/projects/` transcripts (context %).
 - Refresh requirements: terminals are live (pty stream); the repo list and project docs refresh on window focus.
@@ -48,7 +48,7 @@ A personal macOS app that lives in the menu bar and runs Claude Code chats acros
 - Normalized data shapes: none (no external data). The shared types in `src/shared/types.ts` / `docs/api.md` §1 are the shapes
 - Decisions log: `docs/decisions.md`
 - Design reference, if a prototype was locked: `design/` (locked mockups, `.dc.html` from Claude Design) + `docs/design.md` (notes + canvas link)
-- Original notes: `prev-chat.txt`, `my-thoughts.txt`
+- Original notes: `prev-chat.txt`, `my-thoughts.txt`, `changes.txt` (the v2 request)
 
 ## Commands
 - Install: `npm install`   <!-- its postinstall makes node-pty's spawn-helper executable -->
