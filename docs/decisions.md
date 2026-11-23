@@ -67,3 +67,10 @@
   - No e2e tests for the tree's arrow, Home, End and Enter keys, the window-focus re-list, the notification-to-Chats-board path, or the Working-only clock (it is unit-tested).
   - The hidden list matches `credentials`/`secrets.` by prefix only.
   - The new layout has not been reviewed visually yet.
+- 2026-11-22 — **The chat name replaces the first prompt** (user request).
+  - Both New chat fields (the quick-start bar and Sessions) are now an optional "Chat name" input, max 80 characters, which becomes the chat title.
+  - Nothing is sent to `claude`, so every chat starts as Needs you / Waiting for input, and you type the first message in the terminal.
+  - `startChat(root, repo, name?)` replaces `prompt?`. `PROMPT_TOO_LONG` is gone. The spawn args are just `--settings <file>`.
+  - The V2b no-hook-events watchdog was removed, because it only armed after an app-submitted prompt.
+  - Chats can't be renamed after start (the user's choice).
+  - A future Hand off feature will need a prompt path again.

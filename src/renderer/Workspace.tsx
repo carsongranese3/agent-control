@@ -6,7 +6,6 @@ import { Preview } from './Preview'
 import { clock, go, isNeeds, sameProject, statusLabel, useNow, vtName, when } from './util'
 
 const api = window.agentControl
-const MAX_PROMPT = 100_000
 const NO_CLAUDE = "claude isn't on your PATH. Install Claude Code, then come back to this window."
 
 interface Props {
@@ -24,19 +23,18 @@ interface Props {
   onBack(): void
   onEnd(): void
   onOpenChat(id: string): void
-  onNewChat(root: string, repo: string, prompt?: string): Promise<boolean>
+  onNewChat(root: string, repo: string, name?: string): Promise<boolean>
 }
 
 function Sessions({ root, repo, chat, chats, docs, blockedReason, onOpenChat, onNewChat, onNew }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'onOpenChat' | 'onNewChat'> & { docs: ProjectDocs | null; blockedReason: string | null; onNew(): void }) {
   const now = useNow()
   const [text, setText] = useState('')
   const mine = chats.filter((c) => sameProject(c, root, repo))
-  const tooLong = text.trim().length > MAX_PROMPT
   const showDocs = chat && docs && (docs.next || docs.decisions.length > 0)
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault()
-    if (blockedReason || tooLong) return
+    if (blockedReason) return
     onNew()
     if (await onNewChat(root, repo, text.trim() || undefined)) setText('')
   }
@@ -61,12 +59,10 @@ function Sessions({ root, repo, chat, chats, docs, blockedReason, onOpenChat, on
         </div>
       )}
       <form onSubmit={submit} className="newchat">
-        <label className="sr" htmlFor="ws-prompt">First prompt</label>
-        <textarea id="ws-prompt" className="field prompt" rows={2} placeholder="First prompt (optional)" autoComplete="off"
-          value={text} disabled={!!blockedReason} title={blockedReason ?? undefined} onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e) }} />
-        <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason || tooLong} title={blockedReason ?? undefined}>New chat</button>
-        {tooLong && <p className="note err" role="alert">Prompt too long (max 100,000 characters)</p>}
+        <label className="sr" htmlFor="ws-name">Chat name</label>
+        <input id="ws-name" className="field prompt" placeholder="Name this chat (optional)" autoComplete="off" maxLength={80}
+          value={text} disabled={!!blockedReason} title={blockedReason ?? undefined} onChange={(e) => setText(e.target.value)} />
+        <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason} title={blockedReason ?? undefined}>New chat</button>
       </form>
       {showDocs && (
         <section className="stands">

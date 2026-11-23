@@ -24,7 +24,7 @@ test('AC12b subline wording and lane empty notes', async () => {
   await expect(h.page.getByText('Nothing waiting on you.')).toBeVisible()
   await expect(h.page.getByText('No chats working.')).toBeVisible()
   await expect(h1()).toHaveText('Nothing needs you')
-  await api.start(h, 'alpha', 'one')
+  await api.startWorking(h, 'alpha', 'one')
   await expect(h.page.getByText('1 chat open')).toBeVisible()
   await expect(h.page.getByRole('heading', { level: 2, name: /Working/ })).toContainText('1')
 })
@@ -40,7 +40,7 @@ test('AC13 open a card: title/repo pill; typing reaches the stub; board-time out
   await h.page.keyboard.press('Enter')
   await expect(term()).toContainText('echo: hello')
   await back().click()
-  await expect(h.page.getByRole('textbox', { name: 'First prompt' })).toBeVisible()
+  await expect(h.page.getByRole('textbox', { name: 'Chat name' })).toBeVisible()
   await api.write(h, c.id, 'while-away\n')
   await expect.poll(async () => (await api.scrollback(h, c.id)).data).toContain('echo: while-away')
   await open('hello chat').click()
@@ -100,7 +100,7 @@ test('AC16 normal motion: startViewTransition is used and card/header share card
 test('AC16b reduced motion: no view transition, views still swap and focus still moves; no pulsing', async () => {
   h = await launchWith({})
   await h.page.emulateMedia({ reducedMotion: 'reduce' })
-  await api.start(h, 'alpha', 'rm test')
+  await api.startWorking(h, 'alpha', 'rm test')
   await h.page.evaluate(() => {
     const w = window as unknown as { __vt: number }
     w.__vt = 0
@@ -131,7 +131,7 @@ test('AC17c rail tabs: Chats shows the lanes, Projects shows the project boxes; 
   await expect(h.page.locator('#board-h1')).toBeFocused()
   await expect(h.page.locator('.proj')).toHaveCount(3)
   await expect(h.page.getByRole('heading', { level: 2, name: /^Needs you/ })).toHaveCount(0)
-  await expect(h.page.getByRole('textbox', { name: 'First prompt' })).toHaveCount(0)
+  await expect(h.page.getByRole('textbox', { name: 'Chat name' })).toHaveCount(0)
   await cardNewChat(h, 'alpha')
   await expect(h.page.locator('#chat-h1')).toHaveText('New chat')
   await expect(rail('Projects')).toHaveAttribute('aria-current', 'page') // the chat came from this tab

@@ -18,7 +18,6 @@ app.on('second-instance', () => showWindow())
 const REPOS_ROOT = (TEST && process.env.AGENT_CONTROL_REPOS_ROOT) || join(homedir(), 'dev', 'GitHub')
 const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
 let store: RootStore // created in whenReady (needs userData)
-const MAX_PROMPT = 100_000
 const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources')
 const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure']
 
@@ -33,7 +32,6 @@ let settingsFile = ''
 let socketPath = ''
 let viewedChat: string | null = null
 let quitting = false
-let hookSeen = false
 
 // ---- test-only surface (api.md §4)
 const T = {
@@ -108,12 +106,10 @@ const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
 }
 
-async function startChat(root: unknown, repo: unknown, prompt: unknown): Promise<Result<Chat>> {
+async function startChat(root: unknown, repo: unknown, name: unknown): Promise<Result<Chat>> {
   const r = resolveIn(root, repo)
   if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
-  if (prompt !== undefined && (typeof prompt !== 'string' || prompt.includes('\0'))) return err('INVALID_ARGUMENT', 'Invalid prompt')
-  const p = ((prompt as string | undefined) ?? '').trim()
-  if (p.length > MAX_PROMPT) return err('PROMPT_TOO_LONG', `Prompt too long (max ${MAX_PROMPT.toLocaleString('en-US')} characters)`)
+  if (name !== undefined && (typeof name !== 'string' || name.includes('\0'))) return err('INVALID_ARGUMENT', 'Invalid name')
   const claude = findClaude(loginEnv.PATH)
   setState({ claudeFound: !!claude })
   if (!claude) return err('CLAUDE_MISSING', 'claude not found on PATH')
@@ -122,20 +118,16 @@ async function startChat(root: unknown, repo: unknown, prompt: unknown): Promise
   const now = Date.now()
   const chat: Chat = {
     id, root: root as string, repo: r.path.split('/').pop()!, startedAt: now, statusSince: now,
-    title: makeTitle(p),
-    ...(!status.on ? { status: 'unknown' } : p ? { status: 'working' } : { status: 'needs_you', needsReason: 'input' })
+    title: makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
+    ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: 'input' })
   }
-  // Args array only, never a shell string; `--` protects prompts that start with `-`.
-  const args = [...(status.on ? ['--settings', settingsFile] : []), ...(p ? ['--', p] : [])]
+  // Args array only, never a shell string. The chat name stays in the app; nothing is sent to claude.
+  const args = status.on ? ['--settings', settingsFile] : []
   const env = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
   try {
     chats.start({ chat, file: claude, args, cwd: r.path, env })
   } catch (e) {
     return err('SPAWN_FAILED', String((e as Error).message))
-  }
-  // V2b: no hook event ever received after a submitted prompt means hooks are off (e.g. disableAllHooks)
-  if (p && status.on && !hookSeen && (!TEST || process.env.AGENT_CONTROL_HOOK_WATCHDOG)) {
-    setTimeout(() => { if (!hookSeen && status.on) setState({ status: { on: false, reason: 'No hook events received' } }) }, 15_000).unref()
   }
   return { ok: true, value: chats.get(id) ? { ...chats.get(id)! } : chat }
 }
@@ -146,7 +138,7 @@ async function setupStatus() {
   if (hookSh.includes("'")) return setState({ status: { on: false, reason: 'Unsupported install path' } })
   try {
     const dir = app.getPath('userData')
-    const s = await startSocket(dir, (id, h) => { if (chats.hook(id, h)) hookSeen = true; else console.error('[socket] dropped: unknown chat', id) },
+    const s = await startSocket(dir, (id, h) => { if (!chats.hook(id, h)) console.error('[socket] dropped: unknown chat', id) },
       TEST && process.env.AGENT_CONTROL_FORCE_SOCKET_FAIL === '1')
     socketPath = s.path
     const entry = [{ hooks: [{ type: 'command', command: `/bin/sh '${hookSh}'`, timeout: 5 }] }]
@@ -267,7 +259,7 @@ function registerIpc() {
   handle('roots:remove', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => removeRoot(id))
   handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel)))
   handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel)))
-  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, prompt) => startChat(root, repo, prompt))
+  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name) => startChat(root, repo, name))
   handle('chats:end', undefined, (id) => { if (isUuid(id)) chats.end(id) })
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())

@@ -83,7 +83,7 @@ test('AC4 empty repos root: "No repos found" and the quick-start controls are di
   await expect(h.page.getByText('Clone or create one, then come back to this window.')).toBeVisible()
   await tab(h, 'Chats')
   await expect(h.page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
-  await expect(h.page.getByRole('textbox', { name: 'First prompt' })).toBeDisabled()
+  await expect(h.page.getByRole('textbox', { name: 'Chat name' })).toBeDisabled()
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeDisabled()
   await expect(h.page.getByRole('heading', { level: 1 })).toHaveText('Nothing needs you')
 })
@@ -124,7 +124,7 @@ test('AC28 deleting a repo with an open chat: chat survives; refocus drops it fr
   h = await launchWith({
     setup: (f) => write(f.reposRoot, 'alpha', 'CLAUDE.md', '## Current run\n- **Next:** Ship it\n')
   })
-  const c = await api.start(h, 'alpha', 'keep me')
+  const c = await api.startWorking(h, 'alpha', 'keep me')
   await expect.poll(() => stubLog(h).length).toBe(1) // the stub must have started in alpha before it is deleted
   rmSync(join(h.reposRoot, 'alpha'), { recursive: true, force: true })
   await refocus(h)

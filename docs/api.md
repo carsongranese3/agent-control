@@ -40,7 +40,7 @@ export interface Chat {
   id: string                   // UUID v4
   root: string                 // v2: Root.id it was started in; kept even if the root is later removed
   repo: string                 // project name (may no longer be in the projects list, AC28)
-  title: string                // first prompt, newlines -> spaces, trimmed, max 80 chars then '…'; else 'New chat'
+  title: string                // chat name, newlines -> spaces, trimmed, max 80 chars then '…'; else 'New chat'
   status: ChatStatus
   needsReason?: NeedsReason    // present only when status === 'needs_you'
   message?: string             // hook text, plain text, max 500 chars
@@ -64,8 +64,7 @@ export type ErrorCode =
   | 'INVALID_REPO'      // failed validation or outside the root
   | 'REPO_GONE'         // valid name but folder or .git no longer exists -> show "That repo is gone"
   | 'CLAUDE_MISSING'
-  | 'PROMPT_TOO_LONG'
-  | 'INVALID_ARGUMENT'  // wrong type, NUL char in prompt, etc.
+  | 'INVALID_ARGUMENT'  // wrong type, NUL char in name, etc.
   | 'SPAWN_FAILED'
 export interface DirEntry {
   name: string
@@ -103,7 +102,7 @@ export interface AgentControlApi {
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
 
   // Chats
-  startChat(root: string, repo: string, prompt?: string): Promise<Result<Chat>>
+  startChat(root: string, repo: string, name?: string): Promise<Result<Chat>>
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>
   listChats(): Promise<Chat[]>
@@ -158,7 +157,7 @@ export interface AgentControlApi {
   - Other dotfiles (`.github`, `.gitignore`) are shown. The realpath of a symlink target is checked against the same list (a link to `.env` is `invalid`).
 
 ### Chats
-- `startChat(root, repo, prompt?)`: main validates (§5), spawns, and resolves `{ok:true, value: chat}`. The chat gets `root` = the given root id. Initial status per spec §3: with a prompt `working`; without `needs_you`/`input` and no notification; socket down `unknown`. Main sends `onChatsChanged` before resolving; the renderer should still upsert the returned chat if it is missing from its list.
+- `startChat(root, repo, name?)`: main validates (§5), spawns, and resolves `{ok:true, value: chat}`. The chat gets `root` = the given root id and `title` from `name`. Nothing is sent to `claude` (2026-11-22: the first prompt was replaced by a chat name). Initial status: `needs_you`/`input` with no notification; socket down `unknown`. Main sends `onChatsChanged` before resolving; the renderer should still upsert the returned chat if it is missing from its list.
 - `endChat(chatId)`: SIGHUP, SIGKILL after 2s. Removes the chat, withdraws its notification, broadcasts. Unknown id: no-op.
 - `dismissChat(chatId)`: removes a chat only if `status === 'exited'`; otherwise no-op.
 - `listChats()`: snapshot of all chats ordered by `startedAt` ascending. Lanes and sorting by `statusSince` are the renderer's job.
@@ -267,7 +266,7 @@ Under test: notifications are recorded and **not** shown; `click()` runs the rea
 - `root`: a string equal to `'default'` or a UUID of a configured root, else `INVALID_ROOT` (`listDir`/`readFile`: `invalid`; `getProjectDocs`: empty docs). Roots are never given as paths (`addRoot` takes none; the dialog is in main).
 - `repo`: a string, 1..255 chars, not `.` or `..`, no `/`, `\` or NUL, not starting with `.`. Else `INVALID_REPO`. Main joins it to the root, `realpath`s it, and requires a direct child of the root's real path containing `.git` (a file or folder). A symlink escaping the root is `INVALID_REPO`; a missing folder or `.git` is `REPO_GONE`. **Exception, one-project root** (the root's real path has `.git`): `repo` must equal `basename(root real path)` and resolves to the root itself (the leading-`.` rule does not apply); any other value is `INVALID_REPO`. A configured root whose folder is gone: `REPO_GONE`. The renderer never sends a path.
 - `relDir` / `relPath` (`listDir`, `readFile`): a string, at most 4,096 chars, `''` allowed only for `relDir`; split on `/`, no empty segment, no `.` or `..` segment, no leading `/` (absolute), no `\`, no NUL; no segment on the hidden list (§2 Files). Violations: `invalid`. Then main joins to the repo's real path, `realpath`s the result and requires it equal to or inside the repo's real path (else `outside`), and that its repo-relative segments are not hidden (else `invalid`). Non-string arguments: `invalid`.
-- `prompt`: optional string. Main trims it; empty after trim means no prompt. More than 100,000 characters (`String.length`, after trim) is `PROMPT_TOO_LONG`. A non-string or a prompt containing NUL is `INVALID_ARGUMENT`. Otherwise passed byte-for-byte as one argv element.
+- `name`: optional string, used only as the chat title (whitespace collapsed, trimmed, cut to 80 chars + '…'; empty → 'New chat'). A non-string or a name containing NUL is `INVALID_ARGUMENT`. It is never passed to `claude`.
 - `startChat` also returns `CLAUDE_MISSING` (rechecked at call time) and `SPAWN_FAILED`.
 - `chatId`: must match the UUID regex, else the call is a no-op / empty value. Unknown ids are the same.
 - `ptyWrite` data: must be a string; no other check, no rewriting. `ptyResize`: see above. `setOpenAtLogin`: boolean, else ignored.
@@ -275,11 +274,11 @@ Under test: notifications are recorded and **not** shown; `click()` runs the rea
 
 ## 6. Implementation notes for backend
 
-- **Spawn**: `node-pty.spawn(claudePath, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: realRepoPath, env })`. `args` = `['--settings', settingsFile, '--', prompt]`; drop `--settings <file>` when status is off; drop `'--', prompt` when there is no prompt. Never use a shell string. `env` = cached login env + `TERM=xterm-256color` + the two `AGENT_CONTROL_*` vars.
+- **Spawn**: `node-pty.spawn(claudePath, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: realRepoPath, env })`. `args` = `['--settings', settingsFile]`; empty when status is off. Never use a shell string. `env` = cached login env + `TERM=xterm-256color` + the two `AGENT_CONTROL_*` vars.
 - **Login-shell env**: once at launch, `execFile($SHELL, ['-ilc', <fixed command>])` (interactive + login, so `~/.zshrc` PATH applies; 10s timeout, no user input). The command prints `env -0` between unique start/end markers; only text between the markers is parsed (rc files may print noise). On failure or timeout fall back to `process.env` and log it. `claude` is found by scanning the cached `PATH`.
 - **Packaging**: `node-pty` needs `electron-rebuild` / `install-app-deps` and `asarUnpack` so its `spawn-helper` stays executable. `resources/` (hook.sh, tray icons) goes in `extraResources`.
 - **V2 (done, passed)**: run `claude --settings <app file>` in a pty in a scratch dir; confirm the app's hooks fire and the user's own hooks still load (`/hooks`). Hook spawn cost is one Electron-as-node launch per tool call; check it is not visibly slow. If it is, record it in `docs/decisions.md`.
-- **V2b**: if a chat started with a prompt gets no hook event within 15s, set `status: { on: false, reason: 'No hook events received' }` and emit `onAppStateChanged`.
+- **V2b** (removed 2026-11-22): the no-hook-events watchdog needed an app-submitted prompt; chats now start empty, so it is gone.
 - **V3**: confirm `claude --settings f -- "-p hi"` opens the REPL with `-p hi` as the prompt. If not, record the fallback in `docs/decisions.md`.
 - **V4**: confirm whether bare `claude` opens agent view; if so test `"defaultToAgentsView": false` in the app settings file. Never edit `~/.claude.json`. Record the result in `docs/decisions.md`.
 - Log dropped socket messages and shell-capture failures in main only. Nothing under `~/.claude` or a repo is ever written.

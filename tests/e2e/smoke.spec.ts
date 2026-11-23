@@ -29,7 +29,7 @@ test('startChat spawns the stub with the right argv and cwd', async () => {
   expect(l.cwd).toBe(`${h.reposRoot}/alpha`)
   expect(l.argv.slice(0, 1)).toEqual(['--settings'])
   expect(l.argv[1]).toContain(h.userData)
-  expect(l.argv.slice(2)).toEqual(['--', 'fix it'])
+  expect(l.argv).toHaveLength(2)
   const bad = await h.page.evaluate(() => window.agentControl.startChat('default', '../../etc'))
   expect(bad).toMatchObject({ ok: false, error: { code: 'INVALID_REPO' } })
   expect(stubLog(h).length).toBe(1)
@@ -39,7 +39,8 @@ test('a :perm hook flips status through the real hook.sh and socket', async () =
   const r = await startChat('go')
   if (!r.ok) throw new Error('start failed')
   const id = r.value.id
-  expect((await chats())[0].status).toBe('working')
+  await h.page.evaluate((i) => window.agentControl.ptyWrite(i, ':work\n'), id)
+  await expect.poll(async () => (await chats())[0].status).toBe('working')
   await h.page.evaluate((i) => window.agentControl.ptyWrite(i, ':perm\n'), id)
   await expect.poll(async () => (await chats())[0]?.status).toBe('needs_you')
   const c = (await chats())[0]

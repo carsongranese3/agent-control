@@ -28,7 +28,7 @@ export interface Chat {
   id: string                   // UUID v4
   root: string                 // Root.id it was started in; kept even if the root is later removed
   repo: string                 // project name (may no longer be in the projects list, AC28)
-  title: string                // first prompt, newlines -> spaces, trimmed, max 80 chars then '…'; else 'New chat'
+  title: string                // chat name, newlines -> spaces, trimmed, max 80 chars then '…'; else 'New chat'
   status: ChatStatus
   needsReason?: NeedsReason    // present only when status === 'needs_you'
   message?: string             // hook text, plain text, max 500 chars
@@ -52,8 +52,7 @@ export type ErrorCode =
   | 'INVALID_REPO'      // failed validation or outside the root
   | 'REPO_GONE'         // valid name but folder or .git no longer exists -> show "That repo is gone"
   | 'CLAUDE_MISSING'
-  | 'PROMPT_TOO_LONG'
-  | 'INVALID_ARGUMENT'  // wrong type, NUL char in prompt, etc.
+  | 'INVALID_ARGUMENT'  // wrong type, NUL char in name, etc.
   | 'SPAWN_FAILED'
 export interface DirEntry {
   name: string
@@ -79,7 +78,7 @@ export interface AgentControlApi {
   removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
-  startChat(root: string, repo: string, prompt?: string): Promise<Result<Chat>>
+  startChat(root: string, repo: string, name?: string): Promise<Result<Chat>>
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>
   listChats(): Promise<Chat[]>

@@ -48,14 +48,6 @@ test('EDGE a stale socket file from a crashed run is replaced at launch', async 
   await expect(card(h, 'after stale')).toContainText('Finished, waiting for you')
 })
 
-test('EDGE V2b: no hook event within 15s of a prompted chat turns status off ("No hook events received")', async () => {
-  test.setTimeout(45_000)
-  h = await launchWith({ env: { AGENT_CONTROL_HOOK_WATCHDOG: '1' } })
-  await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
-  await api.start(h, 'alpha', 'silent')
-  await expect(h.page.getByText(/Chat status is off: No hook events received/)).toBeVisible({ timeout: 20_000 })
-})
-
 test('EDGE IPC with unknown ids / bad payloads is a silent no-op and never rejects', async () => {
   h = await launchWith({})
   const r = await h.page.evaluate(async () => {
@@ -73,7 +65,7 @@ test('EDGE IPC with unknown ids / bad payloads is a silent no-op and never rejec
     expect(r[i]).toEqual({ data: '', end: 0 })
     expect(r[i + 1]).toEqual({ next: null, decisions: [], description: null })
   }
-  const c = await api.start(h, 'alpha', 'bad resize')
+  const c = await api.startWorking(h, 'alpha', 'bad resize')
   await h.page.evaluate((i) => { window.agentControl.ptyResize(i, 0, 5); window.agentControl.ptyResize(i, 5000, 5); window.agentControl.ptyResize(i, 1.5, 5); window.agentControl.ptyWrite(i, 5 as never) }, c.id)
   expect((await api.chats(h))[0].status).toBe('working')
   expect((await T(h)).pids[c.id]).toBeGreaterThan(0)

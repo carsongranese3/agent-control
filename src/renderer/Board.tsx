@@ -3,7 +3,6 @@ import type { AppState, Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
 import { clock, isNeeds, sameProject, statusLabel, useNow, vtName, when } from './util'
 
-const MAX_PROMPT = 100_000
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
 
 interface Props {
@@ -18,7 +17,7 @@ interface Props {
   onOpen(id: string): void
   onEnd(id: string): void
   onDismiss(id: string): void
-  onNewChat(root: string, repo: string, prompt?: string): Promise<boolean>
+  onNewChat(root: string, repo: string, name?: string): Promise<boolean>
   onOpenProject(root: string, repo: string, vt?: string): void
 }
 
@@ -70,7 +69,6 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
   const working = chats.filter((c) => !isNeeds(c)).sort((a, b) => a.statusSince - b.statusSince)
   const noClaude = appState ? !appState.claudeFound : false
   const blocked = noClaude || list.length === 0
-  const tooLong = text.trim().length > MAX_PROMPT
   const rootInfo = roots.find((r) => r.id === selRoot)
   const root = rootInfo?.display ?? '~/dev/GitHub'
   const inRoot = list.filter((p) => p.root === selRoot)
@@ -78,7 +76,7 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault()
-    if (blocked || tooLong || !selected) return
+    if (blocked || !selected) return
     const i = selected.indexOf('|')
     if (await onNewChat(selected.slice(0, i), selected.slice(i + 1), text.trim() || undefined)) setText('')
   }
@@ -138,15 +136,13 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
               return mine.length ? <optgroup key={r.id} label={r.display}>{mine.map((p) => <option key={key(p)} value={key(p)}>{p.name}</option>)}</optgroup> : null
             })}
           </select>
-          <textarea
-            className="field prompt" rows={1} aria-label="First prompt" autoComplete="off" placeholder="Start a chat: what should it do?…"
+          <input
+            className="field prompt" aria-label="Chat name" autoComplete="off" maxLength={80} placeholder="Name this chat (optional)"
             value={text} disabled={blocked} onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e) }}
           />
-          <button className="btn ghost solid big" type="submit" disabled={blocked || tooLong} title={noClaude ? NO_CLAUDE : undefined}>
+          <button className="btn ghost solid big" type="submit" disabled={blocked} title={noClaude ? NO_CLAUDE : undefined}>
             Start chat <span className="kbd">⏎</span>
           </button>
-          {tooLong && <p className="note err" role="alert">Prompt too long (max 100,000 characters)</p>}
         </form>
       </header>
 

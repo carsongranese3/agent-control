@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test'
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -75,31 +76,38 @@ export async function closeApp(h: Harness) {
 }
 
 export const api = {
-  start: (h: Harness, repo: string, prompt?: string, root = 'default') =>
+  start: (h: Harness, repo: string, name?: string, root = 'default') =>
     h.page.evaluate(async ([r, p, ro]) => {
       const res = await window.agentControl.startChat(ro, r, p)
       if (!res.ok) throw new Error(res.error.code)
       return res.value
-    }, [repo, prompt, root] as const),
+    }, [repo, name, root] as const),
+  /** A new chat starts needs_you/input; drive it to Working with the stub's :work line. */
+  startWorking: async (h: Harness, repo: string, name?: string, root = 'default') => {
+    const c = await api.start(h, repo, name, root)
+    await api.write(h, c.id, ':work\n')
+    await expect.poll(async () => (await api.chats(h)).find((x) => x.id === c.id)?.status).toBe('working')
+    return c
+  },
   chats: (h: Harness) => h.page.evaluate(() => window.agentControl.listChats()),
   write: (h: Harness, id: string, data: string) => h.page.evaluate(([i, d]) => window.agentControl.ptyWrite(i, d), [id, data] as const),
   scrollback: (h: Harness, id: string) => h.page.evaluate((i) => window.agentControl.ptyScrollback(i), id)
 }
 
-/** Quick-start bar: pick a repo, type a prompt (optional), press Enter. */
-export async function startUI(h: Harness, repo: string, prompt?: string) {
+/** Quick-start bar: pick a repo, type a chat name (optional), press Enter. */
+export async function startUI(h: Harness, repo: string, name?: string) {
   await h.page.getByRole('combobox', { name: 'Project' }).selectOption(repo)
-  const ta = h.page.getByRole('textbox', { name: 'First prompt' })
-  await ta.fill(prompt ?? '')
+  const ta = h.page.getByRole('textbox', { name: 'Chat name' })
+  await ta.fill(name ?? '')
   await ta.press('Enter')
 }
 
-/** Sidebar (Chats tab) -> "Open <repo>" -> Sessions "New chat in <repo>", with an optional first prompt. */
-export async function newChatIn(h: Harness, repo: string, root?: string, prompt?: string) {
+/** Sidebar (Chats tab) -> "Open <repo>" -> Sessions "New chat in <repo>", with an optional chat name. */
+export async function newChatIn(h: Harness, repo: string, root?: string, name?: string) {
   const sb = h.page.getByRole('complementary', { name: 'Projects' })
   await (root ? sb.getByRole('group', { name: root }) : sb).getByRole('button', { name: `Open ${repo}`, exact: true }).click()
   const s = sessions(h)
-  if (prompt) await s.getByRole('textbox', { name: 'First prompt' }).fill(prompt)
+  if (name) await s.getByRole('textbox', { name: 'Chat name' }).fill(name)
   await s.getByRole('button', { name: `New chat in ${repo}` }).click()
 }
 

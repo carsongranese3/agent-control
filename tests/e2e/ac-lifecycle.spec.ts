@@ -14,7 +14,7 @@ const winVisible = () => h.app.evaluate(({ BrowserWindow }) => BrowserWindow.get
 
 test('AC24 End on a Needs you card kills the pty, removes the card, drops counts and withdraws the notification', async () => {
   h = await launchWith({})
-  const c = await api.start(h, 'alpha', 'end me')
+  const c = await api.startWorking(h, 'alpha', 'end me')
   await api.write(h, c.id, ':perm\n')
   await expect(card(h, 'end me')).toContainText('Asking permission')
   await expect.poll(async () => (await T(h)).trayTitle).toBe('1')
@@ -81,11 +81,11 @@ test('AC26 no claude on PATH: banner, every new-chat control disabled; adding it
   })
   await expect(h.page.getByRole('alert').filter({ hasText: "claude isn't on your PATH. Install Claude Code, then come back to this window." })).toBeVisible()
   await expect(h.page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
-  await expect(h.page.getByRole('textbox', { name: 'First prompt' })).toBeDisabled()
+  await expect(h.page.getByRole('textbox', { name: 'Chat name' })).toBeDisabled()
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeDisabled()
   await h.page.getByRole('button', { name: 'Open alpha', exact: true }).click() // opening still works
   await expect(sessions(h).getByRole('button', { name: 'New chat in alpha' })).toBeDisabled()
-  await expect(sessions(h).getByRole('textbox', { name: 'First prompt' })).toBeDisabled()
+  await expect(sessions(h).getByRole('textbox', { name: 'Chat name' })).toBeDisabled()
   await tab(h, 'Chats')
   expect(await h.page.evaluate(() => window.agentControl.startChat('default', 'alpha'))).toMatchObject({ ok: false, error: { code: 'CLAUDE_MISSING' } })
   symlinkSync(join(ROOT, 'tests/fixtures/claude'), join(bin, 'claude'))
@@ -101,13 +101,13 @@ test('AC27 socket cannot bind: "Chat status is off" banner; chat still spawns wi
   await expect(h.page.getByText(/^Chat status is off: .*Chats still work, but won't show Needs you or send notifications\.$/)).toBeVisible()
   await startUI(h, 'alpha', 'no hooks')
   await expect.poll(() => stubLog(h).length).toBe(1)
-  expect(stubLog(h)[0].argv).toEqual(['--', 'no hooks'])
+  expect(stubLog(h)[0].argv).toEqual([])
   await h.page.getByRole('button', { name: /All chats/ }).click()
   const w = h.page.locator('section.lane').filter({ has: h.page.getByRole('heading', { level: 2, name: /Working/ }) })
   await expect(w.locator('article').filter({ hasText: 'no hooks' })).toContainText('Open')
   await newChatIn(h, 'Beta')
   await expect.poll(() => stubLog(h).length).toBe(2)
-  expect(stubLog(h)[1].argv).toEqual([]) // no prompt, no settings
+  expect(stubLog(h)[1].argv).toEqual([]) // no settings, no prompt
 })
 
 test('AC29 closing the window hides it; pty stays alive; tray show restores the same chats', async () => {
@@ -171,7 +171,7 @@ test('AC32 20 chats across 3 repos: all spawn, 20 cards, no cross-talk between p
   await expect(h.page.getByText('20 chats open')).toBeVisible()
   const pids = Object.values((await T(h)).pids)
   expect(new Set(pids).size).toBe(20)
-  expect(stubLog(h)).toHaveLength(20)
+  await expect.poll(() => stubLog(h).length).toBe(20)
   for (const m of made) {
     await card(h, new RegExp(`^chat-${m.k}$`)).getByRole('button').first().click()
     await expect(h1()).toHaveText(`chat-${m.k}`)
@@ -179,7 +179,7 @@ test('AC32 20 chats across 3 repos: all spawn, 20 cards, no cross-talk between p
     const other = (m.k + 1) % 20
     await expect(term()).not.toContainText(`tag-${other}-end`)
     await h.page.getByRole('button', { name: /All chats/ }).click()
-    await expect(h.page.getByRole('textbox', { name: 'First prompt' })).toBeVisible()
+    await expect(h.page.getByRole('textbox', { name: 'Chat name' })).toBeVisible()
   }
   for (const m of made) await h.page.evaluate((i) => window.agentControl.endChat(i), m.id)
   await expect(h.page.getByRole('article')).toHaveCount(0)

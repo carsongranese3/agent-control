@@ -89,10 +89,10 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [view, back])
 
-  async function newChat(root: string, repo: string, prompt?: string) {
+  async function newChat(root: string, repo: string, name?: string) {
     setError(null)
     setLastProj({ root, name: repo })
-    const r = await api.startChat(root, repo, prompt)
+    const r = await api.startChat(root, repo, name)
     if (!r.ok) {
       setError(r.error.code === 'REPO_GONE' ? 'That repo is gone.' : r.error.message)
       return false

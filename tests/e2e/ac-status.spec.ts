@@ -11,7 +11,7 @@ const lane = (name: string) => h.page.locator('section.lane').filter({ has: h.pa
 
 test('AC18 working clock ticks; :perm moves to Needs you within 1s with label, message and waiting clock', async () => {
   h = await launchWith({})
-  const c = await api.start(h, 'alpha', 'status test')
+  const c = await api.startWorking(h, 'alpha', 'status test')
   const w = card(h, 'status test')
   await expect(lane('Working')).toContainText('status test')
   const read = async () => ((await w.innerText()).match(/\b(\d+):(\d\d)\b/) ?? [])[0]
@@ -51,7 +51,7 @@ test('AC19 :work -> Working; :stop -> Finished; :idle right after :stop keeps th
 
 test('AC20 one notification on entering Needs you; its click shows a hidden window and opens that chat', async () => {
   h = await launchWith({})
-  const c = await api.start(h, 'alpha', 'notify me')
+  const c = await api.startWorking(h, 'alpha', 'notify me')
   await api.write(h, c.id, ':perm\n')
   await expect.poll(async () => (await T(h)).notifications.length).toBe(1)
   const t = await T(h)
@@ -68,7 +68,7 @@ test('AC20 one notification on entering Needs you; its click shows a hidden wind
 
 test('AC20b clicking a notification for a chat that no longer exists opens the board', async () => {
   h = await launchWith({})
-  const c = await api.start(h, 'alpha', 'gone soon')
+  const c = await api.startWorking(h, 'alpha', 'gone soon')
   await api.write(h, c.id, ':perm\n')
   await expect.poll(async () => (await T(h)).notifications.length).toBe(1)
   await open('gone soon').click()
@@ -80,7 +80,7 @@ test('AC20b clicking a notification for a chat that no longer exists opens the b
   await expect(h.page.locator('#board-h1')).toBeVisible()
 })
 
-test('AC21 a chat started without a prompt starts in Needs you (Waiting for input) with no notification', async () => {
+test('AC21 a new chat starts in Needs you (Waiting for input) with no notification', async () => {
   h = await launchWith({})
   await api.start(h, 'alpha')
   await expect(lane('Needs you')).toContainText('Waiting for input')
@@ -119,8 +119,8 @@ test('AC21a no notification when that chat is open AND the window is focused; on
 test('AC22 tray title shows the Needs you count and is empty at 0', async () => {
   h = await launchWith({})
   expect((await T(h)).trayTitle).toBe('')
-  const a = await api.start(h, 'alpha', 'one')
-  const b = await api.start(h, 'Beta', 'two')
+  const a = await api.startWorking(h, 'alpha', 'one')
+  const b = await api.startWorking(h, 'Beta', 'two')
   await api.write(h, a.id, ':perm\n')
   await expect.poll(async () => (await T(h)).trayTitle).toBe('1')
   await api.write(h, b.id, ':stop\n')
@@ -140,7 +140,7 @@ const send = (path: string, payload: Buffer | string) => new Promise<void>((reso
 
 test('AC23 forged socket messages change no status (control: a well-formed one does)', async () => {
   h = await launchWith({})
-  const c = await api.start(h, 'alpha', 'forge')
+  const c = await api.startWorking(h, 'alpha', 'forge')
   const sock = `${h.userData}/ac.sock`
   const evt = (e: string, extra: object = {}) => JSON.stringify({ hook_event_name: e, ...extra })
   const status = async () => (await api.chats(h))[0].status
