@@ -21,7 +21,7 @@ const setup = (f: { tmp: string; reposRoot: string }) => {
 }
 const pick = (path: string | null) => h.app.evaluate((_, p) => { (globalThis as any).__agentControlTest.folderDialog.answer = p }, path)
 const sidebar = () => h.page.getByRole('complementary', { name: 'Projects' })
-const toggle = () => h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Toggle sidebar' })
+const toggle = () => h.page.getByRole('button', { name: 'Toggle sidebar' })
 const rootsJson = (h: Harness) => { try { return readFileSync(join(h.userData, 'roots.json'), 'utf8') } catch { return '' } }
 
 test('V2-AC3/5 add root, persists, remove via x and via the context menu; default is not removable', async () => {
@@ -72,10 +72,7 @@ test('V2-AC9/10/11 collapse groups, Projects tab root filter, sidebar toggle and
   await expect(head).toHaveAttribute('aria-expanded', 'true')
   await head.click()
   await expect(head).toHaveAttribute('aria-expanded', 'false')
-  await sidebar().getByRole('button', { name: 'Collapse all' }).click()
-  await expect(sidebar().getByRole('button', { name: 'Expand all' })).toBeVisible()
-  await expect(sidebar().getByRole('button', { name: /^Open / })).toHaveCount(0)
-  await sidebar().getByRole('button', { name: 'Expand all' }).click()
+  await head.click()
   await expect(sidebar().getByRole('button', { name: /^Open / })).toHaveCount(5)
   await tab(h, 'Projects')
   await sidebar().getByRole('button', { name: `Show projects in ${R1}` }).click()
@@ -91,7 +88,7 @@ test('V2-AC9/10/11 collapse groups, Projects tab root filter, sidebar toggle and
   await expect(sidebar()).toBeVisible()
   await h.page.getByRole('button', { name: 'Open alpha', exact: true }).click()
   await expect(sidebar()).toBeHidden()
-  await expect(toggle()).toHaveAttribute('aria-disabled', 'true')
+  await expect(toggle()).toHaveCount(0)
   await h.page.getByRole('button', { name: /All projects/ }).click()
   await expect(sidebar()).toBeVisible()
 })

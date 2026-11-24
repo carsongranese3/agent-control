@@ -17,7 +17,12 @@ button:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-a
 .mono { font-family: var(--mono); }
 .muted { color: var(--muted); } .faint { color: var(--faint); } .small { font-size: 12px; } .pad { padding: 0 12px; margin: 0; }
 
-.shell { display: flex; height: 100%; }
+.shell { display: flex; height: 100%; position: relative; }
+/* Arrow on the sidebar's right edge; points left to hide it, right (at the rail's edge) to show it. */
+.sbtoggle { position: absolute; z-index: 5; top: 18px; left: 290px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid #24262D; border-radius: 50%; background: var(--sidebar); color: var(--muted); }
+.sbtoggle:hover { color: var(--strong); }
+.sbtoggle.closed { left: 58px; }
+.sbtoggle.closed svg { transform: rotate(180deg); }
 .rail { flex: 0 0 72px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0; background: var(--rail); border-right: 1px solid #24262D; }
 .rail-item { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; width: 56px; min-height: 44px; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 11px; }
 .rail-item[aria-current="page"] { background: #24262D; color: var(--needs); }
@@ -141,7 +146,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 
 @media (max-width: 900px) {
   main { padding: 20px; }
-  .sidebar { display: none; }
+  .sidebar, .sbtoggle { display: none; }
   .ws { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
   .pane { overflow: visible; }
   .term { min-height: 440px; }

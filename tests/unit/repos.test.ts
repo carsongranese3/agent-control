@@ -55,7 +55,7 @@ describe('one-project root', () => {
 })
 
 describe('hidden list', () => {
-  it.each(['.git', 'NODE_MODULES', '.netrc', '.npmrc', '.env', '.env.local', '.envrc', 'id_rsa', 'id_ed25519.pub', 'ID_ECDSA', 'a.pem', 'x.KEY', 'a.p12', 'a.pfx', 'a.jks', 'a.keystore', 'a.ppk', '.ssh', '.AWS', '.gnupg', '.docker', '.pypirc', '.git-credentials', 'credentials', 'Credentials.json', 'secrets.yml', 'a.p8', 'b.KDBX'])('hides %s', (n) => expect(isHidden(n)).toBe(true))
+  it.each(['.git', 'NODE_MODULES', '.netrc', '.npmrc', '.env', '.env.local', '.envrc', 'id_rsa', 'id_ed25519.pub', 'ID_ECDSA', 'a.pem', 'x.KEY', 'a.p12', 'a.pfx', 'a.jks', 'a.keystore', 'a.ppk', '.ssh', '.AWS', '.gnupg', '.docker', '.pypirc', '.git-credentials', 'credentials', 'Credentials.json', 'secrets.yml', 'a.p8', 'b.KDBX', '.mcp.json', '.claude.json', 'shell-snapshots', 'session-env', 'paste-cache'])('hides %s', (n) => expect(isHidden(n)).toBe(true))
   it.each(['.github', '.gitignore', 'README.md', 'id_rsa_notes', 'keyboard.ts', 'environment.ts', 'secrets', 'my-credentials.txt', 'ssh.md'])('shows %s', (n) => expect(isHidden(n)).toBe(false))
 })
 

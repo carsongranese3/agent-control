@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, Tray, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { AppState, Chat, ErrorCode, Result, Root } from '../shared/types'
@@ -17,6 +17,9 @@ if (!app.requestSingleInstanceLock()) app.quit()
 app.on('second-instance', () => showWindow())
 const REPOS_ROOT = (TEST && process.env.AGENT_CONTROL_REPOS_ROOT) || join(homedir(), 'dev', 'GitHub')
 const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
+// The Claude entry: reserved root id 'claude', one project 'Claude', always ~/.claude (api.md §1).
+const CLAUDE_ROOT = 'claude', CLAUDE_NAME = 'Claude'
+const CLAUDE_DIR = (TEST && process.env.AGENT_CONTROL_CLAUDE_DIR) || join(homedir(), '.claude')
 let store: RootStore // created in whenReady (needs userData)
 const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources')
 const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure']
@@ -102,6 +105,10 @@ const makeTitle = (p: string) => {
 const err = (code: ErrorCode, message: string): Result<never> => ({ ok: false, error: { code, message } })
 
 const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 'INVALID_ROOT' } => {
+  if (root === CLAUDE_ROOT) {
+    if (repo !== CLAUDE_NAME) return { ok: false, code: 'INVALID_REPO' }
+    try { return statSync(CLAUDE_DIR).isDirectory() ? { ok: true, path: realpathSync(CLAUDE_DIR) } : { ok: false, code: 'REPO_GONE' } } catch { return { ok: false, code: 'REPO_GONE' } }
+  }
   const p = store.path(root)
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
 }
@@ -117,7 +124,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   const id = randomUUID()
   const now = Date.now()
   const chat: Chat = {
-    id, root: root as string, repo: r.path.split('/').pop()!, startedAt: now, statusSince: now,
+    id, root: root as string, repo: root === CLAUDE_ROOT ? CLAUDE_NAME : r.path.split('/').pop()!, startedAt: now, statusSince: now,
     title: makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
     ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: 'input' })
   }
@@ -248,6 +255,8 @@ function registerIpc() {
     setState()
     const projects = store.list().flatMap((r) => discoverProjects(r.id, r.path)) // stable sort keeps root order on ties
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+    const c = resolveIn(CLAUDE_ROOT, CLAUDE_NAME)
+    if (c.ok) projects.push({ root: CLAUDE_ROOT, name: CLAUDE_NAME, docs: readProjectDocs(c.path) })
     return { projects, appState: appState() }
   })
   handle('projects:docs', NO_DOCS, (root: unknown, repo: unknown) => {

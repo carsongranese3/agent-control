@@ -41,7 +41,6 @@ export function Sidebar({ tab, hidden, roots, projects, chats, selRoot, onSelRoo
 
   const setOpen = (id: string, open: boolean) =>
     setCollapsed((s) => { const n = new Set(s); open ? n.delete(id) : n.add(id); return n })
-  const allCollapsed = roots.length > 0 && roots.every((r) => collapsed.has(r.id))
 
   async function add() {
     setNote(null)
@@ -73,11 +72,6 @@ export function Sidebar({ tab, hidden, roots, projects, chats, selRoot, onSelRoo
     <aside aria-label="Projects" className="sidebar" hidden={hidden}>
       <div className="sbhead">
         {addBtn}
-        {tab === 'chats' && (
-          <button className="btn ghost sbbtn" onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(roots.map((r) => r.id)))}>
-            {allCollapsed ? 'Expand all' : 'Collapse all'}
-          </button>
-        )}
       </div>
       {note && <p className="note err pad" role="alert">{note}</p>}
 
@@ -122,6 +116,7 @@ export function Sidebar({ tab, hidden, roots, projects, chats, selRoot, onSelRoo
           </div>
         )
       })}
+
 
       {menu && (
         <div role="menu" aria-label="Root actions" className="ctxmenu" style={{ left: menu.x, top: menu.y }}>

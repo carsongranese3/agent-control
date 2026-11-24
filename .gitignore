@@ -5,3 +5,8 @@ out
 release
 test-results
 playwright-report
+
+# Claude Code machine-local files
+.claude/*.local.*
+.claude/.cc-writes/
+.claude/scheduled_tasks.lock

@@ -132,6 +132,7 @@ export interface AgentControlApi {
 
 ### Roots (v2)
 - A root is a folder whose direct `.git`-containing children are projects. The default root (`id: 'default'`) is `~/dev/GitHub`, or `AGENT_CONTROL_REPOS_ROOT` under test; it can't be removed. The renderer refers to roots only by `id` and never sends a path.
+- **The Claude entry:** the reserved root id `'claude'` is not in `listRoots`/`AppState.roots`; it holds exactly one project, `name: 'Claude'`, which is `~/.claude` (realpath; `AGENT_CONTROL_CLAUDE_DIR` under test). `refresh` appends `{ root: 'claude', name: 'Claude', docs }` to `projects` when that folder exists. `listDir`/`readFile`/`getProjectDocs`/`startChat` accept it with the same rules as a repo; any other name under `'claude'` is `INVALID_REPO`, a missing folder is `REPO_GONE`. A chat started there has `root: 'claude', repo: 'Claude'`. The left rail shows it as a "Claude" item under Chats and Projects (only when the folder exists); the sidebar, project grid and board root groups do not.
 - **One-project root**: if the root's real path itself contains `.git`, it yields exactly one `Project`: `name` = `basename(realpath(root))`, `root` = that root's id, cwd = the root folder; its child folders are ignored. `resolveRepo(rootId, repo)` accepts `repo === basename(root real path)` for such a root and resolves to the root path (this is the one case where `repo` may start with `.`); for any other root `repo` is a direct child (§5).
 - `listRoots()`: fresh list in the order extra roots (oldest first) then default, each with a freshly checked `state` (`missing` = ENOENT/not a dir, `unreadable` = EACCES or similar). Never rejects.
 - `addRoot()`: main shows `dialog.showOpenDialog` (directories only, attached to the window; under test the `folderDialog` hook, §4); the renderer sends nothing. Main `realpath`s the choice, then:
@@ -149,8 +150,8 @@ export interface AgentControlApi {
 - `listDir(root, repo, relDir)`: `relDir` `''` is the repo's top level. Returns one level only. Entries: hidden ones removed (list below), then sorted directories first, then files, each case-insensitive by name (`localeCompare` with `sensitivity: 'base'` is fine), then cut to the first 1,000; `truncated` = how many were cut (0 if none). `isSymlink` true for symlinks; `kind` comes from following the link. `state`: `gone` (repo or directory missing, or not a directory), `unreadable` (EACCES etc.), `outside` (the real path leaves the repo, e.g. a symlinked dir pointing out), `invalid` (unknown root, bad repo, or a path breaking the §5 rules, including a hidden segment).
 - `readFile(root, repo, relPath)`: reads at most the first 256 KiB (262,144 bytes) of a regular file. If the first 8,192 bytes contain a NUL: `{state:'binary'}`. Else `{state:'text', text, truncated}` with `truncated = file size > 262144`. Not a regular file (directory, fifo, device) or EACCES: `unreadable`. Missing: `gone`. Real path outside the repo: `outside`. Same `invalid` rule as `listDir`.
 - **Hidden entries** (compared case-insensitively against each path segment and, for `listDir`, each entry name; any match is filtered or refused):
-  - exact names `.git`, `node_modules`, `.netrc`, `.npmrc`, `.ssh`, `.aws`, `.gnupg`, `.docker`, `.pypirc`, `.git-credentials`
-  - names starting `credentials` or `secrets.`
+  - exact names `.git`, `node_modules`, `.netrc`, `.npmrc`, `.ssh`, `.aws`, `.gnupg`, `.docker`, `.pypirc`, `.git-credentials`, `.mcp.json`, `.claude.json`, `shell-snapshots`, `session-env`, `paste-cache` (the last five: config and env dumps that can hold tokens, mostly under `~/.claude`)
+  - names starting `credentials`, `.credentials` or `secrets.`
   - names starting `.env` (so `.env`, `.env.local`, `.envrc`)
   - `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, each with or without a trailing `.<anything>` (so `id_rsa.pub` too)
   - extensions `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.ppk`, `.p8`, `.kdbx`
@@ -240,6 +241,7 @@ Main accepts only: a first line that is a UUID of a **live** chat, valid JSON ob
 Environment overrides read by main (ignored unless `NODE_ENV=test`, except where noted):
 | Env | Effect |
 |---|---|
+| `AGENT_CONTROL_CLAUDE_DIR` | the Claude entry's folder instead of `~/.claude`; `tests/e2e/helpers.ts` always sets it to a temp path that exists only if a test creates it |
 | `AGENT_CONTROL_REPOS_ROOT` | default root instead of `~/dev/GitHub` (its `Root.display` still shows `~` form when under home, else the absolute path) |
 | `AGENT_CONTROL_SHELL_ENV=inherit` | skip the login-shell capture, use `process.env` (so the test PATH with the stub `claude` is used). `claude` is looked up on the cached PATH on every `refresh()`. |
 | `AGENT_CONTROL_FORCE_SOCKET_FAIL=1` | the socket bind fails on both the data-dir path and the tmp fallback (AC27) |
@@ -262,7 +264,7 @@ Under test: notifications are recorded and **not** shown; `click()` runs the rea
 
 ## 5. Validation (at the main boundary; the renderer is untrusted)
 
-- `root`: a string equal to `'default'` or a UUID of a configured root, else `INVALID_ROOT` (`listDir`/`readFile`: `invalid`; `getProjectDocs`: empty docs). Roots are never given as paths (`addRoot` takes none; the dialog is in main).
+- `root`: a string equal to `'default'`, `'claude'` (repo must be `'Claude'`), or a UUID of a configured root, else `INVALID_ROOT` (`listDir`/`readFile`: `invalid`; `getProjectDocs`: empty docs). Roots are never given as paths (`addRoot` takes none; the dialog is in main).
 - `repo`: a string, 1..255 chars, not `.` or `..`, no `/`, `\` or NUL, not starting with `.`. Else `INVALID_REPO`. Main joins it to the root, `realpath`s it, and requires a direct child of the root's real path containing `.git` (a file or folder). A symlink escaping the root is `INVALID_REPO`; a missing folder or `.git` is `REPO_GONE`. **Exception, one-project root** (the root's real path has `.git`): `repo` must equal `basename(root real path)` and resolves to the root itself (the leading-`.` rule does not apply); any other value is `INVALID_REPO`. A configured root whose folder is gone: `REPO_GONE`. The renderer never sends a path.
 - `relDir` / `relPath` (`listDir`, `readFile`): a string, at most 4,096 chars, `''` allowed only for `relDir`; split on `/`, no empty segment, no `.` or `..` segment, no leading `/` (absolute), no `\`, no NUL; no segment on the hidden list (§2 Files). Violations: `invalid`. Then main joins to the repo's real path, `realpath`s the result and requires it equal to or inside the repo's real path (else `outside`), and that its repo-relative segments are not hidden (else `invalid`). Non-string arguments: `invalid`.
 - `name`: optional string, used only as the chat title (whitespace collapsed, trimmed, cut to 80 chars + '…'; empty → 'New chat'). A non-string or a name containing NUL is `INVALID_ARGUMENT`. It is never passed to `claude`.
