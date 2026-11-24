@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { api, closeApp, launchWith, refocus, sessions, stubLog, tab, type Harness } from './helpers'
 
@@ -25,7 +26,7 @@ test('Claude entry opens ~/.claude as a project; files, hidden credentials, new 
   }
   await rail().getByRole('button', { name: 'Open Claude' }).click()
   await expect(h.page.locator('#project-h1')).toHaveText('Claude')
-  await expect(h.page.locator('.pill', { hasText: '~/.claude' })).toBeVisible()
+  await expect(h.page.locator('.pill', { hasText: 'claude-home' })).toBeVisible() // the real folder, not a fixed ~/.claude
   await expect(h.page.locator('.desc')).toHaveText('My global instructions for every project.')
   const tree = h.page.getByRole('tree', { name: 'Files in Claude' })
   await expect(tree.getByText('skills')).toBeVisible()
@@ -41,11 +42,12 @@ test('Claude entry opens ~/.claude as a project; files, hidden credentials, new 
   await expect(sessions(h).getByRole('button', { name: 'Open New chat' })).toBeVisible()
 })
 
-test('no Claude entry when ~/.claude is missing', async () => {
+test('no Open Claude when ~/.claude is missing; the item offers to choose a folder instead', async () => {
   h = await launchWith()
   await tab(h, 'Projects')
   await expect(sidebar().getByRole('button', { name: 'Add root' })).toBeVisible()
   await expect(rail().getByRole('button', { name: 'Open Claude' })).toHaveCount(0)
+  await expect(rail().getByRole('button', { name: 'Choose Claude folder' })).toBeVisible()
 })
 
 test('Claude chat lifecycle: rail item, board, Esc/Back to Claude view, End chat, dir removed while open', async () => {
@@ -79,4 +81,81 @@ test('Claude chat lifecycle: rail item, board, Esc/Back to Claude view, End chat
   expect(await h.page.evaluate(() => window.agentControl.startChat('claude', 'Claude', ''))).toMatchObject({ ok: false, error: { code: 'REPO_GONE' } })
   await refocus(h)
   await expect(row).toHaveCount(0)
+})
+
+test('Skills, Agents and Plugins open their ~/.claude folder; other names refused; New chat runs there', async () => {
+  h = await launchWith({
+    setup: (f) => {
+      const c = join(f.tmp, 'claude-home')
+      mkdirSync(join(c, 'skills', 'feature'), { recursive: true })
+      writeFileSync(join(c, 'skills', 'feature', 'SKILL.md'), '# feature skill')
+      mkdirSync(join(c, 'agents'))
+      writeFileSync(join(c, 'agents', 'qa.md'), '# qa')
+      mkdirSync(join(c, 'plugins'))
+      writeFileSync(join(c, 'plugins', 'installed_plugins.json'), '{}')
+    }
+  })
+  for (const [name, file] of [['Skills', 'feature'], ['Agents', 'qa.md'], ['Plugins', 'installed_plugins.json']]) {
+    const id = name.toLowerCase()
+    await rail().getByRole('button', { name: `Open ${name}` }).click()
+    await expect(h.page.locator('#project-h1')).toHaveText(name)
+    await expect(h.page.locator('.pill', { hasText: `claude-home/${id}` })).toBeVisible()
+    await expect(h.page.getByRole('tree', { name: `Files in ${name}` }).getByText(file)).toBeVisible()
+    await expect(rail().getByRole('button', { name: `Open ${name}` })).toHaveAttribute('aria-current', 'page')
+    await expect(rail().getByRole('button', { name: 'Chats' })).not.toHaveAttribute('aria-current', 'page')
+    expect(await h.page.evaluate((r) => window.agentControl.listDir(r, 'Claude', ''), id)).toEqual({ state: 'invalid' })
+    expect(await h.page.evaluate(([r, n]) => window.agentControl.readFile(r, n, '../CLAUDE.md'), [id, name])).toEqual({ state: 'invalid' })
+  }
+  await sessions(h).getByRole('button', { name: 'New chat in Plugins' }).click()
+  await expect.poll(() => stubLog(h).length).toBe(1)
+  expect(stubLog(h)[0].cwd).toBe(join(h.tmp, 'claude-home', 'plugins'))
+  expect((await api.chats(h))[0]).toMatchObject({ root: 'plugins', repo: 'Plugins' })
+})
+
+test('choose each entry folder: click when missing, right-click menu, Use default, forbidden folder, persisted', async () => {
+  let mine = '', claude2 = ''
+  h = await launchWith({
+    setup: (f) => { // no claude-home: every entry starts missing
+      mine = join(f.tmp, 'my-skills'); mkdirSync(mine); writeFileSync(join(mine, 'mine.md'), 'x')
+      claude2 = join(f.tmp, 'claude-2'); mkdirSync(join(claude2, 'agents'), { recursive: true }); mkdirSync(join(claude2, 'skills'))
+    }
+  })
+  const pick = (p: string | null) => h.app.evaluate((_, v) => { (globalThis as any).__agentControlTest.folderDialog.answer = v }, p)
+  const saved = () => JSON.parse(readFileSync(join(h.userData, 'roots.json'), 'utf8')).entries
+  const menu = h.page.getByRole('menu', { name: 'Skills folder' })
+
+  // a missing entry: clicking it picks the folder
+  await pick(mine)
+  await rail().getByRole('button', { name: 'Choose Skills folder' }).click()
+  await rail().getByRole('button', { name: 'Open Skills' }).click()
+  await expect(h.page.getByRole('tree', { name: 'Files in Skills' }).getByText('mine.md')).toBeVisible()
+  await expect(h.page.locator('.pill', { hasText: 'my-skills' })).toBeVisible()
+  expect(saved().skills).toBe(mine)
+
+  // Claude's folder: Agents now defaults to <it>/agents; a chosen Skills folder doesn't follow it
+  await pick(claude2)
+  await rail().getByRole('button', { name: 'Choose Claude folder' }).click()
+  await expect(rail().getByRole('button', { name: 'Open Agents' })).toBeVisible()
+  await rail().getByRole('button', { name: 'Open Skills' }).click()
+  await expect(h.page.locator('.pill', { hasText: 'my-skills' })).toBeVisible()
+
+  // right-click while viewing it → Use default: the view closes, Skills is now <claude-2>/skills
+  await rail().getByRole('button', { name: 'Open Skills' }).click({ button: 'right' })
+  await expect(menu.getByText('my-skills')).toBeVisible()
+  await menu.getByRole('menuitem', { name: 'Use default' }).click()
+  await expect(h.page.locator('#board-h1')).toBeVisible()
+  expect(saved().skills).toBeUndefined()
+  await rail().getByRole('button', { name: 'Open Skills' }).click({ button: 'right' })
+  await expect(menu.getByRole('menuitem', { name: 'Use default' })).toBeDisabled()
+  await h.page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+
+  // the home folder is refused; cancel changes nothing; unknown entry rejected
+  await pick(homedir())
+  await rail().getByRole('button', { name: 'Choose Plugins folder' }).click()
+  await expect(h.page.getByRole('alert')).toContainText("Can't use / or your home folder")
+  await pick(null)
+  await rail().getByRole('button', { name: 'Choose Plugins folder' }).click()
+  expect(saved().plugins).toBeUndefined()
+  expect(await h.page.evaluate(() => window.agentControl.setEntryFolder('github'))).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
 })

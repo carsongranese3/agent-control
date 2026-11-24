@@ -51,6 +51,7 @@ export interface Chat {
 
 export interface AppState {
   roots: Root[]                // v2: extra roots oldest first, then the default root last (replaces reposRoot)
+  entries: Root[]              // rail entries claude, skills, agents, plugins (in that order); isDefault = no folder chosen
   claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
 }
@@ -82,7 +83,7 @@ export type Result<T> =
   | { ok: false; error: { code: ErrorCode; message: string } }
 ```
 
-Errors: `invoke` rejections lose custom fields across the bridge, so the fallible calls (`startChat`, and v2 `addRoot`, `removeRoot`) return `Result<T>`. `listDir` and `readFile` encode failure in their `state` field. Every other call never rejects: bad or unknown input is a silent no-op or an empty value.
+Errors: `invoke` rejections lose custom fields across the bridge, so the fallible calls (`startChat`, and v2 `addRoot`, `removeRoot`, `setEntryFolder`) return `Result<T>`. `listDir` and `readFile` encode failure in their `state` field. Every other call never rejects: bad or unknown input is a silent no-op or an empty value.
 
 ## 2. `window.agentControl`
 
@@ -96,6 +97,7 @@ export interface AgentControlApi {
   listRoots(): Promise<Root[]>
   addRoot(): Promise<Result<{ root: Root; added: boolean }>>   // added=false: duplicate, root is the existing one
   removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op, current list
+  setEntryFolder(id: string, reset?: boolean): Promise<Result<Root[]>> // folder dialog for a rail entry, or reset to its default; resolves to AppState.entries
 
   // Files (v2, read-only)
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
@@ -133,6 +135,9 @@ export interface AgentControlApi {
 ### Roots (v2)
 - A root is a folder whose direct `.git`-containing children are projects. The default root (`id: 'default'`) is `~/dev/GitHub`, or `AGENT_CONTROL_REPOS_ROOT` under test; it can't be removed. The renderer refers to roots only by `id` and never sends a path.
 - **The Claude entry:** the reserved root id `'claude'` is not in `listRoots`/`AppState.roots`; it holds exactly one project, `name: 'Claude'`, which is `~/.claude` (realpath; `AGENT_CONTROL_CLAUDE_DIR` under test). `refresh` appends `{ root: 'claude', name: 'Claude', docs }` to `projects` when that folder exists. `listDir`/`readFile`/`getProjectDocs`/`startChat` accept it with the same rules as a repo; any other name under `'claude'` is `INVALID_REPO`, a missing folder is `REPO_GONE`. A chat started there has `root: 'claude', repo: 'Claude'`. The left rail shows it as a "Claude" item under Chats and Projects (only when the folder exists); the sidebar, project grid and board root groups do not.
+- **Skills / Agents / Plugins entries:** reserved root ids `'skills'`, `'agents'`, `'plugins'` work exactly like `'claude'`, each with one project (`'Skills'`, `'Agents'`, `'Plugins'`). `refresh` appends each whose folder exists. GitHub stays a placeholder ("Coming later").
+- **Entry folders:** each of the four entries has a folder the user can choose; with none chosen, Claude's is `~/.claude` and the others are `<Claude's folder>/skills|agents|plugins` (so choosing Claude's folder moves the defaults too). `AppState.entries: Root[]` lists all four in order `claude, skills, agents, plugins`, with `display` the folder, `state` its `rootState`, and `isDefault: true` when no folder is chosen. Rail items: "Open <Name>" when the folder exists, else "Choose <Name> folder" (click opens the folder dialog). Right-click (or the context-menu key) opens a menu "<Name> folder" showing the folder, with **Choose folder…** and **Use default** (disabled when `isDefault`). Changing the folder of the entry being viewed closes that view.
+- `setEntryFolder(id, reset?)`: `reset` true clears the choice; otherwise shows the folder dialog, with the same checks as `addRoot` (`CANCELLED`, `ROOT_FORBIDDEN`, `ROOT_UNREADABLE`). Unknown id or non-boolean `reset`: `INVALID_ARGUMENT`. Write failure: `ROOT_SAVE_FAILED`, unchanged. Success resolves to the new `AppState.entries` and emits `onAppStateChanged`.
 - **One-project root**: if the root's real path itself contains `.git`, it yields exactly one `Project`: `name` = `basename(realpath(root))`, `root` = that root's id, cwd = the root folder; its child folders are ignored. `resolveRepo(rootId, repo)` accepts `repo === basename(root real path)` for such a root and resolves to the root path (this is the one case where `repo` may start with `.`); for any other root `repo` is a direct child (§5).
 - `listRoots()`: fresh list in the order extra roots (oldest first) then default, each with a freshly checked `state` (`missing` = ENOENT/not a dir, `unreadable` = EACCES or similar). Never rejects.
 - `addRoot()`: main shows `dialog.showOpenDialog` (directories only, attached to the window; under test the `folderDialog` hook, §4); the renderer sends nothing. Main `realpath`s the choice, then:
@@ -143,7 +148,7 @@ export interface AgentControlApi {
   - otherwise assigns a new UUID id, appends, persists, returns `{ok:true, value:{root, added:true}}`; write failure: `ROOT_SAVE_FAILED` (message = short reason, shown as "Couldn't save roots: <reason>") and the list is unchanged.
   - On success main also emits `onAppStateChanged` (new `roots`).
 - `removeRoot(rootId)`: removes an extra root and persists. Default or unknown id: `{ok:true, value:<current list>}` unchanged. Write failure: `ROOT_SAVE_FAILED`, unchanged. Emits `onAppStateChanged` when something changed. Never ends chats or touches disk other than `roots.json`.
-- **Persistence**: `<userData>/roots.json`, extra roots only: `{ "roots": [{ "id": "<uuid>", "path": "<absolute real path>" }] }` (oldest first). Written atomically (temp file + rename), mode 0600. Missing file = none. Corrupt or invalid JSON: logged in main, treated as none, rewritten on the next add/remove. Entries with a non-UUID id or relative path are dropped on load.
+- **Persistence**: `<userData>/roots.json`, extra roots only: `{ "roots": [{ "id": "<uuid>", "path": "<absolute real path>" }], "entries": { "skills": "<absolute real path>" } }` (roots oldest first; `entries` holds only chosen folders, keys `claude|skills|agents|plugins`; unknown keys and relative or non-string paths are dropped on load). Written atomically (temp file + rename), mode 0600. Missing file = none. Corrupt or invalid JSON: logged in main, treated as none, rewritten on the next add/remove. Entries with a non-UUID id or relative path are dropped on load.
 
 ### Files (v2)
 - Both calls take `root` (Root.id), `repo` (project name) and a repo-relative path; validation is §5. They never reject: failure is in `state`. Neither is cached; each call reads the disk.
@@ -193,6 +198,7 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `refresh` | `projects:refresh` | invoke |
 | `getProjectDocs` | `projects:docs` | invoke |
 | `listRoots` / `addRoot` / `removeRoot` | `roots:list` / `roots:add` / `roots:remove` | invoke |
+| `setEntryFolder` | `entries:setFolder` | invoke |
 | `listDir` / `readFile` | `files:listDir` / `files:readFile` | invoke |
 | `startChat` / `endChat` / `dismissChat` / `listChats` | `chats:start` / `chats:end` / `chats:dismiss` / `chats:list` | invoke |
 | `setViewedChat` | `chats:setViewed` | send |

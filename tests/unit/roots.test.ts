@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFile
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkNewRoot, loadRoots, RootStore } from '../../src/main/roots'
+import { checkNewRoot, loadEntries, loadRoots, RootStore } from '../../src/main/roots'
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'ac-roots-')))
 const U1 = '11111111-1111-4111-8111-111111111111'
@@ -49,7 +49,7 @@ describe('RootStore', () => {
     expect(s.add(def)).toMatchObject({ added: false, root: { id: 'default', isDefault: true } })
     expect(s.list().map((r) => r.id)).toEqual([r1.root.id, 'default'])
     expect(statSync(file).mode & 0o777).toBe(0o600)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ roots: [{ id: r1.root.id, path: a }] })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ roots: [{ id: r1.root.id, path: a }], entries: {} })
     expect(new RootStore(file, def).list()).toHaveLength(2) // survives restart
     expect(s.remove('default')).toBe(false)
     expect(s.remove('nope')).toBe(false)
@@ -66,5 +66,31 @@ describe('RootStore', () => {
     const def = join(tmp(), 'gone')
     expect(new RootStore(join(tmp(), 'r.json'), def).list()[0].state).toBe('missing')
     mkdirSync(def)
+  })
+})
+
+describe('entry folders', () => {
+  it('set, persist alongside roots, reset; write failure applies nothing', () => {
+    const dir = tmp(), def = tmp(), a = tmp(), b = tmp(), file = join(dir, 'roots.json')
+    const s = new RootStore(file, def)
+    expect(s.entry('skills')).toBeUndefined()
+    const r = s.add(a).root
+    s.setEntry('skills', b)
+    const again = new RootStore(file, def)
+    expect(again.entry('skills')).toBe(b)
+    expect(again.list().map((x) => x.id)).toEqual([r.id, 'default']) // roots kept
+    s.remove(r.id)
+    expect(new RootStore(file, def).entry('skills')).toBe(b) // entries kept when roots change
+    s.setEntry('skills', null)
+    expect(new RootStore(file, def).entry('skills')).toBeUndefined()
+    const bad = new RootStore(join(def, 'no-such-dir', 'roots.json'), def)
+    expect(() => bad.setEntry('claude', b)).toThrow()
+    expect(bad.entry('claude')).toBeUndefined()
+  })
+  it('drops unknown ids, relative and non-string paths', () => {
+    const f = join(tmp(), 'roots.json')
+    writeFileSync(f, JSON.stringify({ roots: [], entries: { claude: '/c', skills: 'rel', agents: 5, evil: '/x', __proto__: '/p' } }))
+    expect(loadEntries(f)).toEqual({ claude: '/c' })
+    expect(loadEntries(join(tmp(), 'none.json'))).toEqual({})
   })
 })

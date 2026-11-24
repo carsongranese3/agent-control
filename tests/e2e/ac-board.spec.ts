@@ -148,18 +148,18 @@ test('AC17c rail tabs: Chats shows the lanes, Projects shows the project boxes; 
   await expect(h.page.locator('#board-h1')).toHaveText('Projects')
 })
 
-test('AC17 rail placeholders are aria-disabled and inert', async () => {
+test('AC17 GitHub rail placeholder is aria-disabled and inert; entries with no folder offer to choose one', async () => {
   h = await launchWith({})
   await api.start(h, 'alpha', 'rail')
   await open('rail').click()
   await expect(h1()).toHaveText('rail')
-  for (const n of ['Skills', 'Agents', 'Plugins', 'GitHub']) {
-    const b = h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: n })
-    await expect(b).toHaveAttribute('aria-disabled', 'true')
-    await expect(b).toHaveAttribute('tabindex', '-1')
-    await expect(b).toHaveAttribute('title', 'Coming later')
-    await b.click({ force: true }) // Playwright treats aria-disabled as not actionable
-    await expect(h1()).toHaveText('rail') // view unchanged
-  }
-  await expect(h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Chats' })).toHaveAttribute('aria-current', 'page')
+  const nav = h.page.getByRole('navigation', { name: 'Sections' })
+  const b = nav.getByRole('button', { name: 'GitHub' })
+  await expect(b).toHaveAttribute('aria-disabled', 'true')
+  await expect(b).toHaveAttribute('tabindex', '-1')
+  await expect(b).toHaveAttribute('title', 'Coming later')
+  await b.click({ force: true }) // Playwright treats aria-disabled as not actionable
+  await expect(h1()).toHaveText('rail') // view unchanged
+  for (const n of ['Claude', 'Skills', 'Agents', 'Plugins']) await expect(nav.getByRole('button', { name: `Choose ${n} folder` })).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'Chats' })).toHaveAttribute('aria-current', 'page')
 })

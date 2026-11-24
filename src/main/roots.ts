@@ -7,6 +7,10 @@ import { displayPath } from './repos'
 import { isUuid } from './status'
 
 interface Stored { id: string; path: string }
+/** Rail entries whose folder the user can choose (docs/api.md §2). */
+export const ENTRY_IDS = ['claude', 'skills', 'agents', 'plugins'] as const
+export type EntryId = typeof ENTRY_IDS[number]
+type Entries = Partial<Record<EntryId, string>>
 
 export function rootState(p: string): Root['state'] {
   try {
@@ -23,6 +27,14 @@ export function rootState(p: string): Root['state'] {
 export function checkNewRoot(real: string, home: string): ErrorCode | null {
   if (real === '/' || real === home) return 'ROOT_FORBIDDEN'
   return rootState(real) === 'ok' ? null : 'ROOT_UNREADABLE'
+}
+
+/** Chosen entry folders; anything invalid is dropped (falls back to the default). */
+export function loadEntries(file: string): Entries {
+  try {
+    const e = JSON.parse(readFileSync(file, 'utf8'))?.entries
+    return Object.fromEntries(ENTRY_IDS.filter((id) => typeof e?.[id] === 'string' && isAbsolute(e[id])).map((id) => [id, e[id]]))
+  } catch { return {} }
 }
 
 export function loadRoots(file: string): Stored[] {
@@ -42,16 +54,27 @@ export function loadRoots(file: string): Stored[] {
   }
 }
 
-function saveRoots(file: string, roots: Stored[]) {
+function saveRoots(file: string, roots: Stored[], entries: Entries) {
   const tmp = join(dirname(file), `.roots.${process.pid}.tmp`)
-  writeFileSync(tmp, JSON.stringify({ roots }, null, 2), { mode: 0o600 })
+  writeFileSync(tmp, JSON.stringify({ roots, entries }, null, 2), { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, file)
 }
 
 export class RootStore {
   private extras: Stored[]
-  constructor(private file: string, private defaultPath: string) { this.extras = loadRoots(file) }
+  private entries: Entries
+  constructor(private file: string, private defaultPath: string) { this.extras = loadRoots(file); this.entries = loadEntries(file) }
+
+  /** The chosen folder for a rail entry, or undefined for its default. */
+  entry(id: EntryId): string | undefined { return this.entries[id] }
+  /** null resets to the default. Throws if roots.json can't be written (nothing applied). */
+  setEntry(id: EntryId, path: string | null) {
+    const next = { ...this.entries }
+    if (path === null) delete next[id]; else next[id] = path
+    saveRoots(this.file, this.extras, next)
+    this.entries = next
+  }
 
   private toRoot(r: Stored, isDefault: boolean): Root {
     return { id: r.id, path: r.path, display: displayPath(r.path), isDefault, state: rootState(r.path) }
@@ -65,7 +88,7 @@ export class RootStore {
     const dup = this.list().find((r) => r.path === real)
     if (dup) return { root: dup, added: false }
     const next = [...this.extras, { id: randomUUID(), path: real }]
-    saveRoots(this.file, next)
+    saveRoots(this.file, next, this.entries)
     this.extras = next
     return { root: this.toRoot(next[next.length - 1], false), added: true }
   }
@@ -73,7 +96,7 @@ export class RootStore {
   remove(id: unknown): boolean {
     if (!this.extras.some((r) => r.id === id)) return false
     const next = this.extras.filter((r) => r.id !== id)
-    saveRoots(this.file, next)
+    saveRoots(this.file, next, this.entries)
     this.extras = next
     return true
   }

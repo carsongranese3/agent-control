@@ -7,8 +7,8 @@ import type { AppState, Chat, ErrorCode, Result, Root } from '../shared/types'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
 import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
-import { discoverProjects, listDir, readFile, resolveRepo, type Resolved } from './repos'
-import { checkNewRoot, RootStore } from './roots'
+import { discoverProjects, displayPath, listDir, readFile, resolveRepo, type Resolved } from './repos'
+import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { startSocket } from './socket'
 import { isUuid } from './status'
 
@@ -17,9 +17,16 @@ if (!app.requestSingleInstanceLock()) app.quit()
 app.on('second-instance', () => showWindow())
 const REPOS_ROOT = (TEST && process.env.AGENT_CONTROL_REPOS_ROOT) || join(homedir(), 'dev', 'GitHub')
 const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
-// The Claude entry: reserved root id 'claude', one project 'Claude', always ~/.claude (api.md §1).
-const CLAUDE_ROOT = 'claude', CLAUDE_NAME = 'Claude'
+// Rail entries (api.md §2): reserved root ids, one project each, folder chosen by the user or a default. Not user roots.
 const CLAUDE_DIR = (TEST && process.env.AGENT_CONTROL_CLAUDE_DIR) || join(homedir(), '.claude')
+const ENTRY_NAMES: Record<EntryId, string> = { claude: 'Claude', skills: 'Skills', agents: 'Agents', plugins: 'Plugins' }
+const isEntry = (r: unknown): r is EntryId => (ENTRY_IDS as readonly unknown[]).includes(r)
+// Skills/Agents/Plugins default to that subfolder of the Claude folder, chosen or not.
+const entryDir = (id: EntryId): string => store.entry(id) ?? (id === 'claude' ? CLAUDE_DIR : join(entryDir('claude'), id))
+const entryRoots = (): Root[] => ENTRY_IDS.map((id) => {
+  const p = entryDir(id)
+  return { id, path: p, display: displayPath(p), isDefault: !store.entry(id), state: rootState(p) }
+})
 let store: RootStore // created in whenReady (needs userData)
 const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources')
 const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure']
@@ -87,7 +94,7 @@ const chats: ChatManager = new ChatManager({
   }
 })
 
-function appState(): AppState { return { roots: store ? store.list() : [], claudeFound, status } }
+function appState(): AppState { return { roots: store ? store.list() : [], entries: store ? entryRoots() : [], claudeFound, status } }
 let lastState = ''
 function setState(patch: { claudeFound?: boolean; status?: AppState['status'] } = {}) {
   if (patch.claudeFound !== undefined) claudeFound = patch.claudeFound
@@ -105,9 +112,10 @@ const makeTitle = (p: string) => {
 const err = (code: ErrorCode, message: string): Result<never> => ({ ok: false, error: { code, message } })
 
 const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 'INVALID_ROOT' } => {
-  if (root === CLAUDE_ROOT) {
-    if (repo !== CLAUDE_NAME) return { ok: false, code: 'INVALID_REPO' }
-    try { return statSync(CLAUDE_DIR).isDirectory() ? { ok: true, path: realpathSync(CLAUDE_DIR) } : { ok: false, code: 'REPO_GONE' } } catch { return { ok: false, code: 'REPO_GONE' } }
+  if (isEntry(root)) {
+    if (repo !== ENTRY_NAMES[root]) return { ok: false, code: 'INVALID_REPO' }
+    const d = entryDir(root)
+    try { return statSync(d).isDirectory() ? { ok: true, path: realpathSync(d) } : { ok: false, code: 'REPO_GONE' } } catch { return { ok: false, code: 'REPO_GONE' } }
   }
   const p = store.path(root)
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
@@ -124,7 +132,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   const id = randomUUID()
   const now = Date.now()
   const chat: Chat = {
-    id, root: root as string, repo: root === CLAUDE_ROOT ? CLAUDE_NAME : r.path.split('/').pop()!, startedAt: now, statusSince: now,
+    id, root: root as string, repo: isEntry(root) ? ENTRY_NAMES[root] : r.path.split('/').pop()!, startedAt: now, statusSince: now,
     title: makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
     ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: 'input' })
   }
@@ -220,7 +228,8 @@ const listen = (ch: string, fn: (...a: any[]) => void) => ipcMain.on(ch, (e, ...
 
 const NO_DOCS = { next: null, decisions: [], description: null }
 
-async function addRoot(): Promise<Result<{ root: Root; added: boolean }>> {
+/** Folder dialog → a realpath'd, allowed, readable folder. */
+async function pickFolder(): Promise<Result<string>> {
   let choice: string | null
   if (TEST) { T.folderDialog.shown++; choice = T.folderDialog.answer }
   else {
@@ -232,11 +241,30 @@ async function addRoot(): Promise<Result<{ root: Root; added: boolean }>> {
   try { p = realpathSync(choice) } catch { return err('ROOT_UNREADABLE', 'Not a readable folder') }
   const bad = checkNewRoot(p, real(homedir()))
   if (bad) return err(bad, bad === 'ROOT_FORBIDDEN' ? 'That folder cannot be a root' : 'Not a readable folder')
+  return { ok: true, value: p }
+}
+
+async function addRoot(): Promise<Result<{ root: Root; added: boolean }>> {
+  const f = await pickFolder()
+  if (!f.ok) return f
   try {
-    const v = store.add(p)
+    const v = store.add(f.value)
     if (v.added) setState()
     return { ok: true, value: v }
   } catch (e) { return err('ROOT_SAVE_FAILED', (e as Error).message.slice(0, 120)) }
+}
+
+async function setEntryFolder(id: unknown, reset: unknown): Promise<Result<Root[]>> {
+  if (!isEntry(id) || (reset !== undefined && typeof reset !== 'boolean')) return err('INVALID_ARGUMENT', 'Unknown entry')
+  let p: string | null = null
+  if (!reset) {
+    const f = await pickFolder()
+    if (!f.ok) return f
+    p = f.value
+  }
+  try { store.setEntry(id, p) } catch (e) { return err('ROOT_SAVE_FAILED', (e as Error).message.slice(0, 120)) }
+  setState()
+  return { ok: true, value: entryRoots() }
 }
 
 function removeRoot(id: unknown): Result<Root[]> {
@@ -255,8 +283,10 @@ function registerIpc() {
     setState()
     const projects = store.list().flatMap((r) => discoverProjects(r.id, r.path)) // stable sort keeps root order on ties
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
-    const c = resolveIn(CLAUDE_ROOT, CLAUDE_NAME)
-    if (c.ok) projects.push({ root: CLAUDE_ROOT, name: CLAUDE_NAME, docs: readProjectDocs(c.path) })
+    for (const id of ENTRY_IDS) {
+      const c = resolveIn(id, ENTRY_NAMES[id])
+      if (c.ok) projects.push({ root: id, name: ENTRY_NAMES[id], docs: readProjectDocs(c.path) })
+    }
     return { projects, appState: appState() }
   })
   handle('projects:docs', NO_DOCS, (root: unknown, repo: unknown) => {
@@ -266,6 +296,7 @@ function registerIpc() {
   handle('roots:list', [], () => store.list())
   handle('roots:add', err('INVALID_ARGUMENT', 'Invalid sender'), () => addRoot())
   handle('roots:remove', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => removeRoot(id))
+  handle('entries:setFolder', err('INVALID_ARGUMENT', 'Invalid sender'), (id, reset) => setEntryFolder(id, reset))
   handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel)))
   handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel)))
   handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name) => startChat(root, repo, name))

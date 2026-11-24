@@ -39,6 +39,7 @@ export interface Chat {
 
 export interface AppState {
   roots: Root[]                // v2: extra roots oldest first, then the default root last (replaces reposRoot)
+  entries: Root[]              // rail entries claude, skills, agents, plugins (in that order); isDefault = no folder chosen
   claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
 }
@@ -76,6 +77,7 @@ export interface AgentControlApi {
   listRoots(): Promise<Root[]>
   addRoot(): Promise<Result<{ root: Root; added: boolean }>>   // added=false: duplicate, root is the existing one
   removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op
+  setEntryFolder(id: string, reset?: boolean): Promise<Result<Root[]>> // folder dialog for a rail entry, or reset to its default; resolves to AppState.entries
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
   startChat(root: string, repo: string, name?: string): Promise<Result<Chat>>
