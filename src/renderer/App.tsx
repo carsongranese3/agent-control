@@ -4,14 +4,15 @@ import { Sidebar } from './Sidebar'
 import { Workspace } from './Workspace'
 import { Board } from './Board'
 import { GitHub } from './GitHub'
+import { Entry } from './Entry'
 import { go } from './util'
 
 const api = window.agentControl
 // The three-pane view; `prev` is where Back goes (null = the tab's board/grid).
-interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; prev: View }
+interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; file?: string; prev: View }
 interface ChatV { kind: 'chat'; chatId: string; fresh: boolean; vt?: string; prev: View }
 type View = ProjView | ChatV | null
-export type Tab = 'chats' | 'projects' | 'github'
+export type Tab = 'chats' | 'projects' | 'github' | 'skills' | 'agents' | 'plugins'
 
 const TABS: [Tab, string, string][] = [
   ['chats', 'Chats', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
@@ -26,6 +27,7 @@ const ENTRY: Record<string, [string, string]> = {
   agents: ['Agents', 'M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 010 6M18 14c2 .7 3 2.8 3 6M12 8a3.2 3.2 0 11-6.4 0 3.2 3.2 0 016.4 0z'],
   plugins: ['Plugins', 'M9 3v4M15 3v4M7 7h10v4a5 5 0 01-10 0zM12 16v5']
 }
+const isListed = (t: Tab) => t === 'skills' || t === 'agents' || t === 'plugins' // entries with a card page
 const isEntry = (root?: string) => !!root && Object.hasOwn(ENTRY, root)
 const icon = (d: string) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 
@@ -140,9 +142,10 @@ export default function App() {
   const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, fresh: false, prev: null }), 'chat-h1')
   const openFromWs = (chatId: string) =>
     go(() => setView({ kind: 'chat', chatId, fresh: false, prev: view?.kind === 'chat' ? view.prev : view }), 'chat-h1')
-  const openProject = (root: string, repo: string, vt?: string) =>
-    go(() => setView({ kind: 'project', root, repo, vt, prev: null }), 'project-h1')
+  const openProject = (root: string, repo: string, vt?: string, file?: string) =>
+    go(() => setView({ kind: 'project', root, repo, vt, file, prev: null }), 'project-h1')
 
+  const noSb = tab === 'github' || isListed(tab)
   const roots = appState?.roots ?? []
   const entries = appState?.entries ?? []
   const sel = roots.some((r) => r.id === selRoot) ? selRoot : 'default'
@@ -150,7 +153,7 @@ export default function App() {
   const current = view?.kind === 'chat' ? chats.find((c) => c.id === view.chatId) : undefined
   const wsRoot = view?.kind === 'project' ? view.root : current?.root
   const wsRepo = view?.kind === 'project' ? view.repo : current?.repo
-  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : tab === 'projects' && view?.kind === 'project' ? 'All projects' : tab === 'github' && view?.kind === 'project' ? 'GitHub' : 'All chats'
+  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : isListed(tab) && view?.kind === 'project' ? `All ${tab}` : tab === 'projects' && view?.kind === 'project' ? 'All projects' : tab === 'github' && view?.kind === 'project' ? 'GitHub' : 'All chats'
 
   return (
     <div className="shell">
@@ -168,8 +171,8 @@ export default function App() {
           return (
             <button key={e.id} className="rail-item" aria-label={there ? `Open ${name}` : `Choose ${name} folder`}
               title={there ? `${e.display} (right-click to change)` : `No folder at ${e.display}. Click to choose one.`}
-              aria-current={wsRoot === e.id ? 'page' : undefined} aria-haspopup="menu"
-              onClick={() => there ? openProject(e.id, name) : setEntryFolder(e.id)}
+              aria-current={wsRoot === e.id || tab === e.id ? 'page' : undefined} aria-haspopup="menu"
+              onClick={() => !there ? setEntryFolder(e.id) : isListed(e.id as Tab) ? go(() => { setView(null); setTab(e.id as Tab) }, 'board-h1') : openProject(e.id, name)}
               onContextMenu={(ev) => { ev.preventDefault(); setEntryMenu({ x: ev.clientX || 64, y: ev.clientY, entry: e }) }}>
               {icon(d)}{name}
             </button>
@@ -186,11 +189,11 @@ export default function App() {
         </div>
       )}
 
-      <Sidebar tab={tab} hidden={!!view || !sbOpen || tab === 'github'} roots={roots} projects={projects ?? []} chats={chats}
+      <Sidebar tab={tab} hidden={!!view || !sbOpen || noSb} roots={roots} projects={projects ?? []} chats={chats}
         selRoot={sel} onSelRoot={setSelRoot} onOpenProject={(r, n) => openProject(r, n)} onRootsChanged={load} />
       {!view && (
-        <button className={`sbtoggle${sbOpen && tab !== 'github' ? '' : ' closed'}`} aria-label="Toggle sidebar" aria-expanded={sbOpen}
-          aria-disabled={tab === 'github' || undefined} title={sbOpen ? 'Hide sidebar' : 'Show sidebar'} onClick={() => tab !== 'github' && setSbOpen((o) => !o)}>
+        <button className={`sbtoggle${sbOpen && !noSb ? '' : ' closed'}`} aria-label="Toggle sidebar" aria-expanded={sbOpen}
+          aria-disabled={noSb || undefined} title={sbOpen ? 'Hide sidebar' : 'Show sidebar'} onClick={() => !noSb && setSbOpen((o) => !o)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
       )}
@@ -200,12 +203,15 @@ export default function App() {
         {view && wsRoot !== undefined && wsRepo !== undefined ? (
           <Workspace
             key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current}
-            fresh={view.kind === 'chat' && view.fresh} vt={view.vt}
+            fresh={view.kind === 'chat' && view.fresh} vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined}
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
             onEnd={() => { if (current) { go(() => setView(null), 'board-h1'); current.status === 'exited' ? dismiss(current.id) : end(current.id) } }}
           />
+        ) : isListed(tab) ? (
+          <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects}
+            onAllFiles={() => openProject(tab, ENTRY[tab][0])} onOpen={(f) => openProject(tab, ENTRY[tab][0], undefined, f ?? undefined)} />
         ) : tab !== 'github' && (
           <Board tab={tab} projects={projects} roots={roots} selRoot={sel} loadError={loadError} appState={appState} chats={chats} lastProj={lastProj}
             onOpen={openFromBoard} onEnd={end} onDismiss={dismiss} onNewChat={newChat} onOpenProject={openProject} />

@@ -18,6 +18,7 @@ const api: AgentControlApi = {
   addRoot: () => ipcRenderer.invoke('roots:add'),
   removeRoot: (id: string) => ipcRenderer.invoke('roots:remove', id),
   setEntryFolder: (id: string, reset?: boolean) => ipcRenderer.invoke('entries:setFolder', id, reset),
+  listEntryItems: (id: string) => ipcRenderer.invoke('entries:items', id),
   listDir: (root: string, repo: string, rel: string) => ipcRenderer.invoke('files:listDir', root, repo, rel),
   readFile: (root: string, repo: string, rel: string) => ipcRenderer.invoke('files:readFile', root, repo, rel),
   startChat: (root: string, repo: string, name?: string) => ipcRenderer.invoke('chats:start', root, repo, name),

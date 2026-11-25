@@ -1,0 +1,91 @@
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { listEntryItems } from '../../src/main/repos'
+
+const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'ac-items-')))
+const put = (f: string, text: string) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, text) }
+
+describe('listEntryItems skills', () => {
+  const d = tmp()
+  put(join(d, 'plain/SKILL.md'), '# no frontmatter')
+  put(join(d, 'fm/SKILL.md'), '---\nname: "Fancy"\ndescription: \'Does it\'\n---\nbody')
+  put(join(d, 'block/SKILL.md'), '---\ndescription: >\n  line one\n  line two\nname: blk\n---\n')
+  put(join(d, 'long/SKILL.md'), `---\ndescription: ${'x'.repeat(400)}\n---\n`)
+  put(join(d, '.env/SKILL.md'), '---\nname: secret\n---\n')
+  mkdirSync(join(d, 'empty'))
+  const items = listEntryItems('skills', d)
+  it('lists skills sorted, skipping hidden and folders without SKILL.md', () => {
+    expect(items.map((i) => i.name)).toEqual(['blk', 'Fancy', 'long', 'plain'])
+  })
+  it('reads frontmatter', () => {
+    expect(items.find((i) => i.name === 'Fancy')).toEqual({ name: 'Fancy', description: 'Does it', file: 'fm/SKILL.md' })
+    expect(items.find((i) => i.name === 'blk')?.description).toBe('line one line two')
+    expect(items.find((i) => i.name === 'plain')).toEqual({ name: 'plain', description: null, file: 'plain/SKILL.md' })
+  })
+  it('cuts descriptions to 300 chars', () => expect(items.find((i) => i.name === 'long')?.description).toHaveLength(300))
+  it('rejects other kinds and missing folders', () => {
+    expect(listEntryItems('claude', d)).toEqual([])
+    expect(listEntryItems('skills', join(d, 'nope'))).toEqual([])
+  })
+})
+
+describe('listEntryItems agents', () => {
+  const d = tmp()
+  put(join(d, 'top.md'), '---\nname: Top\ndescription: t\n---\n')
+  put(join(d, 'shared/qa.md'), '# qa')
+  put(join(d, 'shared/README.md'), '# skip')
+  put(join(d, 'README.md'), '# skip')
+  put(join(d, 'shared/notes.txt'), 'x')
+  it('skips a symlinked subfolder that points outside', () => {
+    const o = tmp()
+    put(join(o, 'evil.md'), '# x')
+    symlinkSync(o, join(d, 'linked'))
+    expect(listEntryItems('agents', d).map((i) => i.name)).not.toContain('evil')
+  })
+  it('lists top-level and one level down, skips README', () => {
+    expect(listEntryItems('agents', d)).toEqual([
+      { name: 'qa', description: null, file: 'shared/qa.md' },
+      { name: 'Top', description: 't', file: 'top.md' },
+    ])
+  })
+})
+
+describe('listEntryItems plugins', () => {
+  const d = tmp()
+  const out = tmp()
+  put(join(d, 'cache/a/1/.claude-plugin/plugin.json'), '{"description":"Plugin A"}')
+  put(join(d, 'cache/a/2/.claude-plugin/plugin.json'), '{"description":"Project A"}')
+  put(join(out, '.claude-plugin/plugin.json'), '{"description":"elsewhere"}')
+  mkdirSync(join(d, 'cache/gone'), { recursive: true })
+  symlinkSync(out, join(d, 'cache/link'))
+  const reg = (plugins: object) => put(join(d, 'installed_plugins.json'), JSON.stringify({ version: 2, plugins }))
+  it('prefers user scope, nulls file outside the folder or missing', () => {
+    reg({
+      'a@m': [{ scope: 'project', installPath: join(d, 'cache/a/2') }, { scope: 'user', installPath: join(d, 'cache/a/1') }],
+      'out@m': [{ scope: 'user', installPath: out }],
+      'link@m': [{ scope: 'user', installPath: join(d, 'cache/link') }],
+      'gone@m': [{ scope: 'user', installPath: join(d, 'cache/gone') }],
+    })
+    expect(listEntryItems('plugins', d)).toEqual([
+      { name: 'a@m', description: 'Plugin A', file: 'cache/a/1/.claude-plugin/plugin.json' },
+      { name: 'gone@m', description: null, file: null },
+      { name: 'link@m', description: null, file: null },
+      { name: 'out@m', description: null, file: null },
+    ])
+  })
+  it('gives file null for relative or non-string installPath, and cleans the name', () => {
+    reg({ 'rel@m': [{ scope: 'user', installPath: 'cache/a/1' }], 'num@m': [{ installPath: 5 }], 'a\nb@m': [{ scope: 'user' }] })
+    expect(listEntryItems('plugins', d)).toEqual([
+      { name: 'a b@m', description: null, file: null },
+      { name: 'num@m', description: null, file: null },
+      { name: 'rel@m', description: null, file: null },
+    ])
+  })
+  it('returns [] for corrupt or missing json', () => {
+    put(join(d, 'installed_plugins.json'), '{nope')
+    expect(listEntryItems('plugins', d)).toEqual([])
+    expect(listEntryItems('plugins', tmp())).toEqual([])
+  })
+})

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { api, closeApp, launchWith, refocus, sessions, stubLog, tab, type Harness } from './helpers'
@@ -88,17 +88,33 @@ test('Skills, Agents and Plugins open their ~/.claude folder; other names refuse
     setup: (f) => {
       const c = join(f.tmp, 'claude-home')
       mkdirSync(join(c, 'skills', 'feature'), { recursive: true })
-      writeFileSync(join(c, 'skills', 'feature', 'SKILL.md'), '# feature skill')
+      writeFileSync(join(c, 'skills', 'feature', 'SKILL.md'), '---\nname: feature\ndescription: Add a feature through the team.\n---\n# feature skill')
       mkdirSync(join(c, 'agents'))
-      writeFileSync(join(c, 'agents', 'qa.md'), '# qa')
-      mkdirSync(join(c, 'plugins'))
-      writeFileSync(join(c, 'plugins', 'installed_plugins.json'), '{}')
+      writeFileSync(join(c, 'agents', 'qa.md'), '---\nname: qa\ndescription: Verifies the build.\n---\n# qa')
+      mkdirSync(join(c, 'plugins', 'cache', 'x', '1.0', '.claude-plugin'), { recursive: true })
+      writeFileSync(join(c, 'plugins', 'cache', 'x', '1.0', '.claude-plugin', 'plugin.json'), '{"name":"x","description":"An example plugin."}')
+      writeFileSync(join(c, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'x@m': [{ scope: 'user', installPath: join(c, 'plugins', 'cache', 'x', '1.0') }] } }))
     }
   })
-  for (const [name, file] of [['Skills', 'feature'], ['Agents', 'qa.md'], ['Plugins', 'installed_plugins.json']]) {
+  for (const [name, card, desc, file] of [['Skills', 'feature', 'Add a feature', 'feature'], ['Agents', 'qa', 'Verifies the build', 'qa.md'], ['Plugins', 'x@m', 'An example plugin', 'installed_plugins.json']]) {
     const id = name.toLowerCase()
     await rail().getByRole('button', { name: `Open ${name}` }).click()
+    await expect(h.page.locator('#board-h1')).toHaveText(name)
+    await expect(h.page.getByText(`1 ${id.slice(0, -1)} in`)).toBeVisible()
+    await expect(h.page.getByRole('complementary', { name: 'Projects' })).toBeHidden()
+    await expect(rail().getByRole('button', { name: `Open ${name}` })).toHaveAttribute('aria-current', 'page')
+    await expect(h.page.getByRole('button', { name: `Open ${card}` }).locator('.desc')).toContainText(desc)
+    // a card opens the project view with its file previewed; Back returns to the cards
+    await h.page.getByRole('button', { name: `Open ${card}` }).click()
     await expect(h.page.locator('#project-h1')).toHaveText(name)
+    await expect(h.page.locator('[data-preview]')).toBeVisible()
+    await expect(rail().getByRole('button', { name: `Open ${name}` })).toHaveAttribute('aria-current', 'page')
+    await h.page.keyboard.press('Escape') // closes the preview; the next Esc would go Back
+    await h.page.getByRole('button', { name: `All ${id}` }).click()
+    await expect(h.page.locator('#board-h1')).toHaveText(name)
+    await h.page.getByRole('button', { name: 'All files' }).click()
+    await expect(h.page.locator('#project-h1')).toHaveText(name)
+    await expect(h.page.locator('[data-preview]')).toHaveCount(0)
     await expect(h.page.locator('.pill', { hasText: `claude-home/${id}` })).toBeVisible()
     await expect(h.page.getByRole('tree', { name: `Files in ${name}` }).getByText(file)).toBeVisible()
     await expect(rail().getByRole('button', { name: `Open ${name}` })).toHaveAttribute('aria-current', 'page')
@@ -128,6 +144,8 @@ test('choose each entry folder: click when missing, right-click menu, Use defaul
   await pick(mine)
   await rail().getByRole('button', { name: 'Choose Skills folder' }).click()
   await rail().getByRole('button', { name: 'Open Skills' }).click()
+  await expect(h.page.getByText('No skills found in')).toBeVisible()
+  await h.page.getByRole('button', { name: 'All files' }).click()
   await expect(h.page.getByRole('tree', { name: 'Files in Skills' }).getByText('mine.md')).toBeVisible()
   await expect(h.page.locator('.pill', { hasText: 'my-skills' })).toBeVisible()
   expect(saved().skills).toBe(mine)
@@ -137,6 +155,7 @@ test('choose each entry folder: click when missing, right-click menu, Use defaul
   await rail().getByRole('button', { name: 'Choose Claude folder' }).click()
   await expect(rail().getByRole('button', { name: 'Open Agents' })).toBeVisible()
   await rail().getByRole('button', { name: 'Open Skills' }).click()
+  await h.page.getByRole('button', { name: 'All files' }).click()
   await expect(h.page.locator('.pill', { hasText: 'my-skills' })).toBeVisible()
 
   // right-click while viewing it → Use default: the view closes, Skills is now <claude-2>/skills
@@ -158,4 +177,31 @@ test('choose each entry folder: click when missing, right-click menu, Use defaul
   await rail().getByRole('button', { name: 'Choose Plugins folder' }).click()
   expect(saved().plugins).toBeUndefined()
   expect(await h.page.evaluate(() => window.agentControl.setEntryFolder('github'))).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
+})
+
+test('Skills page: bad ids give [], an outside-linked skill is a card that does not preview, a folder change refreshes the grid', async () => {
+  let other = ''
+  h = await launchWith({
+    setup: (f) => {
+      const s = join(f.tmp, 'claude-home', 'skills')
+      mkdirSync(join(s, 'ok'), { recursive: true }); writeFileSync(join(s, 'ok', 'SKILL.md'), '---\ndescription: fine\n---\n')
+      const out = join(f.tmp, 'elsewhere'); mkdirSync(out); writeFileSync(join(out, 'SKILL.md'), 'secret')
+      symlinkSync(out, join(s, 'linked'))
+      other = join(f.tmp, 'other-skills'); mkdirSync(join(other, 'zed'), { recursive: true }); writeFileSync(join(other, 'zed', 'SKILL.md'), 'z')
+    }
+  })
+  for (const bad of ['claude', 123, '../x', null, {}, 'agents/..']) {
+    expect(await h.page.evaluate((b) => (window.agentControl as any).listEntryItems(b), bad)).toEqual([])
+  }
+  await rail().getByRole('button', { name: 'Open Skills' }).click()
+  await expect(h.page.getByText('2 skills in')).toBeVisible()
+  await h.page.getByRole('button', { name: 'Open linked' }).click()
+  await expect(h.page.locator('#project-h1')).toHaveText('Skills')
+  await expect(h.page.locator('[data-preview]')).toHaveCount(0)
+  await h.page.getByRole('button', { name: 'All skills' }).click()
+  await h.app.evaluate((_, v) => { (globalThis as any).__agentControlTest.folderDialog.answer = v }, other)
+  await rail().getByRole('button', { name: 'Open Skills' }).click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: /Choose folder/ }).click()
+  await expect(h.page.getByRole('button', { name: 'Open zed' })).toBeVisible()
+  await expect(h.page.getByText('1 skill in')).toBeVisible()
 })

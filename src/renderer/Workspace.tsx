@@ -20,6 +20,7 @@ interface Props {
   chats: Chat[]
   noClaude: boolean
   backLabel: string
+  initialPreview?: string        // file shown in the Preview pane on open
   onBack(): void
   onEnd(): void
   onOpenChat(id: string): void
@@ -78,7 +79,7 @@ function Sessions({ root, repo, chat, chats, docs, blockedReason, onOpenChat, on
 export function Workspace(p: Props) {
   const { root, repo, chat } = p
   const [docs, setDocs] = useState<ProjectDocs | null>(null)
-  const [preview, setPreview] = useState<string | null>(null)
+  const [preview, setPreview] = useState<string | null>(p.initialPreview ?? null)
 
   // Refetch whenever the project list refreshes (mount + window focus).
   useEffect(() => {

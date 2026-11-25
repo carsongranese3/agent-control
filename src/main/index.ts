@@ -8,7 +8,7 @@ import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
 import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
 import { createGitHub } from './github'
-import { discoverProjects, displayPath, listDir, readFile, resolveRepo, type Resolved } from './repos'
+import { discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { startSocket } from './socket'
 import { isUuid } from './status'
@@ -310,6 +310,11 @@ function registerIpc() {
   handle('roots:add', err('INVALID_ARGUMENT', 'Invalid sender'), () => addRoot())
   handle('roots:remove', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => removeRoot(id))
   handle('entries:setFolder', err('INVALID_ARGUMENT', 'Invalid sender'), (id, reset) => setEntryFolder(id, reset))
+  handle('entries:items', [], (id: unknown) => {
+    if (id !== 'skills' && id !== 'agents' && id !== 'plugins') return []
+    const r = resolveIn(id, ENTRY_NAMES[id])
+    return r.ok ? listEntryItems(id, r.path) : []
+  })
   handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel)))
   handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel)))
   handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name) => startChat(root, repo, name))

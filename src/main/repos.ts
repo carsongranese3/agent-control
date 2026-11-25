@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, realpathSync, statSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
-import type { DirEntry, DirListing, FileContent, Project } from '../shared/types'
+import type { DirEntry, DirListing, EntryItem, FileContent, Project } from '../shared/types'
 import { readBytes, readProjectDocs } from './docs'
 
 export function validRepoName(n: unknown): n is string {
@@ -90,4 +90,81 @@ export function readFile(repoPath: string, rel: unknown): FileContent {
   if (!r) return { state: 'unreadable' }
   if (r.buf.subarray(0, 8192).includes(0)) return { state: 'binary' }
   return { state: 'text', text: r.text, truncated: r.truncated }
+}
+
+// --- Skills / Agents / Plugins cards (api.md §2 listEntryItems) ---
+const MAX_ITEMS = 500
+const MAX_CANDIDATES = 2000
+const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) || null
+
+/** `name:` and `description:` from YAML frontmatter; handles quotes and |/> block scalars (shortcut: no other YAML, upgrade if cards need it). */
+export function parseFrontmatter(text: string): { name: string | null; description: string | null } {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
+  const out: Record<string, string> = {}
+  if (m) {
+    const lines = m[1].split(/\r?\n/)
+    for (let i = 0; i < lines.length; i++) {
+      const k = /^(name|description):\s*(.*)$/.exec(lines[i])
+      if (!k) continue
+      let v = k[2].trim()
+      if (/^[|>][+-]?$/.test(v)) {
+        const parts: string[] = []
+        while (i + 1 < lines.length && /^\s/.test(lines[i + 1])) parts.push(lines[++i].trim())
+        v = parts.join(' ')
+      } else if (/^(["']).*\1$/.test(v) && v.length >= 2) v = v.slice(1, -1)
+      out[k[1]] = v
+    }
+  }
+  return { name: out.name ? clean(out.name) : null, description: out.description ? clean(out.description) : null }
+}
+
+const head = (file: string) => readBytes(file, 'start', 64 * 1024)?.text ?? ''
+const byName = (a: { name: string }, b: { name: string }) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+
+export function listEntryItems(kind: unknown, folder: string): EntryItem[] {
+  try {
+    if (kind === 'plugins') return pluginItems(folder)
+    if (kind !== 'skills' && kind !== 'agents') return []
+    const out: EntryItem[] = []
+    const names = (dir: string) => readdirSync(join(folder, dir)).filter((n) => !isHidden(n)).slice(0, MAX_CANDIDATES)
+    const add = (rel: string, fallback: string) => {
+      if (out.length >= MAX_CANDIDATES) return // bounds sync reads on main
+      const c = confine(folder, rel, false)
+      if (c.ok && statSync(c.real).isFile()) {
+        const f = parseFrontmatter(head(c.real))
+        out.push({ name: f.name ?? fallback, description: f.description, file: rel })
+      } else if (!c.ok && c.state === 'outside') out.push({ name: fallback, description: null, file: null }) // symlinked out: listed, not previewable
+    }
+    if (kind === 'skills') {
+      for (const n of names('')) if (existsSync(join(folder, n, 'SKILL.md'))) add(`${n}/SKILL.md`, n)
+    } else {
+      const md = (n: string) => n.endsWith('.md') && n.toLowerCase() !== 'readme.md'
+      for (const n of names('')) {
+        if (md(n)) add(n, n.slice(0, -3))
+        else if (confine(folder, n, false).ok) try { for (const m of names(n)) if (md(m)) add(`${n}/${m}`, m.slice(0, -3)) } catch { /* not a directory */ }
+      }
+    }
+    return out.sort(byName).slice(0, MAX_ITEMS)
+  } catch { return [] }
+}
+
+function pluginItems(folder: string): EntryItem[] {
+  const j = JSON.parse(head(join(folder, 'installed_plugins.json')))
+  const out: EntryItem[] = []
+  for (const [name, v] of Object.entries(j.plugins as Record<string, any[]>).slice(0, MAX_CANDIDATES)) {
+    const e = Array.isArray(v) ? (v.find((x) => x?.scope === 'user') ?? v[0]) : null
+    let file: string | null = null
+    let description: string | null = null
+    try {
+      const ip = e?.installPath
+      const rel = typeof ip === 'string' && isAbsolute(ip) ? relative(folder, realpathSync(ip)) : ''
+      if (rel && rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) {
+        const p = `${rel}/.claude-plugin/plugin.json`
+        const c = confine(folder, p, false)
+        if (c.ok) { file = p; const d = JSON.parse(head(c.real)).description; description = typeof d === 'string' ? clean(d) : null }
+      }
+    } catch { /* missing path or bad plugin.json: card without a preview */ }
+    out.push({ name: clean(name) ?? name.slice(0, 300), description, file })
+  }
+  return out.sort(byName).slice(0, MAX_ITEMS)
 }

@@ -73,6 +73,12 @@ export type DirListing =
 export type FileContent =
   | { state: 'text'; text: string; truncated: boolean }       // text = first 256KB (bytes) decoded UTF-8 with replacement; truncated = file was larger
   | { state: 'binary' | 'gone' | 'unreadable' | 'outside' | 'invalid' }
+// docs/api.md §2 Roots: a card on the Skills / Agents / Plugins page
+export interface EntryItem {
+  name: string
+  description: string | null   // plain text, max 300 chars
+  file: string | null          // path relative to the entry folder, for readFile(<id>, <EntryName>, file); null = nothing to preview
+}
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: ErrorCode; message: string } }
@@ -108,6 +114,7 @@ export interface AgentControlApi {
   addRoot(): Promise<Result<{ root: Root; added: boolean }>>   // added=false: duplicate, root is the existing one
   removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op
   setEntryFolder(id: string, reset?: boolean): Promise<Result<Root[]>> // folder dialog for a rail entry, or reset to its default; resolves to AppState.entries
+  listEntryItems(id: string): Promise<EntryItem[]>                     // 'skills' | 'agents' | 'plugins'; never rejects
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
   startChat(root: string, repo: string, name?: string): Promise<Result<Chat>>
