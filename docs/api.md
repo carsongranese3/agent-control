@@ -1,6 +1,7 @@
 # IPC contract: main process <-> renderer
 
 Status: locked for v1 (2026-11-21); v2 additions locked 2026-11-22 (`specs/v2.md`, marked **v2**). Source: `specs/v1.md`. Not HTTP. Names below are law for both builders.
+The GitHub tab's types and ErrorCodes (§7) are in `src/shared/types.ts` only, not repeated in §1.
 Spec vocabulary wins: a chat's project is `repo`, per spec §2.
 
 - Renderer reaches main only through `window.agentControl` (preload `contextBridge.exposeInMainWorld`). No Node, no `ipcRenderer` in the renderer.
@@ -135,7 +136,7 @@ export interface AgentControlApi {
 ### Roots (v2)
 - A root is a folder whose direct `.git`-containing children are projects. The default root (`id: 'default'`) is `~/dev/GitHub`, or `AGENT_CONTROL_REPOS_ROOT` under test; it can't be removed. The renderer refers to roots only by `id` and never sends a path.
 - **The Claude entry:** the reserved root id `'claude'` is not in `listRoots`/`AppState.roots`; it holds exactly one project, `name: 'Claude'`, which is `~/.claude` (realpath; `AGENT_CONTROL_CLAUDE_DIR` under test). `refresh` appends `{ root: 'claude', name: 'Claude', docs }` to `projects` when that folder exists. `listDir`/`readFile`/`getProjectDocs`/`startChat` accept it with the same rules as a repo; any other name under `'claude'` is `INVALID_REPO`, a missing folder is `REPO_GONE`. A chat started there has `root: 'claude', repo: 'Claude'`. The left rail shows it as a "Claude" item under Chats and Projects (only when the folder exists); the sidebar, project grid and board root groups do not.
-- **Skills / Agents / Plugins entries:** reserved root ids `'skills'`, `'agents'`, `'plugins'` work exactly like `'claude'`, each with one project (`'Skills'`, `'Agents'`, `'Plugins'`). `refresh` appends each whose folder exists. GitHub stays a placeholder ("Coming later").
+- **Skills / Agents / Plugins entries:** reserved root ids `'skills'`, `'agents'`, `'plugins'` work exactly like `'claude'`, each with one project (`'Skills'`, `'Agents'`, `'Plugins'`). `refresh` appends each whose folder exists. GitHub is its own tab (§7).
 - **Entry folders:** each of the four entries has a folder the user can choose; with none chosen, Claude's is `~/.claude` and the others are `<Claude's folder>/skills|agents|plugins` (so choosing Claude's folder moves the defaults too). `AppState.entries: Root[]` lists all four in order `claude, skills, agents, plugins`, with `display` the folder, `state` its `rootState`, and `isDefault: true` when no folder is chosen. Rail items: "Open <Name>" when the folder exists, else "Choose <Name> folder" (click opens the folder dialog). Right-click (or the context-menu key) opens a menu "<Name> folder" showing the folder, with **Choose folder…** and **Use default** (disabled when `isDefault`). Changing the folder of the entry being viewed closes that view.
 - `setEntryFolder(id, reset?)`: `reset` true clears the choice; otherwise shows the folder dialog, with the same checks as `addRoot` (`CANCELLED`, `ROOT_FORBIDDEN`, `ROOT_UNREADABLE`). Unknown id or non-boolean `reset`: `INVALID_ARGUMENT`. Write failure: `ROOT_SAVE_FAILED`, unchanged. Success resolves to the new `AppState.entries` and emits `onAppStateChanged`.
 - **One-project root**: if the root's real path itself contains `.git`, it yields exactly one `Project`: `name` = `basename(realpath(root))`, `root` = that root's id, cwd = the root folder; its child folders are ignored. `resolveRepo(rootId, repo)` accepts `repo === basename(root real path)` for such a root and resolves to the root path (this is the one case where `repo` may start with `.`); for any other root `repo` is a direct child (§5).
@@ -205,6 +206,7 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `ptyScrollback` | `pty:scrollback` | invoke |
 | `ptyWrite` / `ptyResize` | `pty:write` / `pty:resize` | send |
 | `getAppState` / `getOpenAtLogin` / `setOpenAtLogin` | `app:state` / `app:getOpenAtLogin` / `app:setOpenAtLogin` | invoke |
+| `listGitHubRepos` / `cloneGitHubRepo` | `github:list` / `github:clone` | invoke |
 | `onChatsChanged` | `chats:changed` | main -> renderer, payload `Chat[]` |
 | `onOpenChat` | `chats:open` | main -> renderer, payload `string \| null` |
 | `onPtyData` | `pty:data` | main -> renderer, payload `{ chatId, data, end }` |
@@ -251,6 +253,7 @@ Environment overrides read by main (ignored unless `NODE_ENV=test`, except where
 | `AGENT_CONTROL_REPOS_ROOT` | default root instead of `~/dev/GitHub` (its `Root.display` still shows `~` form when under home, else the absolute path) |
 | `AGENT_CONTROL_SHELL_ENV=inherit` | skip the login-shell capture, use `process.env` (so the test PATH with the stub `claude` is used). `claude` is looked up on the cached PATH on every `refresh()`. |
 | `AGENT_CONTROL_FORCE_SOCKET_FAIL=1` | the socket bind fails on both the data-dir path and the tmp fallback (AC27) |
+| `AGENT_CONTROL_GH` | absolute path of the `gh` to run (the stub `tests/fixtures/gh-bin/gh`). Under `NODE_ENV=test` main uses only this and never looks `gh` up on PATH; unset or empty = `gh_missing`. Stub env (`GH_STUB_*`) is spec `specs/github.md` §9, plus `GH_STUB_MODE_FILE` (optional: a file whose contents override `GH_STUB_MODE`, so a test can change the mode after launch) |
 | `--user-data-dir=<dir>` (Chromium flag) | `app.getPath('userData')`: socket, settings file |
 
 Main sets `globalThis.__agentControlTest` (only under `NODE_ENV=test`), used inside `electronApp.evaluate`:
@@ -259,6 +262,7 @@ interface AgentControlTest {
   notifications: Array<{ id: string; chatId: string; title: string; body: string; withdrawn: boolean; click(): void }>
   trayTitle: string                                  // last value passed to tray.setTitle
   loginItemCalls: Array<{ openAtLogin: boolean }>    // args of every setLoginItemSettings
+  github: { desktopInstalled: boolean; opened: string[] }  // GitHub tab, §7
   quitDialog: { answer: 'quit' | 'cancel'; shown: string[] }  // `shown` = message texts, default answer 'cancel'
   folderDialog: { answer: string | null; shown: number }  // v2: addRoot's dialog; answer = absolute path "picked" (null = cancel, the default); `shown` counts opens
   chatPids(): Record<string, number>                 // chatId -> pty pid (AC24, AC30, AC32)
@@ -266,7 +270,7 @@ interface AgentControlTest {
   requestQuit(): void                                // same as Cmd+Q
 }
 ```
-Under test: notifications are recorded and **not** shown; `click()` runs the real click handler (show window, send `chats:open`). `setLoginItemSettings` is **not** called for real: calls are recorded and an in-memory flag backs `getLoginItemSettings`, so the test run never registers a login item. `addRoot` goes through `folderDialog` instead of the native picker (increments `shown`, returns `answer`; the same realpath and validation then run). The Quit dialog goes through `quitDialog` instead of a native dialog; "quit" kills all ptys then exits.
+`github` (§7): `desktopInstalled` defaults to `true` and replaces `app.getApplicationNameForProtocol('x-github-client://')`; `opened` records every URL passed to `shell.openExternal` for GitHub Desktop (the real call is never made under test). Under test: notifications are recorded and **not** shown; `click()` runs the real click handler (show window, send `chats:open`). `setLoginItemSettings` is **not** called for real: calls are recorded and an in-memory flag backs `getLoginItemSettings`, so the test run never registers a login item. `addRoot` goes through `folderDialog` instead of the native picker (increments `shown`, returns `answer`; the same realpath and validation then run). The Quit dialog goes through `quitDialog` instead of a native dialog; "quit" kills all ptys then exits.
 
 ## 5. Validation (at the main boundary; the renderer is untrusted)
 
@@ -289,3 +293,53 @@ Under test: notifications are recorded and **not** shown; `click()` runs the rea
 - **V3**: confirm `claude --settings f -- "-p hi"` opens the REPL with `-p hi` as the prompt. If not, record the fallback in `docs/decisions.md`.
 - **V4**: confirm whether bare `claude` opens agent view; if so test `"defaultToAgentsView": false` in the app settings file. Never edit `~/.claude.json`. Record the result in `docs/decisions.md`.
 - Log dropped socket messages and shell-capture failures in main only. Nothing under `~/.claude` or a repo is ever written.
+
+## 7. GitHub tab (2026-11-24, `specs/github.md`)
+
+Data comes from the `gh` CLI only. No token is read, passed or stored by the app; `gh` uses its own credentials. Types are `GitHubList`, `GitHubRepo`, `GitHubCloneResult` in `src/shared/types.ts`.
+
+```ts
+export interface GitHubRepo {
+  nameWithOwner: string        // 'owner/name'; the repo id, the only thing the renderer sends back
+  name: string
+  description: string | null   // plain text, control chars removed, max 300 chars
+  isPrivate: boolean
+  isFork: boolean
+  isArchived: boolean
+  pushedAt: number | null      // epoch ms; null = never pushed
+  local: string | null         // matching default-root project name (may differ from `name`), else null
+  blocked: 'folder_exists' | 'hidden_name' | 'root_unavailable' | null  // only when local is null
+  cloning: boolean             // a clone of this repo is running in main
+}
+export type GitHubList =
+  | { state: 'ok'; owner: string | null; repos: GitHubRepo[] }   // owner = owner of the first repo, null if none
+  | { state: 'gh_missing' | 'signed_out' }
+  | { state: 'error'; message: string }   // first stderr line (max 200 chars), or 'timed out' / 'unexpected output'
+export interface GitHubCloneResult {
+  project: string              // folder name under the default root
+  desktop: 'opened' | 'not_installed' | 'failed'
+  desktopMessage?: string      // only when desktop === 'failed'; max 200 chars
+}
+// window.agentControl
+listGitHubRepos(): Promise<GitHubList>                                          // channel github:list, invoke, never rejects
+cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>      // channel github:clone, invoke
+```
+
+New `ErrorCode`s (clone only): `GH_MISSING`, `GH_SIGNED_OUT`, `UNKNOWN_GITHUB_REPO`, `CLONE_IN_PROGRESS`, `TARGET_EXISTS`, `CLONE_FAILED`, `CLONE_CANCELLED`. Reused: `INVALID_ARGUMENT`, `INVALID_REPO`, `ROOT_UNREADABLE`. Both handlers validate the sender like every other.
+
+**gh invocation**: found by scanning the cached login `PATH` (rechecked on every list call); under test only `AGENT_CONTROL_GH` (§4). `execFile`/`spawn` with an args array, never a shell; env = cached login env (`withoutClaudeSession`) plus `GH_PROMPT_DISABLED=1`, `GH_NO_UPDATE_NOTIFIER=1`, `NO_COLOR=1`, `GIT_TERMINAL_PROMPT=0`; stdin ignored.
+
+**`listGitHubRepos()`**: runs `gh repo list --json name,nameWithOwner,description,isPrivate,isFork,isArchived,pushedAt --limit 1000` (no owner argument, so own repos only; 30s timeout, stdout capped at 10MB). Mapping: not found = `gh_missing`; exit code 4 or stderr mentioning `gh auth login` = `signed_out`; any other failure = `error`. Items whose `nameWithOwner` fails `^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]{1,100}$` or whose name part differs from `name` are dropped and logged. Main sorts by `pushedAt` newest first, null last, ties by name case-insensitive. `local` and `blocked` are recomputed on every call against the default root (spec §3 match rule: `.git/config` origin first, then folder name without a GitHub origin; blocked = `folder_exists` | `hidden_name` | `root_unavailable`). Main keeps the ids of the last successful list; only those are accepted by `cloneGitHubRepo`. One list call runs at a time; a concurrent request shares its result.
+
+**`cloneGitHubRepo(nameWithOwner)`**: validation order, first failure wins:
+1. not a string: `INVALID_ARGUMENT`
+2. not in main's last successful list: `UNKNOWN_GITHUB_REPO`
+3. already cloning: `CLONE_IN_PROGRESS`
+4. `gh` not found: `GH_MISSING`
+5. default root missing, unreadable or a one-project root: `ROOT_UNREADABLE`
+6. name fails the regex above or `validRepoName`: `INVALID_REPO`
+7. `lstat(<real default root>/<name>)` finds anything: `TARGET_EXISTS`
+
+Then it runs `gh repo clone <nameWithOwner> <absolute target>` (args array, `detached` process group, cwd = default root, 10-minute timeout). Exit code 4: `GH_SIGNED_OUT`; other non-zero or timeout: `CLONE_FAILED`, message = last non-empty stderr line (max 300 chars) or `timed out`. Quit during a clone: the call resolves `CLONE_CANCELLED`. Exit 0 without `<target>/.git`, or a spawn error: `CLONE_FAILED` ("Clone finished but no repository was created" / the error message). On success main checks `<target>/.git` exists, then: if `app.getApplicationNameForProtocol('x-github-client://')` is empty, `desktop: 'not_installed'`; else `shell.openExternal('x-github-client://openLocalRepo/' + encodeURIComponent(<target real path>))` (URL built in main only): resolves = `'opened'`, rejects = `'failed'` with `desktopMessage`. Desktop problems never fail the clone. The app deletes nothing; a folder left behind shows as `folder_exists` on the next list. The renderer then calls `refresh()` and `listGitHubRepos()`.
+
+**Quit (F8)**: the Quit dialog also counts running clones: "Quit and end N chats?" / "Quit and cancel N clones?" / "Quit, end N chats and cancel M clones?" (`quitDialog.shown` records the text). Quit sends SIGTERM to each clone's process group, SIGKILL after 2s, and waits for them before exiting; shutdown/logout quits without asking and SIGKILLs any clone at once (`will-quit`). gh stderr shown in errors has control characters removed.

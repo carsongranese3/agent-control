@@ -94,6 +94,14 @@ h1:focus { outline: none; }
 .desc { margin: 0; font-size: 13px; color: var(--text); line-height: 1.45; }
 .pname { font-weight: 600; }
 .proj .mono { font-size: 11px; }
+.ghcard { align-items: flex-start; }
+.ghcard .pills:empty { display: none; }
+.ghdesc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ghclone { align-self: flex-start; }
+.ghnote, .ghfail { margin: 0; overflow-wrap: anywhere; }
+.ghfail { color: var(--needs); }
+.ghbanner { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.skel { min-height: 118px; border-style: solid; background: var(--surface); }
 
 .chatview { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; }
 .toprow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; }
@@ -155,7 +163,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 
 @media (prefers-reduced-motion: no-preference) {
   ::view-transition-group(*) { animation-duration: .38s; animation-timing-function: var(--ease); }
-  .pulse { animation: pulse 1.2s ease-in-out infinite; }
+  .pulse, .skel { animation: pulse 1.2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
 }
 @media (prefers-reduced-motion: reduce) {

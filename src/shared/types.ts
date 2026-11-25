@@ -55,6 +55,13 @@ export type ErrorCode =
   | 'CLAUDE_MISSING'
   | 'INVALID_ARGUMENT'  // wrong type, NUL char in name, etc.
   | 'SPAWN_FAILED'
+  | 'GH_MISSING'            // github: gh not found (clone call; the list uses state 'gh_missing')
+  | 'GH_SIGNED_OUT'         // github: gh exit code 4 during a clone
+  | 'UNKNOWN_GITHUB_REPO'   // github: id is not in main's last successful list
+  | 'CLONE_IN_PROGRESS'     // github: that repo is already cloning
+  | 'TARGET_EXISTS'         // github: <default root>/<name> already exists
+  | 'CLONE_FAILED'          // github: gh exited non-zero or timed out; message = last stderr line
+  | 'CLONE_CANCELLED'       // github: app quit while the clone ran
 export interface DirEntry {
   name: string
   kind: 'dir' | 'file'         // a symlink reports the kind of its target; a broken symlink is 'file'
@@ -69,6 +76,29 @@ export type FileContent =
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: ErrorCode; message: string } }
+
+// docs/api.md §7: GitHub tab
+export interface GitHubRepo {
+  nameWithOwner: string        // 'owner/name'; the repo id, the only thing the renderer sends back
+  name: string
+  description: string | null   // plain text, control chars removed, max 300 chars
+  isPrivate: boolean
+  isFork: boolean
+  isArchived: boolean
+  pushedAt: number | null      // epoch ms; null = never pushed
+  local: string | null         // name of the matching default-root project (may differ from `name`), else null
+  blocked: 'folder_exists' | 'hidden_name' | 'root_unavailable' | null   // why Clone is unavailable; only when local is null
+  cloning: boolean             // a clone of this repo is running in main
+}
+export type GitHubList =
+  | { state: 'ok'; owner: string | null; repos: GitHubRepo[] }   // owner = owner part of the first repo's nameWithOwner, null if empty; repos sorted by main
+  | { state: 'gh_missing' | 'signed_out' }
+  | { state: 'error'; message: string }
+export interface GitHubCloneResult {
+  project: string              // folder name under the default root
+  desktop: 'opened' | 'not_installed' | 'failed'
+  desktopMessage?: string      // present only when desktop === 'failed'
+}
 
 // docs/api.md §2: the shape of window.agentControl
 export interface AgentControlApi {
@@ -95,4 +125,6 @@ export interface AgentControlApi {
   onAppStateChanged(cb: (state: AppState) => void): Unsubscribe
   getOpenAtLogin(): Promise<boolean>
   setOpenAtLogin(value: boolean): Promise<boolean>
+  listGitHubRepos(): Promise<GitHubList>                               // never rejects
+  cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
 }

@@ -38,6 +38,8 @@ const api: AgentControlApi = {
   getAppState: () => ipcRenderer.invoke('app:state'),
   onAppStateChanged: (cb) => on('app:stateChanged', cb),
   getOpenAtLogin: () => ipcRenderer.invoke('app:getOpenAtLogin'),
-  setOpenAtLogin: (v: boolean) => ipcRenderer.invoke('app:setOpenAtLogin', v)
+  setOpenAtLogin: (v: boolean) => ipcRenderer.invoke('app:setOpenAtLogin', v),
+  listGitHubRepos: () => ipcRenderer.invoke('github:list'),
+  cloneGitHubRepo: (id: string) => ipcRenderer.invoke('github:clone', id)
 }
 contextBridge.exposeInMainWorld('agentControl', api)

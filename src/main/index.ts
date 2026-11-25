@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, Tray, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, shell, Tray, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -7,6 +7,7 @@ import type { AppState, Chat, ErrorCode, Result, Root } from '../shared/types'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
 import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
+import { createGitHub } from './github'
 import { discoverProjects, displayPath, listDir, readFile, resolveRepo, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { startSocket } from './socket'
@@ -50,12 +51,21 @@ const T = {
   loginItemCalls: [] as Array<{ openAtLogin: boolean }>,
   quitDialog: { answer: 'cancel' as 'quit' | 'cancel', shown: [] as string[] },
   folderDialog: { answer: null as string | null, shown: 0 },
+  github: { desktopInstalled: true, opened: [] as string[] },
   chatPids: () => chats.pids(),
   trayShow: () => showWindow(),
   requestQuit: () => app.quit()
 }
 if (TEST) (globalThis as Record<string, unknown>).__agentControlTest = T
 let testLoginFlag = false
+
+// ---- GitHub tab (api.md §7). Under test the real gh, GitHub Desktop and openExternal are never touched.
+let envReady!: () => void
+const gh = createGitHub({
+  root: REPOS_ROOT, test: TEST, ready: new Promise<void>((r) => (envReady = r)), env: () => loginEnv,
+  desktopInstalled: () => (TEST ? T.github.desktopInstalled : !!app.getApplicationNameForProtocol('x-github-client://')),
+  openDesktop: async (url) => { if (TEST) { T.github.opened.push(url); return } await shell.openExternal(url) }
+})
 
 // ---- chats
 const live = new Map<string, Notification>()
@@ -211,14 +221,17 @@ function createTray() {
 app.on('before-quit', (e) => {
   if (quitting) return
   const n = chats.openCount()
-  if (n === 0) { quitting = true; return }
+  const m = gh.cloningCount()
+  if (n === 0 && m === 0) { quitting = true; return }
   e.preventDefault()
-  const message = `Quit and end ${n} ${n === 1 ? 'chat' : 'chats'}?`
-  const finish = (quit: boolean) => { if (quit) { quitting = true; chats.killAll(); app.quit() } }
+  const nc = `${n} ${n === 1 ? 'chat' : 'chats'}`
+  const mc = `${m} ${m === 1 ? 'clone' : 'clones'}`
+  const message = m === 0 ? `Quit and end ${nc}?` : n === 0 ? `Quit and cancel ${mc}?` : `Quit, end ${nc} and cancel ${mc}?`
+  const finish = (quit: boolean) => { if (quit) { quitting = true; chats.killAll(); void gh.cancelAll().then(() => app.quit()) } }
   if (TEST) { T.quitDialog.shown.push(message); finish(T.quitDialog.answer === 'quit'); return }
   dialog.showMessageBox({ type: 'question', message, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 }).then((r) => finish(r.response === 0))
 })
-app.on('will-quit', () => chats.killAll())
+app.on('will-quit', () => { chats.killAll(); void gh.cancelAll(true) })
 app.on('activate', showWindow)
 
 // ---- IPC (sender must be our own window)
@@ -307,6 +320,8 @@ function registerIpc() {
   handle('pty:scrollback', { data: '', end: 0 }, (id) => (isUuid(id) ? chats.scrollback(id) : { data: '', end: 0 }))
   listen('pty:write', (id, data) => { if (isUuid(id) && typeof data === 'string') chats.write(id, data) })
   listen('pty:resize', (id, c, r) => { if (isUuid(id)) chats.resize(id, c, r) })
+  handle('github:list', { state: 'error', message: 'Invalid sender' }, () => gh.list())
+  handle('github:clone', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => gh.clone(id))
   handle('app:state', appState(), () => appState())
   handle('app:getOpenAtLogin', false, () => getOpenAtLogin())
   handle('app:setOpenAtLogin', false, (v) => (typeof v === 'boolean' ? setOpenAtLogin(v) : getOpenAtLogin()))
@@ -320,6 +335,7 @@ app.whenReady().then(async () => {
   createTray()
   powerMonitor.on('shutdown', () => { quitting = true })
   loginEnv = withoutClaudeSession(TEST && process.env.AGENT_CONTROL_SHELL_ENV === 'inherit' ? (process.env as Record<string, string>) : await captureLoginEnv())
+  envReady()
   recheckClaude()
   await setupStatus()
 })

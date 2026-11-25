@@ -41,6 +41,8 @@ export async function launchWith(o: LaunchOpts = {}): Promise<Harness> {
       AGENT_CONTROL_CLAUDE_DIR: join(f.tmp, 'claude-home'), // absent unless a test creates it; never the real ~/.claude
       AGENT_CONTROL_SHELL_ENV: 'inherit',
       STUB_LOG: f.log,
+      AGENT_CONTROL_GH: join(ROOT, 'tests/fixtures/gh-bin/gh'),
+      GH_STUB_LOG: join(f.tmp, 'gh.log'),
       PATH: o.path?.(f) ?? `${join(ROOT, 'tests/fixtures')}:${process.env.PATH}`,
       ...env
     }
@@ -51,6 +53,10 @@ export async function launchWith(o: LaunchOpts = {}): Promise<Harness> {
 
 export const stubLog = (h: Harness): Array<{ argv: string[]; cwd: string; chatId: string; pid: number }> => {
   try { return readFileSync(h.log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) } catch { return [] }
+}
+
+export const ghLog = (h: Harness): Array<{ argv: string[]; cwd: string }> => {
+  try { return readFileSync(join(h.tmp, 'gh.log'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) } catch { return [] }
 }
 
 // ---- shared helpers for the AC suites
@@ -68,7 +74,7 @@ export const T = (h: Harness) => h.app.evaluate(() => {
 })
 
 /** Switch the left-rail tab: 'Chats' (board) or 'Projects' (project boxes). */
-export const tab = (h: Harness, name: 'Chats' | 'Projects') =>
+export const tab = (h: Harness, name: 'Chats' | 'Projects' | 'GitHub') =>
   h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name }).click()
 
 export async function closeApp(h: Harness) {

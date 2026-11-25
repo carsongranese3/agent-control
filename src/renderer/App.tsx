@@ -3,6 +3,7 @@ import type { AppState, Chat, Project, Root } from '../shared/types'
 import { Sidebar } from './Sidebar'
 import { Workspace } from './Workspace'
 import { Board } from './Board'
+import { GitHub } from './GitHub'
 import { go } from './util'
 
 const api = window.agentControl
@@ -10,12 +11,13 @@ const api = window.agentControl
 interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; prev: View }
 interface ChatV { kind: 'chat'; chatId: string; fresh: boolean; vt?: string; prev: View }
 type View = ProjView | ChatV | null
-export type Tab = 'chats' | 'projects'
+export type Tab = 'chats' | 'projects' | 'github'
 
 const TABS: [Tab, string, string][] = [
   ['chats', 'Chats', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
   ['projects', 'Projects', 'M3 6.5A1.5 1.5 0 014.5 5H9l2 2h8.5A1.5 1.5 0 0121 8.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 17.5z']
 ]
+const GITHUB_ICON = 'M8.5 6a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM8.5 18a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM20.5 9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM6 8.5v7M18 11.5c0 3-3 4-9.5 5.5'
 
 // Rail entries (AppState.entries, docs/api.md §2): each opens its folder in the project view; right-click picks the folder.
 const ENTRY: Record<string, [string, string]> = {
@@ -25,7 +27,6 @@ const ENTRY: Record<string, [string, string]> = {
   plugins: ['Plugins', 'M9 3v4M15 3v4M7 7h10v4a5 5 0 01-10 0zM12 16v5']
 }
 const isEntry = (root?: string) => !!root && Object.hasOwn(ENTRY, root)
-const GITHUB_ICON = 'M8.5 6a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM8.5 18a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM20.5 9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM6 8.5v7M18 11.5c0 3-3 4-9.5 5.5'
 const icon = (d: string) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 
 export default function App() {
@@ -149,7 +150,7 @@ export default function App() {
   const current = view?.kind === 'chat' ? chats.find((c) => c.id === view.chatId) : undefined
   const wsRoot = view?.kind === 'project' ? view.root : current?.root
   const wsRepo = view?.kind === 'project' ? view.repo : current?.repo
-  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : tab === 'projects' && view?.kind === 'project' ? 'All projects' : 'All chats'
+  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : tab === 'projects' && view?.kind === 'project' ? 'All projects' : tab === 'github' && view?.kind === 'project' ? 'GitHub' : 'All chats'
 
   return (
     <div className="shell">
@@ -174,7 +175,8 @@ export default function App() {
             </button>
           )
         })}
-        <button className="rail-item" aria-disabled="true" tabIndex={-1} title="Coming later" onClick={(e) => e.preventDefault()}>{icon(GITHUB_ICON)}GitHub</button>
+        <button className="rail-item" aria-current={tab === 'github' && !isEntry(wsRoot) ? 'page' : undefined}
+          onClick={() => go(() => { setView(null); setTab('github') }, 'board-h1')}>{icon(GITHUB_ICON)}GitHub</button>
       </nav>
       {entryMenu && (
         <div role="menu" aria-label={`${ENTRY[entryMenu.entry.id][0]} folder`} className="ctxmenu" style={{ left: entryMenu.x, top: entryMenu.y }}>
@@ -184,11 +186,11 @@ export default function App() {
         </div>
       )}
 
-      <Sidebar tab={tab} hidden={!!view || !sbOpen} roots={roots} projects={projects ?? []} chats={chats}
+      <Sidebar tab={tab} hidden={!!view || !sbOpen || tab === 'github'} roots={roots} projects={projects ?? []} chats={chats}
         selRoot={sel} onSelRoot={setSelRoot} onOpenProject={(r, n) => openProject(r, n)} onRootsChanged={load} />
       {!view && (
-        <button className={`sbtoggle${sbOpen ? '' : ' closed'}`} aria-label="Toggle sidebar" aria-expanded={sbOpen}
-          title={sbOpen ? 'Hide sidebar' : 'Show sidebar'} onClick={() => setSbOpen((o) => !o)}>
+        <button className={`sbtoggle${sbOpen && tab !== 'github' ? '' : ' closed'}`} aria-label="Toggle sidebar" aria-expanded={sbOpen}
+          aria-disabled={tab === 'github' || undefined} title={sbOpen ? 'Hide sidebar' : 'Show sidebar'} onClick={() => tab !== 'github' && setSbOpen((o) => !o)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
       )}
@@ -204,10 +206,13 @@ export default function App() {
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
             onEnd={() => { if (current) { go(() => setView(null), 'board-h1'); current.status === 'exited' ? dismiss(current.id) : end(current.id) } }}
           />
-        ) : (
+        ) : tab !== 'github' && (
           <Board tab={tab} projects={projects} roots={roots} selRoot={sel} loadError={loadError} appState={appState} chats={chats} lastProj={lastProj}
             onOpen={openFromBoard} onEnd={end} onDismiss={dismiss} onNewChat={newChat} onOpenProject={openProject} />
         )}
+        {/* Always mounted so clone state survives tab switches; it renders nothing unless shown. */}
+        <GitHub active={tab === 'github' && !isEntry(wsRoot)} show={tab === 'github' && !view} rootDisplay={roots.find((r) => r.id === 'default')?.display ?? '~/dev/GitHub'}
+          onOpenProject={(repo, vt) => openProject('default', repo, vt)} onCloned={load} />
       </main>
     </div>
   )
