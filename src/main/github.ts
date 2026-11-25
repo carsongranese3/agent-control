@@ -1,13 +1,15 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ErrorCode, GitHubCloneResult, GitHubList, GitHubRepo, Result } from '../shared/types'
+import type { ErrorCode, GitHubCloneResult, GitHubList, GitHubRepo, GitHubStarList, Result } from '../shared/types'
 import { discoverProjects, validRepoName } from './repos'
 import { rootState } from './roots'
 
 const NWO = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]{1,100}$/
 const GH_ENV = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' }
 const FIELDS = 'name,nameWithOwner,description,isPrivate,isFork,isArchived,pushedAt'
+// shortcut: first 100 lists x 100 items each, upgrade if an account has more (lists past that just lack repos)
+const LISTS_QUERY = 'query { viewer { lists(first: 100) { nodes { name items(first: 100) { nodes { ... on Repository { nameWithOwner } } } } } } }'
 const CLONE_TIMEOUT = 10 * 60_000
 
 // ---- pure helpers (unit tests)
@@ -51,6 +53,23 @@ export function validateRepos(raw: unknown): ListItem[] | null {
       isPrivate: r.isPrivate, isFork: r.isFork, isArchived: r.isArchived, pushedAt: t > 0 ? t : null })
   }
   return out
+}
+
+/** gh api graphql output -> star lists, keeping only repos in `repos` (their spelling and order). Never throws; bad shape -> []. */
+export function validateLists(raw: unknown, repos: { nameWithOwner: string }[]): GitHubStarList[] {
+  try {
+    const nodes = (raw as any)?.data?.viewer?.lists?.nodes
+    if (!Array.isArray(nodes)) return []
+    const out: GitHubStarList[] = []
+    for (const n of nodes) {
+      const name = typeof n?.name === 'string' ? n.name.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, 100).trim() : ''
+      if (!name) continue
+      const want = new Set<string>()
+      for (const i of Array.isArray(n.items?.nodes) ? n.items.nodes : []) if (typeof i?.nameWithOwner === 'string') want.add(i.nameWithOwner.toLowerCase())
+      out.push({ name, repos: repos.filter((r) => want.has(r.nameWithOwner.toLowerCase())).map((r) => r.nameWithOwner) })
+    }
+    return out
+  } catch { return [] }
 }
 
 export interface LocalProject { name: string; origin: string | null }
@@ -123,11 +142,12 @@ export function createGitHub(d: GitHubDeps) {
     const gh = findGh()
     if (!gh) return { state: 'gh_missing' }
     // shortcut: only the first 1000 repos are fetched, upgrade if an account passes that
-    const out = await new Promise<{ e: (Error & { code?: unknown; killed?: boolean }) | null; stdout: string; stderr: string }>((resolve) => {
-      const c = execFile(gh, ['repo', 'list', '--json', FIELDS, '--limit', '1000'],
+    const run = (args: string[]) => new Promise<{ e: (Error & { code?: unknown; killed?: boolean }) | null; stdout: string; stderr: string }>((resolve) => {
+      const c = execFile(gh, args,
         { env: ghEnv(), timeout: 30_000, maxBuffer: 10 * 1024 * 1024 }, (e, stdout, stderr) => resolve({ e, stdout: String(stdout), stderr: String(stderr) }))
       c.stdin?.end()
     })
+    const [out, listsOut] = await Promise.all([run(['repo', 'list', '--json', FIELDS, '--limit', '1000']), run(['api', 'graphql', '-f', `query=${LISTS_QUERY}`])])
     if (out.e) {
       const { e, stderr } = out
       if (e.code === 'ENOENT') return { state: 'gh_missing' }
@@ -149,7 +169,14 @@ export function createGitHub(d: GitHubDeps) {
       ? discoverProjects('default', realRoot!).map((p) => ({ name: p.name, origin: readOrigin(join(realRoot!, p.name)) })) : []
     const exists = (n: string) => { try { lstatSync(join(realRoot!, n)); return true } catch { return false } }
     const repos: GitHubRepo[] = items.map((i) => ({ ...i, ...matchLocal(i, projects, { rootOk, exists }), cloning: running.has(i.nameWithOwner) }))
-    return { state: 'ok', owner: items[0]?.nameWithOwner.split('/')[0] ?? null, repos }
+    let lists: GitHubStarList[] = []
+    try {
+      if (listsOut.e) throw new Error(firstLine(listsOut.stderr, 200) ?? String(listsOut.e.message))
+      const j = JSON.parse(listsOut.stdout)
+      if (j?.errors) throw new Error('graphql errors')
+      lists = validateLists(j, repos)
+    } catch (e) { console.error('[github] lists unavailable:', String((e as Error)?.message ?? e).slice(0, 200)) }
+    return { state: 'ok', owner: items[0]?.nameWithOwner.split('/')[0] ?? null, repos, lists }
   }
 
   function list(): Promise<GitHubList> {

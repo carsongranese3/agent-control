@@ -78,6 +78,7 @@ export interface EntryItem {
   name: string
   description: string | null   // plain text, max 300 chars
   file: string | null          // path relative to the entry folder, for readFile(<id>, <EntryName>, file); null = nothing to preview
+  group: string | null         // agents only: the subfolder the .md is in (first path segment of `file`, also when symlinked out); null for top-level agents, skills, plugins
 }
 export type Result<T> =
   | { ok: true; value: T }
@@ -96,8 +97,12 @@ export interface GitHubRepo {
   blocked: 'folder_exists' | 'hidden_name' | 'root_unavailable' | null   // why Clone is unavailable; only when local is null
   cloning: boolean             // a clone of this repo is running in main
 }
+export interface GitHubStarList {
+  name: string                 // control chars removed, trimmed, max 100 chars; never empty
+  repos: string[]              // nameWithOwner ids present in `repos`, deduped, in `repos` order; may be empty
+}
 export type GitHubList =
-  | { state: 'ok'; owner: string | null; repos: GitHubRepo[] }   // owner = owner part of the first repo's nameWithOwner, null if empty; repos sorted by main
+  | { state: 'ok'; owner: string | null; repos: GitHubRepo[]; lists: GitHubStarList[] }   // owner = owner part of the first repo's nameWithOwner, null if empty; repos sorted by main; lists = the account's GitHub lists in GitHub's order, [] if none or the lists call failed
   | { state: 'gh_missing' | 'signed_out' }
   | { state: 'error'; message: string }
 export interface GitHubCloneResult {

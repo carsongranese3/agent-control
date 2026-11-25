@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { api, closeApp, launchWith, refocus, sessions, stubLog, tab, type Harness } from './helpers'
+import { api, closeApp, launchWith, refocus, sessions, sleep, stubLog, tab, type Harness } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -204,4 +204,47 @@ test('Skills page: bad ids give [], an outside-linked skill is a card that does 
   await h.page.getByRole('menuitem', { name: /Choose folder/ }).click()
   await expect(h.page.getByRole('button', { name: 'Open zed' })).toBeVisible()
   await expect(h.page.getByText('1 skill in')).toBeVisible()
+})
+
+test('Agents with team subfolders: teams page, team list with shared agents, Back and Esc return to the right page', async () => {
+  h = await launchWith({
+    setup: (f) => {
+      const a = join(f.tmp, 'claude-home', 'agents')
+      for (const [dir, n] of [['carson-team', 'qa'], ['carson-team', 'dev'], ['Shared', 'helper'], ['other', 'qa']]) {
+        mkdirSync(join(a, dir), { recursive: true })
+        writeFileSync(join(a, dir, `${n}.md`), `---\nname: ${n}\ndescription: The ${n} agent.\n---\n# ${n}`)
+      }
+      writeFileSync(join(a, 'loose.md'), '---\nname: loose\ndescription: Top level.\n---\n# loose')
+    }
+  })
+  await h.page.setViewportSize({ width: 1280, height: 820 })
+  const open = (n: string) => h.page.getByRole('button', { name: `Open ${n}` })
+  await rail().getByRole('button', { name: 'Open Agents' }).click()
+  await expect(open('carson-team')).toContainText('3 agents') // 2 own + 1 shared
+  await expect(open('other')).toContainText('2 agents')
+  await expect(open('Shared')).toContainText('1 agent')
+  await expect(open('loose')).toBeVisible()
+  await sleep(800) // let the view transition finish
+  await h.page.screenshot({ path: 'test-results/screens/agents-teams.png' })
+  await open('carson-team').click()
+  await expect(h.page.locator('#board-h1')).toHaveText('carson-team')
+  await expect(h.page.getByText('3 agents in')).toContainText('/carson-team')
+  await expect(open('helper').locator('.pill', { hasText: 'shared' })).toBeVisible()
+  await expect(open('qa').locator('.pill')).toHaveCount(0)
+  await sleep(800)
+  await h.page.screenshot({ path: 'test-results/screens/agents-team.png' })
+  await open('helper').click() // an agent opens the project view; Back returns to the team, not the teams page
+  await expect(h.page.locator('[data-preview]')).toBeVisible()
+  await h.page.keyboard.press('Escape')
+  await h.page.getByRole('button', { name: /^All agents/ }).click()
+  await expect(h.page.locator('#board-h1')).toHaveText('carson-team')
+  await h.page.keyboard.press('Escape') // Esc on the team page goes back to the teams page
+  await expect(h.page.locator('#board-h1')).toHaveText('Agents')
+  await open('Shared').click()
+  await expect(open('helper').locator('.pill')).toHaveCount(0) // the shared team's own agents carry no pill
+  await h.page.getByRole('button', { name: /^All agents/ }).click()
+  await open('other').click()
+  await rail().getByRole('button', { name: 'Open Agents' }).click() // the rail item resets to the teams page
+  await expect(h.page.locator('#board-h1')).toHaveText('Agents')
+  await expect(open('other')).toBeVisible()
 })

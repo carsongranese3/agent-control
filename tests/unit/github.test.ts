@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchLocal, normaliseGitHubUrl, originFromConfig, validateRepos } from '../../src/main/github'
+import { matchLocal, normaliseGitHubUrl, originFromConfig, validateLists, validateRepos } from '../../src/main/github'
 
 describe('normaliseGitHubUrl (GH-AC15)', () => {
   it('maps the four forms, with/without .git and trailing slash, any case', () => {
@@ -68,4 +68,27 @@ describe('validateRepos (GH-AC17)', () => {
     expect(validateRepos([{ ...good, description: 'x'.repeat(400) }])![0].description).toHaveLength(300)
   })
   it('null when not an array', () => expect(validateRepos({})).toBeNull())
+})
+
+describe('validateLists', () => {
+  const repos = [{ nameWithOwner: 'me/Beta' }, { nameWithOwner: 'me/alpha' }, { nameWithOwner: 'me/gamma' }]
+  const raw = (nodes: unknown) => ({ data: { viewer: { lists: { nodes } } } })
+  const item = (n: string) => ({ nameWithOwner: n })
+  it('keeps known repos in repos order, case-insensitive, deduped; keeps empty lists and list order', () => {
+    const r = validateLists(raw([
+      { name: ' Fav\u0007 ', items: { nodes: [item('ME/ALPHA'), item('me/Beta'), item('me/alpha'), item('x/unknown'), {}] } },
+      { name: 'Empty', items: { nodes: [] } },
+    ]), repos)
+    expect(r).toEqual([{ name: 'Fav', repos: ['me/Beta', 'me/alpha'] }, { name: 'Empty', repos: [] }])
+  })
+  it('drops empty names and cuts to 100 chars', () => {
+    const r = validateLists(raw([{ name: ' \n', items: { nodes: [] } }, { name: 'x'.repeat(150), items: { nodes: [] } }, { name: 5 }]), repos)
+    expect(r).toHaveLength(1)
+    expect(r[0].name).toHaveLength(100)
+  })
+  it('never throws on bad shapes', () => {
+    for (const v of [null, undefined, 3, 'x', {}, raw(null), raw([null, 4, { name: 'a', items: 7 }])]) expect(() => validateLists(v, repos)).not.toThrow()
+    expect(validateLists(null, repos)).toEqual([])
+    expect(validateLists(raw([{ name: 'a', items: 7 }]), repos)).toEqual([{ name: 'a', repos: [] }])
+  })
 })

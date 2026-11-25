@@ -20,9 +20,9 @@ describe('listEntryItems skills', () => {
     expect(items.map((i) => i.name)).toEqual(['blk', 'Fancy', 'long', 'plain'])
   })
   it('reads frontmatter', () => {
-    expect(items.find((i) => i.name === 'Fancy')).toEqual({ name: 'Fancy', description: 'Does it', file: 'fm/SKILL.md' })
+    expect(items.find((i) => i.name === 'Fancy')).toEqual({ name: 'Fancy', description: 'Does it', file: 'fm/SKILL.md', group: null })
     expect(items.find((i) => i.name === 'blk')?.description).toBe('line one line two')
-    expect(items.find((i) => i.name === 'plain')).toEqual({ name: 'plain', description: null, file: 'plain/SKILL.md' })
+    expect(items.find((i) => i.name === 'plain')).toEqual({ name: 'plain', description: null, file: 'plain/SKILL.md', group: null })
   })
   it('cuts descriptions to 300 chars', () => expect(items.find((i) => i.name === 'long')?.description).toHaveLength(300))
   it('rejects other kinds and missing folders', () => {
@@ -44,10 +44,18 @@ describe('listEntryItems agents', () => {
     symlinkSync(o, join(d, 'linked'))
     expect(listEntryItems('agents', d).map((i) => i.name)).not.toContain('evil')
   })
+  it('keeps the group for an agent symlinked outside', () => {
+    const o = tmp()
+    const d = tmp()
+    put(join(o, 'x.md'), '# x')
+    mkdirSync(join(d, 'team'))
+    symlinkSync(join(o, 'x.md'), join(d, 'team/x.md'))
+    expect(listEntryItems('agents', d).find((i) => i.name === 'x')).toEqual({ name: 'x', description: null, file: null, group: 'team' })
+  })
   it('lists top-level and one level down, skips README', () => {
     expect(listEntryItems('agents', d)).toEqual([
-      { name: 'qa', description: null, file: 'shared/qa.md' },
-      { name: 'Top', description: 't', file: 'top.md' },
+      { name: 'qa', description: null, file: 'shared/qa.md', group: 'shared' },
+      { name: 'Top', description: 't', file: 'top.md', group: null },
     ])
   })
 })
@@ -69,18 +77,18 @@ describe('listEntryItems plugins', () => {
       'gone@m': [{ scope: 'user', installPath: join(d, 'cache/gone') }],
     })
     expect(listEntryItems('plugins', d)).toEqual([
-      { name: 'a@m', description: 'Plugin A', file: 'cache/a/1/.claude-plugin/plugin.json' },
-      { name: 'gone@m', description: null, file: null },
-      { name: 'link@m', description: null, file: null },
-      { name: 'out@m', description: null, file: null },
+      { name: 'a@m', description: 'Plugin A', file: 'cache/a/1/.claude-plugin/plugin.json', group: null },
+      { name: 'gone@m', description: null, file: null, group: null },
+      { name: 'link@m', description: null, file: null, group: null },
+      { name: 'out@m', description: null, file: null, group: null },
     ])
   })
   it('gives file null for relative or non-string installPath, and cleans the name', () => {
     reg({ 'rel@m': [{ scope: 'user', installPath: 'cache/a/1' }], 'num@m': [{ installPath: 5 }], 'a\nb@m': [{ scope: 'user' }] })
     expect(listEntryItems('plugins', d)).toEqual([
-      { name: 'a b@m', description: null, file: null },
-      { name: 'num@m', description: null, file: null },
-      { name: 'rel@m', description: null, file: null },
+      { name: 'a b@m', description: null, file: null, group: null },
+      { name: 'num@m', description: null, file: null, group: null },
+      { name: 'rel@m', description: null, file: null, group: null },
     ])
   })
   it('returns [] for corrupt or missing json', () => {

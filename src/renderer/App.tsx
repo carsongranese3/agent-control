@@ -42,6 +42,7 @@ export default function App() {
   const [lastProj, setLastProj] = useState<{ root: string; name: string } | null>(null)
   const [sbOpen, setSbOpen] = useState(true)
   const [entryMenu, setEntryMenu] = useState<{ x: number; y: number; entry: Root } | null>(null)
+  const [team, setTeam] = useState<string | null>(null) // the drilled-into Agents team or GitHub list; reset by every rail click
   const [selRoot, setSelRoot] = useState('default')
   const chatsRef = useRef(chats)
   chatsRef.current = chats
@@ -88,13 +89,14 @@ export default function App() {
   // An open preview or context menu takes the Esc first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !view || (e.target as Element).closest?.('.xterm')) return
+      if (e.key !== 'Escape' || (e.target as Element).closest?.('.xterm')) return
       if (document.querySelector('[data-preview], [role="menu"]')) return
-      back()
+      if (view) back()
+      else if ((tab === 'agents' || tab === 'github') && team) setTeam(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [view, back])
+  }, [view, back, tab, team])
 
   useEffect(() => {
     if (!entryMenu) return
@@ -160,7 +162,7 @@ export default function App() {
       <nav aria-label="Sections" className="rail">
         {TABS.map(([t, name, d]) => (
           <button key={t} className="rail-item" aria-current={tab === t && !isEntry(wsRoot) ? 'page' : undefined}
-            onClick={() => go(() => { setView(null); setTab(t) }, 'board-h1')}>
+            onClick={() => go(() => { setView(null); setTab(t); setTeam(null) }, 'board-h1')}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>{name}
           </button>
         ))}
@@ -172,14 +174,14 @@ export default function App() {
             <button key={e.id} className="rail-item" aria-label={there ? `Open ${name}` : `Choose ${name} folder`}
               title={there ? `${e.display} (right-click to change)` : `No folder at ${e.display}. Click to choose one.`}
               aria-current={wsRoot === e.id || tab === e.id ? 'page' : undefined} aria-haspopup="menu"
-              onClick={() => !there ? setEntryFolder(e.id) : isListed(e.id as Tab) ? go(() => { setView(null); setTab(e.id as Tab) }, 'board-h1') : openProject(e.id, name)}
+              onClick={() => !there ? setEntryFolder(e.id) : isListed(e.id as Tab) ? go(() => { setView(null); setTab(e.id as Tab); setTeam(null) }, 'board-h1') : openProject(e.id, name)}
               onContextMenu={(ev) => { ev.preventDefault(); setEntryMenu({ x: ev.clientX || 64, y: ev.clientY, entry: e }) }}>
               {icon(d)}{name}
             </button>
           )
         })}
         <button className="rail-item" aria-current={tab === 'github' && !isEntry(wsRoot) ? 'page' : undefined}
-          onClick={() => go(() => { setView(null); setTab('github') }, 'board-h1')}>{icon(GITHUB_ICON)}GitHub</button>
+          onClick={() => go(() => { setView(null); setTab('github'); setTeam(null) }, 'board-h1')}>{icon(GITHUB_ICON)}GitHub</button>
       </nav>
       {entryMenu && (
         <div role="menu" aria-label={`${ENTRY[entryMenu.entry.id][0]} folder`} className="ctxmenu" style={{ left: entryMenu.x, top: entryMenu.y }}>
@@ -210,7 +212,7 @@ export default function App() {
             onEnd={() => { if (current) { go(() => setView(null), 'board-h1'); current.status === 'exited' ? dismiss(current.id) : end(current.id) } }}
           />
         ) : isListed(tab) ? (
-          <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects}
+          <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects} team={team} onTeam={(t) => go(() => setTeam(t), 'board-h1')}
             onAllFiles={() => openProject(tab, ENTRY[tab][0])} onOpen={(f) => openProject(tab, ENTRY[tab][0], undefined, f ?? undefined)} />
         ) : tab !== 'github' && (
           <Board tab={tab} projects={projects} roots={roots} selRoot={sel} loadError={loadError} appState={appState} chats={chats} lastProj={lastProj}
@@ -218,6 +220,7 @@ export default function App() {
         )}
         {/* Always mounted so clone state survives tab switches; it renders nothing unless shown. */}
         <GitHub active={tab === 'github' && !isEntry(wsRoot)} show={tab === 'github' && !view} rootDisplay={roots.find((r) => r.id === 'default')?.display ?? '~/dev/GitHub'}
+          list={tab === 'github' ? team : null} onList={(l) => go(() => setTeam(l), 'board-h1')}
           onOpenProject={(repo, vt) => openProject('default', repo, vt)} onCloned={load} />
       </main>
     </div>

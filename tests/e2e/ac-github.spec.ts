@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { closeApp, ghLog, launchWith, refocus, stubLog, tab, type Harness } from './helpers'
+import { closeApp, ghLog, launchWith, refocus, sleep, stubLog, tab, type Harness } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -256,4 +256,74 @@ test('GH extra: clone finishes while on another tab; two different repos clone i
   await expect(h.page.getByRole('button', { name: 'Open secret', exact: true })).toBeVisible()
   await expect(h.page.locator('.ghcard').filter({ hasText: 'Cloned and added' })).toHaveCount(0)
   expect(cloneCalls()).toHaveLength(2)
+})
+
+test('GH lists: the tab opens on list cards; a list opens its repos, Back and Esc return to the lists', async () => {
+  const lf = join(realpathSync(mkdtempSync(join(tmpdir(), 'ac-gh-'))), 'lists.json')
+  const node = (name: string, ids: string[]) => ({ name, items: { nodes: ids.map((nameWithOwner) => ({ nameWithOwner })) } })
+  writeFileSync(lf, JSON.stringify({ data: { viewer: { lists: { nodes: [node('Work', ['me/alpha', 'me/beta']), node('Empty', []), node('Tools', ['me/alpha', 'me/omega'])] } } } }))
+  h = await launchGh({ GH_STUB_LISTS: lf })
+  await h.page.setViewportSize({ width: 1280, height: 820 })
+  await tab(h, 'GitHub')
+  const listCard = (n: string) => h.page.getByRole('button', { name: `Open list ${n}`, exact: true })
+  await expect(listCard('Work')).toContainText('2 repos')
+  await expect(listCard('Tools')).toBeVisible()
+  await expect(listCard('Not in a list')).toBeVisible()
+  await expect(listCard('Empty')).toHaveCount(0)
+  await expect(h.page.getByRole('button', { name: 'Open alpha' })).toHaveCount(0) // no repo cards on the lists page
+  await sleep(500)
+  await h.page.screenshot({ path: 'test-results/screens/github-lists.png' })
+
+  await listCard('Tools').click()
+  await expect(h.page.getByRole('heading', { level: 1, name: 'Tools' })).toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Open alpha' })).toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Clone omega' })).toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Open beta' })).toHaveCount(0)
+  await sleep(500)
+  await h.page.screenshot({ path: 'test-results/screens/github-list.png' })
+
+  // A repo opened from a list goes Back to that list
+  await h.page.getByRole('button', { name: 'Open alpha' }).click()
+  await expect(h.page.locator('#project-h1')).toBeVisible()
+  await h.page.keyboard.press('Escape')
+  await expect(h.page.getByRole('heading', { level: 1, name: 'Tools' })).toBeVisible()
+  await h.page.keyboard.press('Escape')
+  await expect(listCard('Work')).toBeVisible()
+
+  await listCard('Not in a list').click()
+  await expect(h.page.getByRole('button', { name: 'Clone secret' })).toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Open alpha' })).toHaveCount(0)
+  await h.page.getByRole('button', { name: /All lists/ }).click()
+  await expect(listCard('Tools')).toBeVisible()
+})
+
+test('GH lists: the lists call failing gives the flat grid, no sections and no error banner', async () => {
+  h = await launchGh({ GH_STUB_MODE: 'listsfail' })
+  await tab(h, 'GitHub')
+  await expect(gh('alpha')).toBeVisible()
+  await expect(gh('omega')).toBeVisible()
+  await expect(h.page.getByRole('region', { name: /^Not in a list/ })).toHaveCount(0)
+  await expect(h.page.locator('.lane h2')).toHaveCount(0)
+  await expect(h.page.getByRole('alert')).toHaveCount(0)
+  expect(ghLog(h).some((c) => c.argv[0] === 'api' && c.argv[1] === 'graphql' && c.argv.includes('-f'))).toBe(true)
+})
+
+test('GH lists: a clone in one list shows in the other; control chars and long names are cleaned', async () => {
+  const lf = join(realpathSync(mkdtempSync(join(tmpdir(), 'ac-gh-'))), 'lists.json')
+  const node = (name: string, ids: string[]) => ({ name, items: { nodes: ids.map((nameWithOwner) => ({ nameWithOwner })) } })
+  writeFileSync(lf, JSON.stringify({ data: { viewer: { lists: { nodes: [node('Wo\u0007rk\n', ['me/omega']), node('T' + 'x'.repeat(300), ['me/omega']), node('\u0001\u0002', ['me/beta'])] } } } }))
+  h = await launchGh({ GH_STUB_LISTS: lf })
+  await tab(h, 'GitHub')
+  await expect(h.page.getByRole('button', { name: 'Open list Not in a list', exact: true })).toBeVisible()
+  const names = await h.page.getByRole('button', { name: /^Open list / }).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')!))
+  expect(names).toContain('Open list Work')
+  expect(names.every((t) => t.length < 120)).toBe(true)
+  expect(names.length).toBe(3) // Work, the long one, Not in a list; the control-only name is dropped
+  await h.page.getByRole('button', { name: 'Open list Work', exact: true }).click()
+  await h.page.getByRole('button', { name: 'Clone omega' }).click()
+  await expect(h.page.getByRole('button', { name: 'Open omega' })).toBeVisible()
+  await h.page.keyboard.press('Escape')
+  await h.page.getByRole('button', { name: /^Open list Tx/ }).click()
+  await expect(h.page.getByRole('button', { name: 'Open omega' })).toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Clone omega' })).toHaveCount(0)
 })

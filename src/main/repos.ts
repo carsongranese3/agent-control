@@ -128,12 +128,13 @@ export function listEntryItems(kind: unknown, folder: string): EntryItem[] {
     const out: EntryItem[] = []
     const names = (dir: string) => readdirSync(join(folder, dir)).filter((n) => !isHidden(n)).slice(0, MAX_CANDIDATES)
     const add = (rel: string, fallback: string) => {
+      const group = kind === 'agents' && rel.includes('/') ? clean(rel.split('/')[0]) : null
       if (out.length >= MAX_CANDIDATES) return // bounds sync reads on main
       const c = confine(folder, rel, false)
       if (c.ok && statSync(c.real).isFile()) {
         const f = parseFrontmatter(head(c.real))
-        out.push({ name: f.name ?? fallback, description: f.description, file: rel })
-      } else if (!c.ok && c.state === 'outside') out.push({ name: fallback, description: null, file: null }) // symlinked out: listed, not previewable
+        out.push({ name: f.name ?? fallback, description: f.description, file: rel, group })
+      } else if (!c.ok && c.state === 'outside') out.push({ name: fallback, description: null, file: null, group }) // symlinked out: listed, not previewable
     }
     if (kind === 'skills') {
       for (const n of names('')) if (existsSync(join(folder, n, 'SKILL.md'))) add(`${n}/SKILL.md`, n)
@@ -164,7 +165,7 @@ function pluginItems(folder: string): EntryItem[] {
         if (c.ok) { file = p; const d = JSON.parse(head(c.real)).description; description = typeof d === 'string' ? clean(d) : null }
       }
     } catch { /* missing path or bad plugin.json: card without a preview */ }
-    out.push({ name: clean(name) ?? name.slice(0, 300), description, file })
+    out.push({ name: clean(name) ?? name.slice(0, 300), description, file, group: null })
   }
   return out.sort(byName).slice(0, MAX_ITEMS)
 }
