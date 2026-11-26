@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Chat, Project, ProjectDocs, Root } from '../shared/types'
 import { BackButton, ChatView } from './ChatView'
+import { Browser, type OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
+import { Chevron, GitPanel, useGit } from './GitPanel'
 import { Preview } from './Preview'
 import { clock, go, isNeeds, sameProject, statusLabel, useNow, vtName, when } from './util'
 
@@ -61,8 +63,9 @@ function Sessions({ root, repo, chat, chats, docs, blockedReason, onOpenChat, on
       )}
       <form onSubmit={submit} className="newchat">
         <label className="sr" htmlFor="ws-name">Chat name</label>
-        <input id="ws-name" className="field prompt" placeholder="Name this chat (optional)" autoComplete="off" maxLength={80}
-          value={text} disabled={!!blockedReason} title={blockedReason ?? undefined} onChange={(e) => setText(e.target.value)} />
+        <textarea id="ws-name" className="field prompt" rows={1} placeholder="Name this chat (optional)" autoComplete="off" maxLength={80}
+          value={text} disabled={!!blockedReason} title={blockedReason ?? undefined} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} />
         <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason} title={blockedReason ?? undefined}>New chat</button>
       </form>
       {showDocs && (
@@ -80,6 +83,12 @@ export function Workspace(p: Props) {
   const { root, repo, chat } = p
   const [docs, setDocs] = useState<ProjectDocs | null>(null)
   const [preview, setPreview] = useState<string | null>(p.initialPreview ?? null)
+  const [tab, setTab] = useState<'main' | 'browser'>('main')
+  const [filesOpen, setFilesOpen] = useState(false)
+  const [openUrl, setOpenUrl] = useState<OpenUrl | null>(null)
+  const { git, refresh } = useGit(root, repo)
+  const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
+  const openInBrowser = (url: string) => { setPreview(null); setTab('browser'); setOpenUrl((o) => ({ url, n: (o?.n ?? 0) + 1 })) }
 
   // Refetch whenever the project list refreshes (mount + window focus).
   useEffect(() => {
@@ -104,15 +113,27 @@ export function Workspace(p: Props) {
 
   return (
     <div className="ws">
-      <div className="pane files">
-        <h2>Files</h2>
-        {!p.rootInfo ? <p className="muted small">This project's root was removed.</p>
-          : <FileTree root={root} repo={repo} selected={preview} onOpenFile={(f) => go(() => setPreview(f), null)} />}
+      <div className={`pane files${filesOpen ? '' : ' shut'}`}>
+        <div className="filesbody"><div>
+          <h2 className="ghead"><button aria-expanded={filesOpen} onClick={() => setFilesOpen(!filesOpen)}><Chevron open={filesOpen} />Files</button></h2>
+          {/* hidden, not unmounted, so expanded folders survive a collapse */}
+          <div hidden={!filesOpen}>
+            {!p.rootInfo ? <p className="muted small">This project's root was removed.</p>
+              : <FileTree root={root} repo={repo} selected={preview} gitStatus={gitStatus} onOpenFile={(f) => go(() => setPreview(f), null)} />}
+          </div>
+        </div></div>
+        {p.rootInfo && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenFile={(f) => go(() => setPreview(f), null)} />}
       </div>
 
       <div className="pane centre">
-        {preview && <Preview root={root} repo={repo} path={preview} onClose={closePreview} />}
-        <div hidden={!!preview} className="centre-body">
+        <div role="tablist" aria-label="Centre view" className="ctabs">
+          {([['main', chat ? chat.title : 'Project'], ['browser', 'Browser']] as const).map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={tab === id} className="ctab" onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </div>
+        {preview && <Preview root={root} repo={repo} path={preview} onClose={closePreview} onOpenInBrowser={openInBrowser} />}
+        <div hidden={tab !== 'browser' || !!preview} className="centre-body"><Browser open={openUrl} /></div>
+        <div hidden={tab !== 'main' || !!preview} className="centre-body">
           {chat ? (
             <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} />
           ) : (

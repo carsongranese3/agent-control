@@ -72,7 +72,16 @@ export type DirListing =
   | { state: 'gone' | 'unreadable' | 'outside' | 'invalid' }
 export type FileContent =
   | { state: 'text'; text: string; truncated: boolean }       // text = first 256KB (bytes) decoded UTF-8 with replacement; truncated = file was larger
+  | { state: 'image'; mime: string; data: string }              // base64; png/jpg/jpeg/gif/webp/svg by extension, up to 10 MB (svg: image/svg+xml)
   | { state: 'binary' | 'gone' | 'unreadable' | 'outside' | 'invalid' }
+// docs/api.md §2 Git
+export type GitFileStatus = 'M' | 'A' | 'D' | 'R' | 'U'   // U = untracked
+export interface GitChange { path: string; status: GitFileStatus; staged: boolean }   // repo-relative, '/' separators; renames give the new path
+export interface GitCommit { hash: string; subject: string; author: string; date: string; refs: string[] }   // date ISO 8601
+export type GitState =
+  | { state: 'ok'; branch: string | null; upstream: string | null; ahead: number; behind: number; hasRemote: boolean; changes: GitChange[]; commits: GitCommit[] }
+  | { state: 'not-git' | 'gone' | 'invalid' | 'unavailable' }
+export type GitResult = { ok: true } | { ok: false; message: string }
 // docs/api.md §2 Roots: a card on the Skills / Agents / Plugins page
 export interface EntryItem {
   name: string
@@ -122,6 +131,10 @@ export interface AgentControlApi {
   listEntryItems(id: string): Promise<EntryItem[]>                     // 'skills' | 'agents' | 'plugins'; never rejects
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
+  fileUrl(root: string, repo: string, relPath: string): Promise<string | null>   // agent-file:// URL for the browser webview; null if invalid
+  gitStatus(root: string, repo: string): Promise<GitState>
+  gitCommit(root: string, repo: string, message: string): Promise<GitResult>
+  gitPush(root: string, repo: string): Promise<GitResult>
   startChat(root: string, repo: string, name?: string): Promise<Result<Chat>>
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>

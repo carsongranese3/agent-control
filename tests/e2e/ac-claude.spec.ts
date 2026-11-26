@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { api, closeApp, launchWith, refocus, sessions, sleep, stubLog, tab, type Harness } from './helpers'
+import { api, closeApp, expandPanel, launchWith, refocus, sessions, sleep, stubLog, tab, type Harness } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -28,6 +28,7 @@ test('Claude entry opens ~/.claude as a project; files, hidden credentials, new 
   await expect(h.page.locator('#project-h1')).toHaveText('Claude')
   await expect(h.page.locator('.pill', { hasText: 'claude-home' })).toBeVisible() // the real folder, not a fixed ~/.claude
   await expect(h.page.locator('.desc')).toHaveText('My global instructions for every project.')
+  await expandPanel(h, 'Files')
   const tree = h.page.getByRole('tree', { name: 'Files in Claude' })
   await expect(tree.getByText('skills')).toBeVisible()
   await expect(tree.getByText('CLAUDE.md')).toBeVisible()
@@ -116,6 +117,7 @@ test('Skills, Agents and Plugins open their ~/.claude folder; other names refuse
     await expect(h.page.locator('#project-h1')).toHaveText(name)
     await expect(h.page.locator('[data-preview]')).toHaveCount(0)
     await expect(h.page.locator('.pill', { hasText: `claude-home/${id}` })).toBeVisible()
+    await expandPanel(h, 'Files')
     await expect(h.page.getByRole('tree', { name: `Files in ${name}` }).getByText(file)).toBeVisible()
     await expect(rail().getByRole('button', { name: `Open ${name}` })).toHaveAttribute('aria-current', 'page')
     await expect(rail().getByRole('button', { name: 'Chats' })).not.toHaveAttribute('aria-current', 'page')
@@ -146,6 +148,7 @@ test('choose each entry folder: click when missing, right-click menu, Use defaul
   await rail().getByRole('button', { name: 'Open Skills' }).click()
   await expect(h.page.getByText('No skills found in')).toBeVisible()
   await h.page.getByRole('button', { name: 'All files' }).click()
+  await expandPanel(h, 'Files')
   await expect(h.page.getByRole('tree', { name: 'Files in Skills' }).getByText('mine.md')).toBeVisible()
   await expect(h.page.locator('.pill', { hasText: 'my-skills' })).toBeVisible()
   expect(saved().skills).toBe(mine)

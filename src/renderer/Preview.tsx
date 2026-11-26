@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Markdown from 'react-markdown'
+import hljs from 'highlight.js/lib/common'
 import type { FileContent } from '../shared/types'
 
 const api = window.agentControl
@@ -14,7 +15,18 @@ const components = {
   img: ({ alt }: { alt?: string }) => <>{alt}</>
 }
 
-export function Preview({ root, repo, path, onClose }: { root: string; repo: string; path: string; onClose(): void }) {
+const LANG: Record<string, string> = { tsx: 'typescript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', html: 'xml', htm: 'xml', rs: 'rust', yml: 'yaml', zsh: 'bash' }
+const HIGHLIGHT_MAX = 200_000
+
+// hljs returns HTML with the source text escaped; that is the only innerHTML in the app.
+function highlighted(path: string, text: string): string | null {
+  const ext = path.split('.').pop()!.toLowerCase()
+  const lang = LANG[ext] ?? ext
+  if (text.length > HIGHLIGHT_MAX || !hljs.getLanguage(lang)) return null
+  try { return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value } catch { return null }
+}
+
+export function Preview({ root, repo, path, onClose, onOpenInBrowser }: { root: string; repo: string; path: string; onClose(): void; onOpenInBrowser(url: string): void }) {
   const [file, setFile] = useState<FileContent | null>(null)
   useEffect(() => {
     let live = true
@@ -27,18 +39,29 @@ export function Preview({ root, repo, path, onClose }: { root: string; repo: str
     <div className="preview" data-preview>
       <div className="toprow">
         <span className="mono ppath">{path}</span>
-        <button className="btn ghost" onClick={onClose}>Close preview <span className="kbd">esc</span></button>
+        <span className="pactions">
+          {/\.html?$/i.test(path) && (
+            <button className="btn ghost" onClick={() => api.fileUrl(root, repo, path).then((u) => u && onOpenInBrowser(u))}>Open in browser</button>
+          )}
+          <button className="btn ghost" onClick={onClose}>Close preview <span className="kbd">esc</span></button>
+        </span>
       </div>
       {!file ? <p className="muted note">Loading…</p>
+        : file.state === 'image' ? <div className="pimgwrap"><img className="pimg" alt={path} src={`data:${file.mime};base64,${file.data}`} /></div>
         : file.state !== 'text' ? <p className="muted note">{MSG[file.state]}</p>
         : (
           <>
             {/\.(md|markdown)$/i.test(path)
               ? <div className="md"><Markdown components={components}>{file.text}</Markdown></div>
-              : <pre className="code">{file.text}</pre>}
+              : <CodeBlock path={path} text={file.text} />}
             {file.truncated && <p className="muted note">Showing the first 256 KB of this file.</p>}
           </>
         )}
     </div>
   )
+}
+
+function CodeBlock({ path, text }: { path: string; text: string }) {
+  const html = useMemo(() => highlighted(path, text), [path, text])
+  return <pre className="code">{html === null ? text : <code dangerouslySetInnerHTML={{ __html: html }} />}</pre>
 }

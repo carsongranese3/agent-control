@@ -136,3 +136,15 @@ describe('listDir / readFile', () => {
     expect(exact.state === 'text' && exact.truncated).toBe(false)
   })
 })
+
+describe('readFile images', () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'ac-img-')))
+  writeFileSync(join(d, 'a.PNG'), Buffer.from([1, 2, 3]))
+  writeFileSync(join(d, 'b.svg'), '<svg/>')
+  writeFileSync(join(d, 'big.png'), Buffer.alloc(10 * 1024 * 1024 + 1))
+  it('returns base64 with a mime', () => {
+    expect(readFile(d, 'a.PNG')).toEqual({ state: 'image', mime: 'image/png', data: 'AQID' })
+    expect(readFile(d, 'b.svg')).toEqual({ state: 'image', mime: 'image/svg+xml', data: Buffer.from('<svg/>').toString('base64') })
+  })
+  it('over 10 MB stays binary', () => expect(readFile(d, 'big.png')).toEqual({ state: 'binary' }))
+})

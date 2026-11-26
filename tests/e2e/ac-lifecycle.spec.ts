@@ -195,6 +195,6 @@ test('AC33 security config: contextIsolation, no nodeIntegration, sandbox; rende
     ipc: typeof (window as any).ipcRenderer, keys: Object.keys(window.agentControl).sort()
   }))
   expect(r).toMatchObject({ req: 'undefined', proc: 'undefined', mod: 'undefined', ipc: 'undefined' })
-  expect(r.keys).toEqual(['addRoot', 'cloneGitHubRepo', 'dismissChat', 'endChat', 'getAppState', 'getOpenAtLogin', 'getProjectDocs', 'listChats', 'listDir', 'listEntryItems', 'listGitHubRepos', 'listRoots', 'onAppStateChanged',
+  expect(r.keys).toEqual(['addRoot', 'cloneGitHubRepo', 'dismissChat', 'endChat', 'fileUrl', 'getAppState', 'getOpenAtLogin', 'getProjectDocs', 'gitCommit', 'gitPush', 'gitStatus', 'listChats', 'listDir', 'listEntryItems', 'listGitHubRepos', 'listRoots', 'onAppStateChanged',
     'onChatsChanged', 'onOpenChat', 'onPtyData', 'ptyResize', 'ptyScrollback', 'ptyWrite', 'readFile', 'refresh', 'removeRoot', 'setEntryFolder', 'setOpenAtLogin', 'setViewedChat', 'startChat'])
 })

@@ -134,3 +134,9 @@ export const card = (h: Harness, title: string | RegExp) =>
 
 export const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Files and Source control start collapsed; expand them (no-op if already open). */
+export async function expandPanel(h: Harness, name: 'Files' | 'Source control') {
+  const b = h.page.getByRole('button', { name, exact: true })
+  if ((await b.getAttribute('aria-expanded')) === 'false') await b.click()
+}

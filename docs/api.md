@@ -1,7 +1,7 @@
 # IPC contract: main process <-> renderer
 
 Status: locked for v1 (2026-11-21); v2 additions locked 2026-11-22 (`specs/v2.md`, marked **v2**). Source: `specs/v1.md`. Not HTTP. Names below are law for both builders.
-The GitHub tab's types and ErrorCodes (§7) are in `src/shared/types.ts` only, not repeated in §1.
+The GitHub tab's (§7) and Git panel's (§2 Git, §8) types and ErrorCodes are in `src/shared/types.ts` only, not repeated in §1.
 Spec vocabulary wins: a chat's project is `repo`, per spec §2.
 
 - Renderer reaches main only through `window.agentControl` (preload `contextBridge.exposeInMainWorld`). No Node, no `ipcRenderer` in the renderer.
@@ -78,13 +78,14 @@ export type DirListing =
   | { state: 'gone' | 'unreadable' | 'outside' | 'invalid' }
 export type FileContent =
   | { state: 'text'; text: string; truncated: boolean }       // text = first 256KB (bytes) decoded as UTF-8 with replacement chars; truncated = file was larger
+  | { state: 'image'; mime: string; data: string }             // base64; png/jpg/jpeg/gif/webp/svg by extension, up to 10 MB (svg: image/svg+xml)
   | { state: 'binary' | 'gone' | 'unreadable' | 'outside' | 'invalid' }
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: ErrorCode; message: string } }
 ```
 
-Errors: `invoke` rejections lose custom fields across the bridge, so the fallible calls (`startChat`, and v2 `addRoot`, `removeRoot`, `setEntryFolder`) return `Result<T>`. `listDir` and `readFile` encode failure in their `state` field. Every other call never rejects: bad or unknown input is a silent no-op or an empty value.
+Errors: `invoke` rejections lose custom fields across the bridge, so the fallible calls (`startChat`, and v2 `addRoot`, `removeRoot`, `setEntryFolder`) return `Result<T>`. `listDir`, `readFile` and `gitStatus` encode failure in their `state` field; `gitCommit`/`gitPush` return `GitResult`. Every other call never rejects: bad or unknown input is a silent no-op or an empty value.
 
 ## 2. `window.agentControl`
 
@@ -103,6 +104,12 @@ export interface AgentControlApi {
   // Files (v2, read-only)
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
+  fileUrl(root: string, repo: string, relPath: string): Promise<string | null>   // agent-file:// URL for the Browser webview; null if invalid
+
+  // Git (§8)
+  gitStatus(root: string, repo: string): Promise<GitState>
+  gitCommit(root: string, repo: string, message: string): Promise<GitResult>
+  gitPush(root: string, repo: string): Promise<GitResult>
 
   // Chats
   startChat(root: string, repo: string, name?: string): Promise<Result<Chat>>
@@ -159,7 +166,8 @@ export interface AgentControlApi {
 ### Files (v2)
 - Both calls take `root` (Root.id), `repo` (project name) and a repo-relative path; validation is §5. They never reject: failure is in `state`. Neither is cached; each call reads the disk.
 - `listDir(root, repo, relDir)`: `relDir` `''` is the repo's top level. Returns one level only. Entries: hidden ones removed (list below), then sorted directories first, then files, each case-insensitive by name (`localeCompare` with `sensitivity: 'base'` is fine), then cut to the first 1,000; `truncated` = how many were cut (0 if none). `isSymlink` true for symlinks; `kind` comes from following the link. `state`: `gone` (repo or directory missing, or not a directory), `unreadable` (EACCES etc.), `outside` (the real path leaves the repo, e.g. a symlinked dir pointing out), `invalid` (unknown root, bad repo, or a path breaking the §5 rules, including a hidden segment).
-- `readFile(root, repo, relPath)`: reads at most the first 256 KiB (262,144 bytes) of a regular file. If the first 8,192 bytes contain a NUL: `{state:'binary'}`. Else `{state:'text', text, truncated}` with `truncated = file size > 262144`. Not a regular file (directory, fifo, device) or EACCES: `unreadable`. Missing: `gone`. Real path outside the repo: `outside`. Same `invalid` rule as `listDir`.
+- `readFile(root, repo, relPath)`: reads at most the first 256 KiB (262,144 bytes) of a regular file. If the first 8,192 bytes contain a NUL: `{state:'binary'}`. Else `{state:'text', text, truncated}` with `truncated = file size > 262144`. **Images** (extension, case-insensitive, `png jpg jpeg gif webp svg`) are checked before the NUL test: up to 10 MiB returns `{state:'image', mime, data}` (`data` = base64 of the whole file, `svg` mime `image/svg+xml`); larger returns `{state:'binary'}`. Not a regular file (directory, fifo, device) or EACCES: `unreadable`. Missing: `gone`. Real path outside the repo: `outside`. Same `invalid` rule as `listDir`.
+- `fileUrl(root, repo, relPath)`: `string | null`. After the same root/repo/path validation and confinement as `readFile`, and the target being a regular file, returns `agent-file://<host>/<each path segment encodeURIComponent'd>`, where `<host>` = first 16 lowercase hex chars of `sha256(root + '|' + repo)` (one web origin per project; main remembers host -> root/repo from this call); otherwise `null`. For the browser webview only (§8).
 - **Hidden entries** (compared case-insensitively against each path segment and, for `listDir`, each entry name; any match is filtered or refused):
   - exact names `.git`, `node_modules`, `.netrc`, `.npmrc`, `.ssh`, `.aws`, `.gnupg`, `.docker`, `.pypirc`, `.git-credentials`, `.mcp.json`, `.claude.json`, `shell-snapshots`, `session-env`, `paste-cache` (the last five: config and env dumps that can hold tokens, mostly under `~/.claude`)
   - names starting `credentials`, `.credentials` or `secrets.`
@@ -167,6 +175,13 @@ export interface AgentControlApi {
   - `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, each with or without a trailing `.<anything>` (so `id_rsa.pub` too)
   - extensions `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.ppk`, `.p8`, `.kdbx`
   - Other dotfiles (`.github`, `.gitignore`) are shown. The realpath of a symlink target is checked against the same list (a link to `.env` is `invalid`).
+
+### Git (2026-11-25, §8)
+- Types `GitFileStatus`, `GitChange`, `GitCommit`, `GitState`, `GitResult` are in `src/shared/types.ts`. All three calls take `root` and `repo` (validated as in §5) and never reject.
+- `gitStatus(root, repo)`: `GitState`. `{state:'ok', branch (null = detached), upstream, ahead, behind, hasRemote, changes, commits}`; `commits` = last 50, newest first, `[]` on a repo with no commits; `refs` like `['HEAD -> main','origin/main']`; `date` ISO 8601. `changes`: one entry per path per side (a file both staged and edited gives two); `status` `M|A|D|R|U` (`U` = untracked; conflicts show as `M`, unstaged; renames give the new path); paths are repo-relative with `/`; any path with a hidden segment (§2 Files) is dropped. `not-git` = the folder is not itself a git work tree (e.g. an empty `.git` dir); `gone`/`invalid` as for files; `unavailable` = git missing or failed.
+- `gitCommit(root, repo, message)`: `GitResult`. Message empty after trim, over 10,000 chars or containing NUL: `{ok:false,message:'Enter a commit message.'}`. Unmerged paths: `'Resolve the merge conflicts first.'`. If nothing is staged, runs `git --literal-pathspecs add -A -- <the paths gitStatus lists>` (so hidden files such as `.env` are never auto-staged); still nothing: `'Nothing to commit.'`. If any staged path has a hidden segment: `'A hidden file (like .env) is staged. Unstage it in a terminal first.'`. Then `git commit -m <message>`.
+- `gitPush(root, repo)`: `GitResult`. Detached HEAD: `'Not on a branch.'`; no remote: `'No remote to push to.'`; no upstream: `git push -u <origin or first remote> <branch>`; else `git push`.
+- Failure `message` = git's stderr (else stdout), `://user:pass@` userinfo redacted, control characters removed, trimmed, max 2,000 chars.
 
 ### Chats
 - `startChat(root, repo, name?)`: main validates (§5), spawns, and resolves `{ok:true, value: chat}`. The chat gets `root` = the given root id and `title` from `name`. Nothing is sent to `claude` (2026-11-22: the first prompt was replaced by a chat name). Initial status: `needs_you`/`input` with no notification; socket down `unknown`. Main sends `onChatsChanged` before resolving; the renderer should still upsert the returned chat if it is missing from its list.
@@ -206,7 +221,8 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `listRoots` / `addRoot` / `removeRoot` | `roots:list` / `roots:add` / `roots:remove` | invoke |
 | `setEntryFolder` | `entries:setFolder` | invoke |
 | `listEntryItems` | `entries:items` | invoke |
-| `listDir` / `readFile` | `files:listDir` / `files:readFile` | invoke |
+| `listDir` / `readFile` / `fileUrl` | `files:listDir` / `files:readFile` / `files:url` | invoke |
+| `gitStatus` / `gitCommit` / `gitPush` | `git:status` / `git:commit` / `git:push` | invoke |
 | `startChat` / `endChat` / `dismissChat` / `listChats` | `chats:start` / `chats:end` / `chats:dismiss` / `chats:list` | invoke |
 | `setViewedChat` | `chats:setViewed` | send |
 | `ptyScrollback` | `pty:scrollback` | invoke |
@@ -283,6 +299,8 @@ interface AgentControlTest {
 - `root`: a string equal to `'default'`, `'claude'` (repo must be `'Claude'`), or a UUID of a configured root, else `INVALID_ROOT` (`listDir`/`readFile`: `invalid`; `getProjectDocs`: empty docs). Roots are never given as paths (`addRoot` takes none; the dialog is in main).
 - `repo`: a string, 1..255 chars, not `.` or `..`, no `/`, `\` or NUL, not starting with `.`. Else `INVALID_REPO`. Main joins it to the root, `realpath`s it, and requires a direct child of the root's real path containing `.git` (a file or folder). A symlink escaping the root is `INVALID_REPO`; a missing folder or `.git` is `REPO_GONE`. **Exception, one-project root** (the root's real path has `.git`): `repo` must equal `basename(root real path)` and resolves to the root itself (the leading-`.` rule does not apply); any other value is `INVALID_REPO`. A configured root whose folder is gone: `REPO_GONE`. The renderer never sends a path.
 - `relDir` / `relPath` (`listDir`, `readFile`): a string, at most 4,096 chars, `''` allowed only for `relDir`; split on `/`, no empty segment, no `.` or `..` segment, no leading `/` (absolute), no `\`, no NUL; no segment on the hidden list (§2 Files). Violations: `invalid`. Then main joins to the repo's real path, `realpath`s the result and requires it equal to or inside the repo's real path (else `outside`), and that its repo-relative segments are not hidden (else `invalid`). Non-string arguments: `invalid`.
+- Git calls: `root`/`repo` as above (bad: `gitStatus` gives `invalid`/`gone`; commit/push give `{ok:false,message}`). `message` must be a string. git runs as an args array with `cwd` = the resolved repo path, `GIT_TERMINAL_PROMPT=0`, `--no-optional-locks`, the captured login env; timeouts 30s (status/log), 60s (commit), 120s (push). Credentials are whatever git already has; the app never sees or stores any.
+- `agent-file:` URLs (§8): host = the hash from `fileUrl` (unknown host: 404), the whole path = the repo-relative path; same path rules, `outside`/hidden/missing/not-a-file give 404.
 - `name`: optional string, used only as the chat title (whitespace collapsed, trimmed, cut to 80 chars + '…'; empty → 'New chat'). A non-string or a name containing NUL is `INVALID_ARGUMENT`. It is never passed to `claude`.
 - `startChat` also returns `CLAUDE_MISSING` (rechecked at call time) and `SPAWN_FAILED`.
 - `chatId`: must match the UUID regex, else the call is a no-op / empty value. Unknown ids are the same.
@@ -355,3 +373,15 @@ New `ErrorCode`s (clone only): `GH_MISSING`, `GH_SIGNED_OUT`, `UNKNOWN_GITHUB_RE
 Then it runs `gh repo clone <nameWithOwner> <absolute target>` (args array, `detached` process group, cwd = default root, 10-minute timeout). Exit code 4: `GH_SIGNED_OUT`; other non-zero or timeout: `CLONE_FAILED`, message = last non-empty stderr line (max 300 chars) or `timed out`. Quit during a clone: the call resolves `CLONE_CANCELLED`. Exit 0 without `<target>/.git`, or a spawn error: `CLONE_FAILED` ("Clone finished but no repository was created" / the error message). On success main checks `<target>/.git` exists, then: if `app.getApplicationNameForProtocol('x-github-client://')` is empty, `desktop: 'not_installed'`; else `shell.openExternal('x-github-client://openLocalRepo/' + encodeURIComponent(<target real path>))` (URL built in main only): resolves = `'opened'`, rejects = `'failed'` with `desktopMessage`. Desktop problems never fail the clone. The app deletes nothing; a folder left behind shows as `folder_exists` on the next list. The renderer then calls `refresh()` and `listGitHubRepos()`.
 
 **Quit (F8)**: the Quit dialog also counts running clones: "Quit and end N chats?" / "Quit and cancel N clones?" / "Quit, end N chats and cancel M clones?" (`quitDialog.shown` records the text). Quit sends SIGTERM to each clone's process group, SIGKILL after 2s, and waits for them before exiting; shutdown/logout quits without asking and SIGKILLs any clone at once (`will-quit`). gh stderr shown in errors has control characters removed.
+
+
+## 8. Git panel and browser (2026-11-25)
+
+**Git**: implemented in `src/main/git.ts`, called from `src/main/index.ts` through `resolveIn`. The binary is found on the captured login PATH (fallback `/usr/bin/git`). Status is `git status --porcelain=v1 -z -b -uall` plus `git remote` and `git log -n 50 --decorate=short`, run in parallel; a folder whose `git rev-parse --show-toplevel` is not the resolved repo path is `not-git`. No stub is used under test; e2e uses real git on PATH.
+
+**Browser webview**: the main `BrowserWindow` has `webviewTag: true`; the renderer uses `<webview src partition="persist:browser">` with no preload.
+- `will-attach-webview` deletes every `webPreferences` key and sets only `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `partition:'persist:browser'`; removes `allowpopups`; and cancels the attach unless `params.src` is `about:blank` or `http:`/`https:`/`agent-file:`.
+- Each guest: `window.open` of an http(s) URL loads in the same guest and is denied as a window; every other scheme is denied. `will-navigate`, `will-redirect` and `will-frame-navigate` allow `http:`/`https:`, and `agent-file:` only when the guest's current URL is already `agent-file:`.
+- The `persist:browser` session denies every permission request and check, and cancels every download.
+- `agent-file:` is registered privileged (standard, secure, fetch) before ready and handled **only** on `session.fromPartition('persist:browser')`, never the default session, so the app's own renderer cannot load it. The handler serves a confined regular file via `net.fetch(file://)` with `Content-Security-Policy: connect-src 'self'`, `Cross-Origin-Resource-Policy: same-origin` and `X-Content-Type-Options: nosniff`; anything else is 404.
+- The main window's own `will-navigate` and `setWindowOpenHandler` deny are unchanged.

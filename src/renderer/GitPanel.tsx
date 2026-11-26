@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { GitChange, GitCommit, GitState } from '../shared/types'
+import { gitClass } from './FileTree'
+
+const api = window.agentControl
+const POLL_MS = 5000
+
+/** Git state for the project view: on mount, on window focus, every 5s while focused, and on demand. */
+export function useGit(root: string, repo: string) {
+  const [git, setGit] = useState<GitState | null>(null)
+  const refresh = useCallback(() => api.gitStatus(root, repo).then(setGit).catch(() => setGit({ state: 'unavailable' })), [root, repo])
+  useEffect(() => {
+    setGit(null)
+    refresh()
+    const tick = () => { if (document.hasFocus()) refresh() }
+    const id = setInterval(tick, POLL_MS)
+    window.addEventListener('focus', refresh)
+    return () => { clearInterval(id); window.removeEventListener('focus', refresh) }
+  }, [refresh])
+  return { git, refresh }
+}
+
+const base = (p: string) => p.slice(p.lastIndexOf('/') + 1)
+const dir = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
+
+export function Chevron({ open }: { open: boolean }) {
+  return <span className="tcaret chev" data-open={open} aria-hidden="true">&gt;</span>
+}
+
+function refPills(refs: string[], branch: string | null) {
+  return refs.map((r) => {
+    const head = r.startsWith('HEAD -> ')
+    const name = head ? r.slice(8) : r
+    return { name, local: head || name === branch }
+  })
+}
+
+function Graph({ commits, branch }: { commits: GitCommit[]; branch: string | null }) {
+  if (commits.length === 0) return <p className="muted small gpad">No commits yet.</p>
+  return (
+    <ol className="graph" aria-label="Commits">
+      {commits.map((c, i) => (
+        <li key={c.hash} className={i === 0 ? 'gc head' : 'gc'} title={`${c.author}, ${c.date.slice(0, 10)}`}>
+          <span className="gdot" aria-hidden="true" />
+          <span className="gsubj">{c.subject}</span>
+          {refPills(c.refs, branch).map((r) => <span key={r.name} className={r.local ? 'gpill local' : 'gpill'}>{r.name}</span>)}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+export function GitPanel({ root, repo, git, refresh, onOpenFile }: {
+  root: string; repo: string; git: GitState | null; refresh(): void; onOpenFile(path: string): void
+}) {
+  const [open, setOpen] = useState(false)
+  const [changesOpen, setChangesOpen] = useState(true)
+  const [graphOpen, setGraphOpen] = useState(true)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { setMessage(''); setError(null) }, [root, repo])
+
+  if (!git || git.state === 'gone' || git.state === 'invalid') return null
+  if (git.state !== 'ok' && git.state === 'not-git') return <section className="gitpanel" aria-label="Source control"><p className="muted small gpad">Not a git repository</p></section>
+  if (git.state !== 'ok') return <section className="gitpanel" aria-label="Source control"><p className="muted small gpad">Git isn't available</p></section>
+
+  const hasChanges = git.changes.length > 0
+  const publish = !hasChanges && !git.upstream && !!git.branch && git.hasRemote
+  const push = !hasChanges && !publish && git.ahead > 0
+  const label = hasChanges ? 'Commit' : publish ? 'Publish Branch' : push ? `Push ↑${git.ahead}` : 'Commit'
+  const disabled = busy || (!hasChanges && !publish && !push) || (hasChanges && !message.trim())
+
+  async function run() {
+    if (disabled) return
+    setBusy(true); setError(null)
+    try {
+      const res = hasChanges ? await api.gitCommit(root, repo, message) : await api.gitPush(root, repo)
+      if (res.ok) { if (hasChanges) setMessage('') } else setError(res.message)
+    } catch { setError('Git failed to run.') }
+    setBusy(false)
+    refresh()
+  }
+
+  const onChange = (c: GitChange) => (
+    <li key={`${c.path}:${c.staged}`}>
+      <button className={`gchange ${gitClass(c.status)}`} disabled={c.status === 'D'} onClick={() => onOpenFile(c.path)}
+        title={c.path} aria-label={`${c.path}, ${c.status}`}>
+        <span className="gname">{base(c.path)}</span>
+        {dir(c.path) && <span className="gdir">{dir(c.path)}</span>}
+        <span className="tstat" aria-hidden="true">{c.status}</span>
+      </button>
+    </li>
+  )
+
+  return (
+    <section className={`gitpanel${open ? ' open' : ''}`} aria-label="Source control">
+      {/* the inner div grows with the content, which is what lets the sticky header ride the whole scroll */}
+      <div>
+      <h2 className="ghead"><button aria-expanded={open} onClick={() => setOpen(!open)}><Chevron open={open} />Source control</button></h2>
+      {open && (
+        <div className="gbody">
+          <h3 className="gsec"><button aria-expanded={changesOpen} onClick={() => setChangesOpen(!changesOpen)}>
+            <Chevron open={changesOpen} />Changes</button>
+            {hasChanges && <span className="gcount">{git.changes.length}</span>}
+          </h3>
+          {changesOpen && (
+            <>
+              <div className="gcommit">
+                <label className="sr" htmlFor="git-msg">Commit message</label>
+                <textarea id="git-msg" className="field" rows={2} value={message} disabled={busy}
+                  placeholder={`Message (⌘Enter to commit on "${git.branch ?? 'detached HEAD'}")`}
+                  onChange={(e) => setMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run() }
+                    // Esc here blurs only; stop it reaching the window's "Back" handler.
+                    else if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() }
+                  }} />
+                <button className="btn gbtn" disabled={disabled} onClick={run}>{busy ? 'Working…' : label}</button>
+                {error && <p role="alert" className="gerr">{error}</p>}
+              </div>
+              {hasChanges ? <ul className="gchanges">{git.changes.map(onChange)}</ul> : <p className="muted small gpad">No changes.</p>}
+            </>
+          )}
+          <h3 className="gsec"><button aria-expanded={graphOpen} onClick={() => setGraphOpen(!graphOpen)}><Chevron open={graphOpen} />Graph</button></h3>
+          {graphOpen && <Graph commits={git.commits} branch={git.branch} />}
+        </div>
+      )}
+      </div>
+    </section>
+  )
+}

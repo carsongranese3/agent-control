@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, closeApp, launchWith, newChatIn, sessions, stubLog, tab, type Harness } from './helpers'
+import { api, closeApp, expandPanel, launchWith, newChatIn, sessions, stubLog, tab, type Harness } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -105,6 +105,7 @@ test('V2-AC8/12/13 same name in two roots; open project spawns nothing; descript
   expect(stubLog(h)).toHaveLength(0)
   await h.page.getByRole('button', { name: /All chats/ }).click()
   await sidebar().getByRole('group', { name: h.reposRoot }).getByRole('button', { name: 'Open alpha' }).click()
+  await expandPanel(h, 'Files')
   await expect(h.page.getByRole('tree', { name: 'Files in alpha' })).toBeVisible()
   await expect(sessions(h).getByText('No chats running.')).toBeVisible()
   await expect(sessions(h).getByRole('button', { name: 'New chat in alpha' })).toBeVisible()
@@ -144,6 +145,7 @@ test('V2-AC16/17/18/21 files tree, previews, terminal kept while previewing, Esc
   h = await launchWith({ setup })
   const c = await api.start(h, 'alpha', 'files chat')
   await h.page.getByRole('article').filter({ hasText: 'files chat' }).getByRole('button', { name: /files chat/ }).first().click()
+  await expandPanel(h, 'Files')
   const tree = h.page.getByRole('tree', { name: 'Files in alpha' })
   await expect(tree.getByRole('treeitem', { name: 'README.md' })).toBeVisible()
   for (const hidden of ['.git', 'node_modules', '.env', 'id_rsa']) await expect(tree.getByRole('treeitem', { name: hidden, exact: true })).toHaveCount(0)
@@ -194,6 +196,7 @@ test('V2-AC24 removing a root keeps its running chat; view says the root was rem
   await sidebar().getByRole('button', { name: `Remove root ${R1}` }).click()
   await expect(sidebar().getByRole('group', { name: R1 })).toHaveCount(0)
   await h.page.getByRole('article').filter({ hasText: 'r1 chat' }).getByRole('button', { name: /r1 chat/ }).first().click()
+  await expandPanel(h, 'Files')
   await expect(h.page.getByText("This project's root was removed.")).toBeVisible()
   await expect(sessions(h).getByRole('button', { name: 'New chat in delta' })).toBeDisabled()
   await h.page.getByRole('button', { name: 'End chat' }).click()

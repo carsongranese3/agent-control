@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, realpathSync, statSync, type Dirent } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
 import type { DirEntry, DirListing, EntryItem, FileContent, Project } from '../shared/types'
 import { readBytes, readProjectDocs } from './docs'
 
@@ -64,6 +64,8 @@ export function confine(repoPath: string, rel: unknown, allowEmpty: boolean): Co
 
 const MAX_ENTRIES = 1000
 const MAX_FILE = 256 * 1024
+const MAX_IMAGE = 10 * 1024 * 1024
+export const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }
 
 export function listDir(repoPath: string, rel: unknown): DirListing {
   const c = confine(repoPath, rel, true)
@@ -85,7 +87,13 @@ export function listDir(repoPath: string, rel: unknown): DirListing {
 export function readFile(repoPath: string, rel: unknown): FileContent {
   const c = confine(repoPath, rel, false)
   if (!c.ok) return { state: c.state }
-  try { if (!statSync(c.real).isFile()) return { state: 'unreadable' } } catch { return { state: 'unreadable' } }
+  let size: number
+  try { const st = statSync(c.real); if (!st.isFile()) return { state: 'unreadable' }; size = st.size } catch { return { state: 'unreadable' } }
+  const mime = IMAGE_MIME[extname(c.real).slice(1).toLowerCase()]
+  if (mime) {
+    if (size > MAX_IMAGE) return { state: 'binary' }
+    try { return { state: 'image', mime, data: readFileSync(c.real).toString('base64') } } catch { return { state: 'unreadable' } }
+  }
   const r = readBytes(c.real, 'start', MAX_FILE)
   if (!r) return { state: 'unreadable' }
   if (r.buf.subarray(0, 8192).includes(0)) return { state: 'binary' }

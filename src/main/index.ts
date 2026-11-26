@@ -1,14 +1,16 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, shell, Tray, type IpcMainInvokeEvent } from 'electron'
-import { randomUUID } from 'node:crypto'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, session, shell, Tray, type IpcMainInvokeEvent } from 'electron'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { AppState, Chat, ErrorCode, Result, Root } from '../shared/types'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
 import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
+import { createGit } from './git'
 import { createGitHub } from './github'
-import { discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, type Resolved } from './repos'
+import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { startSocket } from './socket'
 import { isUuid } from './status'
@@ -33,6 +35,13 @@ const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'res
 const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure']
 
 app.setName('Agent Control')
+// api.md §8: the browser webview's file scheme. Privileged before ready; handled only on the browser session.
+protocol.registerSchemesAsPrivileged([{ scheme: 'agent-file', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+const BROWSER_PARTITION = 'persist:browser'
+const WEB_OK = new Set(['http:', 'https:', 'agent-file:'])
+// One origin per project: agent-file://<hash of root|repo>/<path>. Filled by files:url, so unknown hosts 404.
+const fileHosts = new Map<string, { root: string; repo: string }>()
+const urlProto = (u: string) => { try { return new URL(u).protocol } catch { return '' } }
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -61,11 +70,14 @@ let testLoginFlag = false
 
 // ---- GitHub tab (api.md §7). Under test the real gh, GitHub Desktop and openExternal are never touched.
 let envReady!: () => void
+const envPromise = new Promise<void>((r) => (envReady = r))
 const gh = createGitHub({
-  root: REPOS_ROOT, test: TEST, ready: new Promise<void>((r) => (envReady = r)), env: () => loginEnv,
+  root: REPOS_ROOT, test: TEST, ready: envPromise, env: () => loginEnv,
   desktopInstalled: () => (TEST ? T.github.desktopInstalled : !!app.getApplicationNameForProtocol('x-github-client://')),
   openDesktop: async (url) => { if (TEST) { T.github.opened.push(url); return } await shell.openExternal(url) }
 })
+
+const git = createGit({ ready: envPromise, env: () => loginEnv })
 
 // ---- chats
 const live = new Map<string, Notification>()
@@ -188,10 +200,33 @@ function showWindow() {
 function createWindow(hidden: boolean) {
   win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 900, minHeight: 600, show: !hidden, backgroundColor: '#101114',
-    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true }
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
+  // api.md §8: the renderer's <webview> is a locked-down guest, never given a preload or Node.
+  win.webContents.on('will-attach-webview', (e, prefs, params) => {
+    for (const k of Object.keys(prefs)) delete (prefs as Record<string, unknown>)[k]
+    delete (prefs as { preloadURL?: string }).preloadURL
+    Object.assign(prefs, { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: BROWSER_PARTITION })
+    delete (params as Record<string, unknown>).allowpopups
+    if (params.src !== 'about:blank' && !WEB_OK.has(urlProto(params.src))) e.preventDefault()
+  })
+  win.webContents.on('did-attach-webview', (_e, guest) => {
+    guest.setWindowOpenHandler(({ url }) => {
+      if (url.startsWith('http:') || url.startsWith('https:')) void guest.loadURL(url)
+      return { action: 'deny' }
+    })
+    // agent-file: only from a page that is already agent-file: (a file can't send you there); http(s) from anywhere.
+    const gate = (e: { preventDefault(): void; url?: string }, url?: string) => {
+      const p = urlProto(e.url ?? url ?? '')
+      if (p === 'http:' || p === 'https:' || (p === 'agent-file:' && urlProto(guest.getURL()) === 'agent-file:')) return
+      e.preventDefault()
+    }
+    guest.on('will-navigate', gate)
+    guest.on('will-redirect', gate)
+    guest.on('will-frame-navigate', gate)
+  })
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win?.hide() } })
   win.on('closed', () => (win = null))
   if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged) win.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -317,6 +352,25 @@ function registerIpc() {
   })
   handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel)))
   handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel)))
+  handle('files:url', null, (root, repo, rel) => {
+    const r = resolveIn(root, repo)
+    if (!r.ok || typeof rel !== 'string') return null
+    const c = confine(r.path, rel, false)
+    try { if (!c.ok || !statSync(c.real).isFile()) return null } catch { return null }
+    const host = createHash('sha256').update(`${root}|${repo}`).digest('hex').slice(0, 16)
+    fileHosts.set(host, { root: root as string, repo: repo as string })
+    return `agent-file://${host}/${rel.split('/').map(encodeURIComponent).join('/')}`
+  })
+  handle('git:status', { state: 'invalid' }, (root, repo) => {
+    const r = resolveIn(root, repo)
+    return r.ok ? git.status(r.path) : { state: r.code === 'REPO_GONE' ? 'gone' : 'invalid' }
+  })
+  const gitWrite = (fn: (p: string, ...a: unknown[]) => Promise<unknown>) => (root: unknown, repo: unknown, ...a: unknown[]) => {
+    const r = resolveIn(root, repo)
+    return r.ok ? fn(r.path, ...a) : { ok: false, message: 'That project is gone.' }
+  }
+  handle('git:commit', { ok: false, message: 'Invalid sender' }, gitWrite((p, m) => git.commit(p, m)))
+  handle('git:push', { ok: false, message: 'Invalid sender' }, gitWrite((p) => git.push(p)))
   handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name) => startChat(root, repo, name))
   handle('chats:end', undefined, (id) => { if (isUuid(id)) chats.end(id) })
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
@@ -335,6 +389,27 @@ function registerIpc() {
 app.whenReady().then(async () => {
   store = new RootStore(join(app.getPath('userData'), 'roots.json'), real(REPOS_ROOT))
   registerIpc()
+  const web = session.fromPartition(BROWSER_PARTITION)
+  web.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
+  web.setPermissionCheckHandler(() => false)
+  web.on('will-download', (_e, item) => item.cancel())
+  web.protocol.handle('agent-file', async (req) => {
+    const u = new URL(req.url)
+    const h = fileHosts.get(u.host)
+    const r = h ? resolveIn(h.root, h.repo) : null
+    const c = r?.ok ? confine(r.path, u.pathname.split('/').slice(1).map(decodeURIComponent).join('/'), false) : null
+    try {
+      if (c?.ok && statSync(c.real).isFile()) {
+        const f = await net.fetch(pathToFileURL(c.real).toString())
+        const headers = new Headers(f.headers)
+        headers.set('Content-Security-Policy', "connect-src 'self'")
+        headers.set('Cross-Origin-Resource-Policy', 'same-origin')
+        headers.set('X-Content-Type-Options', 'nosniff')
+        return new Response(f.body, { status: f.status, headers })
+      }
+    } catch { /* 404 */ }
+    return new Response('Not found', { status: 404 })
+  })
   const hidden = !TEST && (() => { try { return app.getLoginItemSettings().wasOpenedAtLogin } catch { return false } })()
   createWindow(hidden)
   createTray()
