@@ -27,7 +27,7 @@ test('Claude entry opens ~/.claude as a project; files, hidden credentials, new 
   await rail().getByRole('button', { name: 'Open Claude' }).click()
   await expect(h.page.locator('#project-h1')).toHaveText('Claude')
   await expect(h.page.locator('.pill', { hasText: 'claude-home' })).toBeVisible() // the real folder, not a fixed ~/.claude
-  await expect(h.page.locator('.desc')).toHaveText('My global instructions for every project.')
+  await expect(h.page.locator('.md')).toContainText('My global instructions for every project.')
   await expandPanel(h, 'Files')
   const tree = h.page.getByRole('tree', { name: 'Files in Claude' })
   await expect(tree.getByText('skills')).toBeVisible()

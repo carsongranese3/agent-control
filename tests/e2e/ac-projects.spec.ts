@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, card, closeApp, launchWith, refocus, stubLog, tab, type Harness,  } from './helpers'
+import { api, card, closeApp, launchWith, refocus, stubLog, tab, type Harness } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -26,51 +26,36 @@ test('AC1 sidebar and grid list alpha, Beta, gamma only, in that order', async (
   await expect(h.page.getByRole('complementary', { name: 'Projects' })).toContainText(h.reposRoot) // outside $HOME, so shown absolute
 })
 
-// Decisions live in the project view; the card shows only the description (2026-11-23).
-const projDecs = async (h: Harness, name: string) => {
-  await projCard(h, name).click()
-  return h.page.locator('.projdocs .dec')
-}
-const back = (h: Harness) => h.page.keyboard.press('Escape')
-
-test('AC2 decisions: not on the card; in the project view, markdown stripped and shown as text; no file -> no line', async () => {
+// The project view shows README.md, else CLAUDE.md, else a message (2026-11-25).
+test('AC2 project view: README.md (GitHub-style: html, images, tables, links), else CLAUDE.md, else a message', async () => {
   h = await launchWith({
     setup: (f) => {
-      write(f.reposRoot, 'alpha', 'docs/decisions.md',
-        `# Decisions\n- ${ymd(9)} — older\n- ${ymd(0)} — **X.** Y. with \`code\` and [a link](http://example.com) and <b>raw</b>\n`)
-      write(f.reposRoot, 'gamma', 'docs/decisions.md', `- ${ymd(3)} — three days\n`)
+      write(f.reposRoot, 'alpha', 'README.md', '# Alpha readme\n\nHello **there**\n\n<p align="center"><img src="docs/logo.png" alt="logo" width="20"></p>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] done\n\n[guide](docs/guide.md) [site](https://example.com/)\n')
+      write(f.reposRoot, 'alpha', 'docs/guide.md', '# Guide page\n')
+      writeFileSync(join(f.reposRoot, 'alpha', 'docs/logo.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
+      write(f.reposRoot, 'alpha', 'CLAUDE.md', '# Alpha claude\n')
+      write(f.reposRoot, 'gamma', 'CLAUDE.md', '# Gamma claude\n')
     }
   })
   await tab(h, 'Projects')
-  await expect(projCard(h, 'alpha')).not.toContainText('decisions.md')
-  await expect(projCard(h, 'alpha')).not.toContainText('X. Y.')
-  const a = (await projDecs(h, 'alpha')).first()
-  await expect(a).toContainText('X. Y. with code and a link and <b>raw</b>')
-  await expect(a).not.toContainText('**')
-  await expect(a.locator('b')).toHaveCount(0) // text, not HTML
-  await expect(a).toContainText('decisions.md, today')
-  await back(h)
-  await expect((await projDecs(h, 'gamma')).first()).toContainText('decisions.md, 3 days ago')
-  await back(h)
-  await expect(await projDecs(h, 'Beta')).toHaveCount(0)
-  await expect(h.page.getByText('No CLAUDE.md or decisions yet.')).toBeVisible()
-})
-
-test('AC2b <when> wording: yesterday, last week, plain date', async () => {
-  h = await launchWith({
-    repos: ['alpha', 'Beta', 'gamma'],
-    setup: (f) => {
-      write(f.reposRoot, 'alpha', 'docs/decisions.md', `- ${ymd(1)} — one\n`)
-      write(f.reposRoot, 'Beta', 'docs/decisions.md', `- ${ymd(8)} — eight\n`)
-      write(f.reposRoot, 'gamma', 'docs/decisions.md', `- ${ymd(30)} — thirty\n`)
-    }
-  })
-  await tab(h, 'Projects')
-  await expect((await projDecs(h, 'alpha')).first()).toContainText('decisions.md, yesterday')
-  await back(h)
-  await expect((await projDecs(h, 'Beta')).first()).toContainText('decisions.md, last week')
-  await back(h)
-  await expect((await projDecs(h, 'gamma')).first()).toContainText(`decisions.md, ${ymd(30)}`)
+  await projCard(h, 'alpha').click()
+  await expect(h.page.locator('.md h1')).toHaveText('Alpha readme')
+  await expect(h.page.locator('.md strong')).toHaveText('there')
+  await expect(h.page.locator('.md p[align="center"] img[alt="logo"]')).toHaveAttribute('src', /^data:image\/png;base64,/)
+  await expect(h.page.locator('.md table td')).toHaveText(['1', '2'])
+  await expect(h.page.locator('.md input[type="checkbox"]')).toBeChecked()
+  await h.page.locator('.md a', { hasText: 'guide' }).click()
+  await expect(h.page.locator('.preview .md h1')).toHaveText('Guide page')
+  await h.page.keyboard.press('Escape')
+  await h.page.locator('.md a', { hasText: 'site' }).click()
+  await expect(h.page.getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true')
+  await h.page.getByRole('tab', { name: 'Project' }).click()
+  await h.page.keyboard.press('Escape')
+  await projCard(h, 'gamma').click()
+  await expect(h.page.locator('.md h1')).toHaveText('Gamma claude')
+  await h.page.keyboard.press('Escape')
+  await projCard(h, 'Beta').click()
+  await expect(h.page.getByText('No README.md or CLAUDE.md in this project.')).toBeVisible()
 })
 
 test('AC3 a repo added while unfocused shows up after focus (sidebar, grid, select)', async () => {
@@ -105,30 +90,6 @@ test('AC4b missing repos root behaves like an empty one', async () => {
   await expect(h.page.getByText('Folder not found')).toHaveCount(1) // the grid (Projects sidebar lists roots only), spec §5
   await tab(h, 'Chats')
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeDisabled()
-})
-
-test('AC15 side panel: Next text + last 3 decisions newest first; absent without docs', async () => {
-  h = await launchWith({
-    setup: (f) => {
-      write(f.reposRoot, 'alpha', 'CLAUDE.md', '# P\n\n## Current run\n- **Step:** 1\n- **Next:** Ship it\n  continued line\n\n## Other\n')
-      write(f.reposRoot, 'alpha', 'docs/decisions.md',
-        '- 2026-01-01 — **D1.** one\n- 2026-01-02 — **D2.** two\n- 2026-01-03 — **D3.** three\n- 2026-01-04 — **D4.** four\n')
-    }
-  })
-  await api.start(h, 'alpha', 'p1')
-  await card(h, 'p1').getByRole('button', { name: /p1/ }).first().click()
-  const side = h.page.getByRole('complementary', { name: 'Sessions' })
-  await expect(side.getByRole('heading', { name: 'Where the project stands' })).toBeVisible()
-  await expect(side.locator('.next')).toContainText('Next, from CLAUDE.md:')
-  await expect(side.locator('.next')).toContainText('Ship it')
-  await expect(side.locator('.next')).not.toContainText('continued line')
-  await expect(side.locator('.dec')).toHaveText(['D4. four', 'D3. three', 'D2. two'])
-  // neither present
-  await h.page.getByRole('button', { name: /All chats/ }).click()
-  await api.start(h, 'Beta', 'p2')
-  await card(h, 'p2').getByRole('button', { name: /p2/ }).first().click()
-  await expect(h.page.getByRole('heading', { level: 1, name: 'p2' })).toBeVisible()
-  await expect(h.page.getByText('Where the project stands')).toHaveCount(0)
 })
 
 test('AC28 deleting a repo with an open chat: chat survives; refocus drops it from lists; panel empty', async () => {

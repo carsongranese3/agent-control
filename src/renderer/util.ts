@@ -58,3 +58,17 @@ export function useNow() {
 }
 
 export const sameProject = (c: Chat, root: string, repo: string) => c.root === root && c.repo === repo
+
+// A markdown link/image target -> repo-relative path, as GitHub resolves it: relative to the file's folder, `/` = repo root.
+// null for URLs with a scheme, pure anchors, or paths that climb out of the repo.
+export function repoPath(dir: string, target: string): string | null {
+  const t = target.split(/[?#]/)[0]
+  if (!t || /^[a-z][a-z0-9+.-]*:/i.test(t) || t.startsWith('//')) return null
+  let rel: string
+  try { rel = decodeURIComponent(t) } catch { return null }
+  const out = rel.startsWith('/') ? [] : dir.split('/').filter(Boolean)
+  for (const s of rel.split('/')) {
+    if (s === '..') { if (!out.length) return null; out.pop() } else if (s && s !== '.') out.push(s)
+  }
+  return out.length ? out.join('/') : null
+}

@@ -135,7 +135,8 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .sessions { border-left: 1px solid #24262D; }
 .centre { padding: 24px 28px; }
 .centre-body, .centre-body .chatview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.tree { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree { font-size: 13px; }
 .titem { display: flex; align-items: center; gap: 4px; min-height: 28px; padding-right: 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .titem:hover { background: #202228; }
 /* Sticky scroll: open folder rows pin under the section header, stacked by depth; opaque so rows scroll under them. */
@@ -215,17 +216,36 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .stitle { flex: 1 1 60%; }
 .newchat { display: flex; flex-direction: column; gap: 8px; }
 .newchat .prompt { flex: none; min-height: 0; max-height: 160px; padding: 8px 12px; }
-.stands { display: flex; flex-direction: column; gap: 10px; }
-.stands p, .projdocs p { margin: 0; font-size: 13px; line-height: 1.45; }
-.projdocs { display: flex; flex-direction: column; gap: 10px; }
 .preview { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .ppath { font-size: 12px; overflow-wrap: anywhere; }
 .code { margin: 0; padding: 14px 16px; background: var(--term); border: 1px solid #24262D; border-radius: 12px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
-.md h1, .md h2, .md h3 { margin: 1em 0 .4em; } .md h1 { font-size: 22px; } .md h2 { font-size: 18px; } .md h3 { font-size: 15px; }
-.md code { font-family: var(--mono); font-size: 12px; background: var(--surface); padding: 1px 4px; border-radius: 4px; }
-.md pre { background: var(--term); padding: 12px; border-radius: 8px; overflow-x: auto; }
-.lnk { text-decoration: underline; text-decoration-color: #5A5E6A; }
+.md { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; color: var(--text); }
+/* GitHub's README look (github-markdown-css, dark), in the app's tokens */
+.md > :first-child { margin-top: 0; }
+.md p, .md blockquote, .md ul, .md ol, .md dl, .md table, .md pre, .md details { margin: 0 0 16px; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 24px 0 16px; font-weight: 600; line-height: 1.25; }
+.md h1 { font-size: 2em; padding-bottom: .3em; border-bottom: 1px solid #2A2D35; }
+.md h2 { font-size: 1.5em; padding-bottom: .3em; border-bottom: 1px solid #2A2D35; }
+.md h3 { font-size: 1.25em; } .md h4 { font-size: 1em; } .md h5 { font-size: .875em; } .md h6 { font-size: .85em; color: var(--muted); }
+.md a { color: #4493F8; text-decoration: none; cursor: pointer; } .md a:hover { text-decoration: underline; }
+.md img { max-width: 100%; box-sizing: content-box; }
+.md a img, .md p img { vertical-align: middle; }
+.md [align="center"] { text-align: center; } .md [align="right"] { text-align: right; }
+.md img[align="right"] { float: right; margin-left: 16px; } .md img[align="left"] { float: left; margin-right: 16px; }
+.md ul, .md ol { padding-left: 2em; } .md li + li { margin-top: .25em; } .md li > ul, .md li > ol { margin: .25em 0 0; }
+.md ul.contains-task-list { list-style: none; padding-left: 1.2em; } .md .task-list-item input { margin: 0 .4em 0 -1.2em; vertical-align: middle; }
+.md blockquote { padding: 0 1em; color: var(--muted); border-left: .25em solid #3A3D46; }
+.md hr { height: .25em; margin: 24px 0; padding: 0; border: 0; background: #2A2D35; }
+.md code, .md kbd, .md samp { font-family: var(--mono); font-size: 85%; }
+.md code { padding: .2em .4em; background: rgba(110, 118, 129, .4); border-radius: 6px; }
+.md pre { padding: 16px; background: var(--term); border: 1px solid #24262D; border-radius: 6px; overflow-x: auto; line-height: 1.45; }
+.md pre code { padding: 0; background: none; font-size: 85%; white-space: pre; }
+.md kbd { padding: 3px 5px; border: 1px solid #3A3D46; border-bottom-width: 2px; border-radius: 6px; background: var(--surface); }
+.md table { display: block; width: max-content; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.md th, .md td { padding: 6px 13px; border: 1px solid #3A3D46; } .md th { font-weight: 600; }
+.md tr:nth-child(2n) { background: rgba(255, 255, 255, .03); }
+.md details summary { cursor: pointer; }
+.md .footnotes { font-size: 12px; color: var(--muted); border-top: 1px solid #2A2D35; padding-top: 8px; }
 
 @media (max-width: 900px) {
   main { padding: 20px; }

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Chat, Project, ProjectDocs, Root } from '../shared/types'
+import type { Chat, Project, Root } from '../shared/types'
 import { BackButton, ChatView } from './ChatView'
 import { Browser, type OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
 import { Chevron, GitPanel, useGit } from './GitPanel'
-import { Preview } from './Preview'
-import { clock, go, isNeeds, sameProject, statusLabel, useNow, vtName, when } from './util'
+import { GhMarkdown, Preview } from './Preview'
+import { clock, go, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
 
 const api = window.agentControl
 const NO_CLAUDE = "claude isn't on your PATH. Install Claude Code, then come back to this window."
@@ -30,11 +30,10 @@ interface Props {
   onNewChat(root: string, repo: string, name?: string): Promise<boolean>
 }
 
-function Sessions({ root, repo, chat, chats, docs, blockedReason, onOpenChat, onNewChat, onNew }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'onOpenChat' | 'onNewChat'> & { docs: ProjectDocs | null; blockedReason: string | null; onNew(): void }) {
+function Sessions({ root, repo, chat, chats, blockedReason, onOpenChat, onNewChat, onNew }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'onOpenChat' | 'onNewChat'> & { blockedReason: string | null; onNew(): void }) {
   const now = useNow()
   const [text, setText] = useState('')
   const mine = chats.filter((c) => sameProject(c, root, repo))
-  const showDocs = chat && docs && (docs.next || docs.decisions.length > 0)
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault()
@@ -69,33 +68,28 @@ function Sessions({ root, repo, chat, chats, docs, blockedReason, onOpenChat, on
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} />
         <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason} title={blockedReason ?? undefined}>New chat</button>
       </form>
-      {showDocs && (
-        <section className="stands">
-          <h2>Where the project stands</h2>
-          {docs.next && <p className="next"><span className="muted">Next, from CLAUDE.md:</span><br />{docs.next}</p>}
-          {docs.decisions.map((d, i) => <p className="dec" key={i}>{d.text}</p>)}
-        </section>
-      )}
     </aside>
   )
 }
 
 export function Workspace(p: Props) {
   const { root, repo, chat } = p
-  const [docs, setDocs] = useState<ProjectDocs | null>(null)
+  const [readme, setReadme] = useState<{ path: string; text: string } | null | undefined>(undefined) // undefined = loading, null = none
   const [preview, setPreview] = useState<string | null>(p.initialPreview ?? null)
   const [tab, setTab] = useState<'main' | 'browser'>('main')
   const [filesOpen, setFilesOpen] = useState(false)
   const [openUrl, setOpenUrl] = useState<OpenUrl | null>(null)
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
+  const openFile = (f: string) => go(() => setPreview(f), null)
   const openInBrowser = (url: string) => { setPreview(null); setTab('browser'); setOpenUrl((o) => ({ url, n: (o?.n ?? 0) + 1 })) }
   useEffect(() => { if (p.browserUrl) openInBrowser(p.browserUrl.url) }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refetch whenever the project list refreshes (mount + window focus).
   useEffect(() => {
     let live = true
-    api.getProjectDocs(root, repo).then((d) => live && setDocs(d)).catch(() => live && setDocs(null))
+    const text = (f: string) => api.readFile(root, repo, f).then((r) => r.state === 'text' ? { path: f, text: r.text } : null, () => null)
+    text('README.md').then((t) => t ?? text('CLAUDE.md')).then((t) => live && setReadme(t))
     return () => { live = false }
   }, [root, repo, p.projects])
 
@@ -111,7 +105,6 @@ export function Workspace(p: Props) {
   })
 
   const blockedReason = p.noClaude ? NO_CLAUDE : !p.project ? 'That repo is gone' : null
-  const hasDocs = docs && (docs.description || docs.next || docs.decisions.length > 0)
 
   return (
     <div className="ws">
@@ -121,10 +114,10 @@ export function Workspace(p: Props) {
           {/* hidden, not unmounted, so expanded folders survive a collapse */}
           <div hidden={!filesOpen}>
             {!p.rootInfo ? <p className="muted small">This project's root was removed.</p>
-              : <FileTree root={root} repo={repo} selected={preview} gitStatus={gitStatus} onOpenFile={(f) => go(() => setPreview(f), null)} />}
+              : <FileTree root={root} repo={repo} selected={preview} gitStatus={gitStatus} onOpenFile={openFile} />}
           </div>
         </div></div>
-        {p.rootInfo && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenFile={(f) => go(() => setPreview(f), null)} />}
+        {p.rootInfo && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenFile={openFile} />}
       </div>
 
       <div className="pane centre">
@@ -133,7 +126,7 @@ export function Workspace(p: Props) {
             <button key={id} role="tab" aria-selected={tab === id} className="ctab" onClick={() => setTab(id)}>{label}</button>
           ))}
         </div>
-        {preview && <Preview root={root} repo={repo} path={preview} onClose={closePreview} onOpenInBrowser={openInBrowser} />}
+        {preview && <Preview root={root} repo={repo} path={preview} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
         <div hidden={tab !== 'browser' || !!preview} className="centre-body"><Browser open={openUrl} /></div>
         <div hidden={tab !== 'main' || !!preview} className="centre-body">
           {chat ? (
@@ -146,19 +139,14 @@ export function Workspace(p: Props) {
                 <h1 id="project-h1" tabIndex={-1}>{repo}</h1>
                 <span className="pills"><span className="pill">{p.rootInfo?.display ?? 'root removed'}</span></span>
               </div>
-              {!hasDocs ? <p className="muted note">No CLAUDE.md or decisions yet.</p> : (
-                <div className="projdocs">
-                  {docs.description && <p className="desc">{docs.description}</p>}
-                  {docs.next && <p className="next"><span className="muted">Next, from CLAUDE.md:</span><br />{docs.next}</p>}
-                  {docs.decisions.map((d, i) => <p className="dec" key={i}>{d.text}<span className="mono faint small"> {i === 0 ? when(d) : ''}</span></p>)}
-                </div>
-              )}
+              {readme === undefined ? null : readme === null ? <p className="muted note">No README.md or CLAUDE.md in this project.</p>
+                : <GhMarkdown root={root} repo={repo} path={readme.path} text={readme.text} onOpenUrl={openInBrowser} onOpenFile={openFile} />}
             </div>
           )}
         </div>
       </div>
 
-      <Sessions root={root} repo={repo} chat={chat} chats={p.chats} docs={docs} blockedReason={blockedReason}
+      <Sessions root={root} repo={repo} chat={chat} chats={p.chats} blockedReason={blockedReason}
         onOpenChat={p.onOpenChat} onNewChat={p.onNewChat} onNew={() => setPreview(null)} />
     </div>
   )
