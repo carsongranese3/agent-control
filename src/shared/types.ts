@@ -142,6 +142,8 @@ export interface AgentControlApi {
   setViewedChat(chatId: string | null): void
   onChatsChanged(cb: (chats: Chat[]) => void): Unsubscribe
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
+  openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's login shell (reused while alive); its id works with the pty* calls
+  onTerminalExited(cb: (id: string) => void): Unsubscribe
   ptyScrollback(chatId: string): Promise<{ data: string; end: number }>
   ptyWrite(chatId: string, data: string): void
   ptyResize(chatId: string, cols: number, rows: number): void

@@ -66,6 +66,7 @@ test('Claude chat lifecycle: rail item, board, Esc/Back to Claude view, End chat
   await row.click()
   await sessions(h).getByRole('button', { name: 'Open cc' }).click()
   await h.page.getByRole('button', { name: /^Claude/ }).first().click()
+  await expect(h.page.locator('#project-h1')).toBeFocused()
   await expect(h.page.locator('#project-h1')).toHaveText('Claude')
   await h.page.keyboard.press('Escape')
   await expect(h.page.locator('#board-h1')).toBeVisible()

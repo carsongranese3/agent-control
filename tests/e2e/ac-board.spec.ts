@@ -85,7 +85,7 @@ test('AC16 normal motion: startViewTransition is used and card/header share card
   expect(await vtName('article.card')).toBe(`card-${c.id}`)
   await open('vt test').click()
   await expect(h.page.locator('#chat-h1')).toBeFocused()
-  expect(await vtName('.headcard')).toBe(`card-${c.id}`)
+  expect(await vtName('.headcard:has(#chat-h1)')).toBe(`card-${c.id}`)
   expect(await h.page.evaluate(() => (window as unknown as { __vt: number }).__vt)).toBe(1)
   await back().click()
   await expect(h.page.locator('#board-h1')).toBeFocused()

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Chat, Project, Root } from '../shared/types'
 import { BackButton, ChatView } from './ChatView'
+import { Terminal } from './Terminal'
 import { Browser, type OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
 import { Chevron, GitPanel, useGit } from './GitPanel'
@@ -8,6 +9,8 @@ import { GhMarkdown, Preview } from './Preview'
 import { clock, go, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
 
 const api = window.agentControl
+type CentreTab = 'project' | 'chats' | 'terminal' | 'browser'
+const TABS: Array<[CentreTab, string]> = [['project', 'Project'], ['chats', 'Chats'], ['terminal', 'Terminal'], ['browser', 'Browser']]
 const NO_CLAUDE = "claude isn't on your PATH. Install Claude Code, then come back to this window."
 
 interface Props {
@@ -76,7 +79,20 @@ export function Workspace(p: Props) {
   const { root, repo, chat } = p
   const [readme, setReadme] = useState<{ path: string; text: string } | null | undefined>(undefined) // undefined = loading, null = none
   const [preview, setPreview] = useState<string | null>(p.initialPreview ?? null)
-  const [tab, setTab] = useState<'main' | 'browser'>('main')
+  const [tab, setTab] = useState<CentreTab>(chat ? 'chats' : 'project')
+  // Opening a chat shows the Chats tab; leaving it (Back, ended) falls back to Project. Set during render so focus lands right.
+  const [shown, setShown] = useState(chat?.id)
+  if (shown !== chat?.id) { setShown(chat?.id); setTab((t) => (chat ? 'chats' : t === 'chats' ? 'project' : t)) }
+  const mine = p.chats.filter((c) => sameProject(c, root, repo))
+  const [term, setTerm] = useState<{ id: string } | { error: string } | 'exited' | null>(null)
+  useEffect(() => {
+    if (tab !== 'terminal' || term) return
+    let live = true
+    api.openTerminal(root, repo).then((r) => live && setTerm(r.ok ? r.value : { error: r.error.message }), () => live && setTerm({ error: "Couldn't start a shell." }))
+    return () => { live = false }
+  }, [tab, term, root, repo])
+  const termId = term && typeof term === 'object' && 'id' in term ? term.id : null
+  useEffect(() => api.onTerminalExited((id) => { if (id === termId) setTerm('exited') }), [termId])
   const [filesOpen, setFilesOpen] = useState(false)
   const [openUrl, setOpenUrl] = useState<OpenUrl | null>(null)
   const { git, refresh } = useGit(root, repo)
@@ -122,27 +138,34 @@ export function Workspace(p: Props) {
 
       <div className="pane centre">
         <div role="tablist" aria-label="Centre view" className="ctabs">
-          {([['main', chat ? chat.title : 'Project'], ['browser', 'Browser']] as const).map(([id, label]) => (
-            <button key={id} role="tab" aria-selected={tab === id} className="ctab" onClick={() => setTab(id)}>{label}</button>
+          {TABS.filter(([id]) => id !== 'chats' || chat || mine.length > 0).map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={tab === id} className="ctab"
+              onClick={() => { setPreview(null); if (id === 'chats' && !chat) p.onOpenChat(mine[mine.length - 1].id); else setTab(id) }}>{label}</button>
           ))}
         </div>
         {preview && <Preview root={root} repo={repo} path={preview} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
         <div hidden={tab !== 'browser' || !!preview} className="centre-body"><Browser open={openUrl} /></div>
-        <div hidden={tab !== 'main' || !!preview} className="centre-body">
-          {chat ? (
+        <div hidden={tab !== 'terminal' || !!preview} className="centre-body">
+          {termId ? <Terminal key={termId} chatId={termId} readOnly={false} autoFocus label={`Terminal in ${repo}`} onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
+            : term === 'exited' ? <p className="muted note">The shell exited. <button className="btn ghost" onClick={() => setTerm(null)}>New terminal</button></p>
+            : term && typeof term === 'object' && 'error' in term ? <p className="muted note">{term.error}</p> : null}
+        </div>
+        <div hidden={tab !== 'chats' || !!preview} className="centre-body">
+          {chat && (
             <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd}
               onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
-          ) : (
-            <div className="chatview">
-              <div className="toprow"><BackButton label={p.backLabel} onClick={p.onBack} /></div>
-              <div className="card headcard" style={{ viewTransitionName: p.vt ?? vtName('proj', `${root}-${repo}`) }}>
-                <h1 id="project-h1" tabIndex={-1}>{repo}</h1>
-                <span className="pills"><span className="pill">{p.rootInfo?.display ?? 'root removed'}</span></span>
-              </div>
-              {readme === undefined ? null : readme === null ? <p className="muted note">No README.md or CLAUDE.md in this project.</p>
-                : <GhMarkdown root={root} repo={repo} path={readme.path} text={readme.text} onOpenUrl={openInBrowser} onOpenFile={openFile} />}
-            </div>
           )}
+        </div>
+        <div hidden={tab !== 'project' || !!preview} className="centre-body">
+          <div className="chatview">
+            <div className="toprow"><BackButton label={p.backLabel} onClick={p.onBack} /></div>
+            <div className="card headcard" style={{ viewTransitionName: chat ? undefined : p.vt ?? vtName('proj', `${root}-${repo}`) }}>
+              <h1 id="project-h1" tabIndex={-1}>{repo}</h1>
+              <span className="pills"><span className="pill">{p.rootInfo?.display ?? 'root removed'}</span></span>
+            </div>
+            {readme === undefined ? null : readme === null ? <p className="muted note">No README.md or CLAUDE.md in this project.</p>
+              : <GhMarkdown root={root} repo={repo} path={readme.path} text={readme.text} onOpenUrl={openInBrowser} onOpenFile={openFile} />}
+          </div>
         </div>
       </div>
 

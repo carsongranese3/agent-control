@@ -6,7 +6,7 @@ import '@xterm/xterm/css/xterm.css'
 
 const api = window.agentControl
 
-export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl }: { chatId: string; readOnly: boolean; autoFocus: boolean; onOpenUrl(url: string): void }) {
+export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, label = 'Embedded claude terminal' }: { chatId: string; readOnly: boolean; autoFocus: boolean; onOpenUrl(url: string): void; label?: string }) {
   const host = useRef<HTMLDivElement>(null)
   const openUrl = useRef(onOpenUrl) // a ref, so a new callback doesn't rebuild the terminal
   openUrl.current = onOpenUrl
@@ -54,7 +54,8 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl }: { chatId: s
     // ⌘Esc is the keyboard-trap exit (WCAG 2.1.2); never reaches the pty.
     term.attachCustomKeyEventHandler((e) => {
       if (e.type === 'keydown' && e.metaKey && e.key === 'Escape') {
-        document.getElementById('chat-h1')?.focus()
+        const h1 = document.getElementById('chat-h1') // hidden while the project Terminal tab is showing
+        ;(h1?.offsetParent ? h1 : document.querySelector<HTMLElement>('.ctab[aria-selected="true"]'))?.focus()
         return false
       }
       return true
@@ -76,7 +77,7 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl }: { chatId: s
 
   return (
     <div className="termwrap">
-      <div className="term" role="group" aria-label="Embedded claude terminal"><div className="term-host" ref={host} /></div>
+      <div className="term" role="group" aria-label={label}><div className="term-host" ref={host} /></div>
       {!readOnly && <p className="term-hint">⌘Esc to leave the terminal</p>}
     </div>
   )

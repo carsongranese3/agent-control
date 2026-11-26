@@ -62,6 +62,7 @@ const T = {
   folderDialog: { answer: null as string | null, shown: 0 },
   github: { desktopInstalled: true, opened: [] as string[] },
   chatPids: () => chats.pids(),
+  shellPids: () => shells.pids(),
   trayShow: () => showWindow(),
   requestQuit: () => app.quit()
 }
@@ -115,6 +116,37 @@ const chats: ChatManager = new ChatManager({
     if (viewedChat === chatId) viewedChat = null
   }
 })
+
+// Project terminals (api.md §2 Terminal): one login shell per project, cd'd into it, alive until it exits or the app quits.
+// Same pty plumbing as chats, but never on the board, no status, no notifications.
+const shellFor = new Map<string, string>() // `${root}/${repo}` -> shell id
+const shells: ChatManager = new ChatManager({
+  onChange() {},
+  onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
+  onNeedsYou(c) { shells.end(c.id) }, // a non-zero exit: drop it like a clean one
+  onRemoved(id) {
+    for (const [k, v] of shellFor) if (v === id) shellFor.delete(k)
+    win?.webContents.send('terminal:exited', id)
+  }
+})
+const pty = (id: string) => (shells.get(id) ? shells : chats)
+
+function openTerminal(root: unknown, repo: unknown): Result<{ id: string }> {
+  const r = resolveIn(root, repo)
+  if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
+  const key = `${root}/${repo}`
+  const have = shellFor.get(key)
+  if (have && shells.get(have)) return { ok: true, value: { id: have } }
+  const id = randomUUID()
+  const now = Date.now()
+  const shell = (TEST && process.env.AGENT_CONTROL_TERMINAL_SHELL) || loginEnv.SHELL || '/bin/zsh'
+  try {
+    shells.start({ chat: { id, root: root as string, repo: repo as string, title: 'Terminal', startedAt: now, statusSince: now, status: 'working' },
+      file: shell, args: ['-l'], cwd: r.path, env: { ...loginEnv, TERM: 'xterm-256color' } })
+  } catch (e) { return err('SPAWN_FAILED', String((e as Error).message)) }
+  shellFor.set(key, id)
+  return { ok: true, value: { id } }
+}
 
 function appState(): AppState { return { roots: store ? store.list() : [], entries: store ? entryRoots() : [], claudeFound, status } }
 let lastState = ''
@@ -224,31 +256,60 @@ function createWindow(hidden: boolean) {
     for (const k of Object.keys(prefs)) delete (prefs as Record<string, unknown>)[k]
     delete (prefs as { preloadURL?: string }).preloadURL
     Object.assign(prefs, { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: BROWSER_PARTITION })
-    delete (params as Record<string, unknown>).allowpopups
+    // Popups are allowed at the Chromium level so window.open reaches the guest's handler below, which decides.
+    ;(params as Record<string, unknown>).allowpopups = true
     if (params.src !== 'about:blank' && !WEB_OK.has(urlProto(params.src))) e.preventDefault()
   })
   win.webContents.on('did-attach-webview', (_e, guest) => {
     // Esc typed inside the page never reaches the renderer; forward it so it can leave full screen (the page still gets it).
     guest.on('before-input-event', (_ev, i) => { if (i.type === 'keyDown' && i.key === 'Escape') win?.webContents.send('browser:escape') })
-    guest.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('http:') || url.startsWith('https:')) void guest.loadURL(url)
-      return { action: 'deny' }
-    })
-    // agent-file: only from a page that is already agent-file: (a file can't send you there); http(s) from anywhere.
-    const gate = (e: { preventDefault(): void; url?: string }, url?: string) => {
-      const p = urlProto(e.url ?? url ?? '')
-      if (p === 'http:' || p === 'https:' || (p === 'agent-file:' && urlProto(guest.getURL()) === 'agent-file:')) return
-      e.preventDefault()
-    }
-    guest.on('will-navigate', gate)
-    guest.on('will-redirect', gate)
-    guest.on('will-frame-navigate', gate)
+    lockDown(guest, true)
   })
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win?.hide() } })
   win.on('closed', () => (win = null))
   if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
+
+// api.md §8: rules for the Browser guest and for the sign-in sheets it opens.
+// A real popup (window.open with features: "Sign in with Google" and the like) becomes a sheet on the app window, so it keeps
+// its `opener` (OAuth hands the result back through it) and never leaves the app. Links with target=_blank load in place.
+// Sheets get the guest's hardened prefs and partition, http(s) only, no agent-file:, and nest no further.
+function lockDown(wc: Electron.WebContents, isGuest: boolean) {
+  wc.setWindowOpenHandler(({ url, disposition }) => {
+    const web = url.startsWith('http:') || url.startsWith('https:')
+    if (web && isGuest && disposition === 'new-window' && win) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          parent: win, modal: true, width: 520, height: 680, show: true, backgroundColor: '#FFFFFF',
+          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: BROWSER_PARTITION, webviewTag: false }
+        }
+      }
+    }
+    if (web) void wc.loadURL(url)
+    return { action: 'deny' }
+  })
+  if (isGuest) wc.on('did-create-window', (sheet) => {
+    lockDown(sheet.webContents, false)
+    sheet.webContents.on('before-input-event', (_ev, i) => { if (i.type === 'keyDown' && i.key === 'Escape') sheet.close() })
+  })
+  // agent-file: only from a page that is already agent-file: (a file can't send you there); http(s) from anywhere.
+  const gate = (e: { preventDefault(): void; url?: string }, url?: string) => {
+    const p = urlProto(e.url ?? url ?? '')
+    if (p === 'http:' || p === 'https:' || (p === 'agent-file:' && urlProto(wc.getURL()) === 'agent-file:')) return
+    e.preventDefault()
+  }
+  wc.on('will-navigate', gate)
+  wc.on('will-redirect', gate)
+  // Subframes: pages build them from about:srcdoc, blob: and data: (artifact viewers, editors, embeds); Chromium's own
+  // rules confine those. Only agent-file: stays gated, so a web page can't frame the user's files.
+  wc.on('will-frame-navigate', (e) => {
+    if (e.isMainFrame) return gate(e)
+    if (urlProto(e.url) === 'agent-file:' && urlProto(wc.getURL()) !== 'agent-file:') e.preventDefault()
+  })
+}
+
 
 const getOpenAtLogin = () => (TEST ? testLoginFlag : app.getLoginItemSettings().openAtLogin)
 function setOpenAtLogin(v: boolean) {
@@ -274,16 +335,16 @@ app.on('before-quit', (e) => {
   if (quitting) return
   const n = chats.openCount()
   const m = gh.cloningCount()
-  if (n === 0 && m === 0) { quitting = true; return }
+  if (n === 0 && m === 0) { quitting = true; shells.killAll(); return }
   e.preventDefault()
   const nc = `${n} ${n === 1 ? 'chat' : 'chats'}`
   const mc = `${m} ${m === 1 ? 'clone' : 'clones'}`
   const message = m === 0 ? `Quit and end ${nc}?` : n === 0 ? `Quit and cancel ${mc}?` : `Quit, end ${nc} and cancel ${mc}?`
-  const finish = (quit: boolean) => { if (quit) { quitting = true; chats.killAll(); void gh.cancelAll().then(() => app.quit()) } }
+  const finish = (quit: boolean) => { if (quit) { quitting = true; chats.killAll(); shells.killAll(); void gh.cancelAll().then(() => app.quit()) } }
   if (TEST) { T.quitDialog.shown.push(message); finish(T.quitDialog.answer === 'quit'); return }
   dialog.showMessageBox({ type: 'question', message, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 }).then((r) => finish(r.response === 0))
 })
-app.on('will-quit', () => { chats.killAll(); void gh.cancelAll(true) })
+app.on('will-quit', () => { chats.killAll(); shells.killAll(); void gh.cancelAll(true) })
 app.on('activate', showWindow)
 
 // ---- IPC (sender must be our own window)
@@ -393,9 +454,10 @@ function registerIpc() {
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
   listen('chats:setViewed', (id) => { viewedChat = isUuid(id) ? id : null })
-  handle('pty:scrollback', { data: '', end: 0 }, (id) => (isUuid(id) ? chats.scrollback(id) : { data: '', end: 0 }))
-  listen('pty:write', (id, data) => { if (isUuid(id) && typeof data === 'string') chats.write(id, data) })
-  listen('pty:resize', (id, c, r) => { if (isUuid(id)) chats.resize(id, c, r) })
+  handle('terminal:open', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo) => openTerminal(root, repo))
+  handle('pty:scrollback', { data: '', end: 0 }, (id) => (isUuid(id) ? pty(id).scrollback(id) : { data: '', end: 0 }))
+  listen('pty:write', (id, data) => { if (isUuid(id) && typeof data === 'string') pty(id).write(id, data) })
+  listen('pty:resize', (id, c, r) => { if (isUuid(id)) pty(id).resize(id, c, r) })
   handle('github:list', { state: 'error', message: 'Invalid sender' }, () => gh.list())
   handle('github:clone', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => gh.clone(id))
   handle('app:state', appState(), () => appState())

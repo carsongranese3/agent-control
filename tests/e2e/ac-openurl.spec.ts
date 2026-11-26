@@ -23,7 +23,7 @@ test('chat links open in the Browser tab: `open <url>` from the chat, a clicked 
   h = await launchWith()
   const p = h.page
   await newChatIn(h, 'alpha', undefined, 'c1')
-  await expect(p.getByRole('tab', { name: 'c1' })).toBeVisible()
+  await expect(p.getByRole('tab', { name: 'Chats' })).toBeVisible()
   const id = (await api.chats(h))[0].id
   const browserTab = p.getByRole('tab', { name: 'Browser' })
 
@@ -33,7 +33,7 @@ test('chat links open in the Browser tab: `open <url>` from the chat, a clicked 
   await expect.poll(guestTitle, { timeout: 10000 }).toBe('page/one')
 
   // 2. Clicking a URL printed in the terminal opens it there too.
-  await p.getByRole('tab', { name: 'c1' }).click()
+  await p.getByRole('tab', { name: 'Chats' }).click()
   await api.write(h, id, `${base}/two\n`) // the tty echoes the line: a row that is just the URL
   const row = p.locator('.xterm-rows > div').filter({ hasText: new RegExp(`^${base.replace(/\./g, '\\.')}/two\\s*$`) }).first()
   const bb = (await row.boundingBox())!
@@ -44,7 +44,7 @@ test('chat links open in the Browser tab: `open <url>` from the chat, a clicked 
   await expect.poll(guestTitle).toBe('page/two')
 
   // 3. Opened while you're on the board: the card says Page waiting; opening the chat shows it.
-  await p.getByRole('tab', { name: 'c1' }).click()
+  await p.getByRole('tab', { name: 'Chats' }).click()
   await api.write(h, id, `:open ${base}/three 1500\n`)
   await p.locator('#chat-h1').focus()
   await p.keyboard.press('Escape') // chat -> project

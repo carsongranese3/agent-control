@@ -204,6 +204,11 @@ export interface AgentControlApi {
 - `ptyWrite(chatId, data)`: fire-and-forget. `data` goes to the pty **unmodified** (keystrokes, paste, Esc and Ctrl sequences). Ignored for exited or unknown chats. The renderer sets the terminal read-only for exited chats.
 - `ptyResize(chatId, cols, rows)`: integers 1..1000, otherwise ignored. The pty starts at 120x32 and the renderer resizes after mount.
 
+### Project terminal (2026-11-25)
+- `openTerminal(root, repo)`: `Result<{ id }>`. Main validates the project like `startChat` (§5) and returns that project's live shell, or spawns one: the user's login shell (`$SHELL` from the captured env, else `/bin/zsh`) with args `['-l']`, `cwd` = the resolved repo path, env = the captured login env + `TERM=xterm-256color` (no chat id, socket or `open` shim). One shell per project, kept until it exits or the app quits; never on the board, no status or notifications.
+- The id is a UUID and works with `ptyScrollback` / `ptyWrite` / `ptyResize` / `onPtyData` exactly like a chat id (main routes by id).
+- `onTerminalExited(cb)`: `cb(id)` when a shell exits (any code). The renderer then offers **New terminal**, which calls `openTerminal` again.
+
 ### App state
 - `getAppState()` returns the cached state. `onAppStateChanged` fires when `claudeFound` or `status` changes (`status` changes only for the "Unsupported install path" or socket-down reasons). `refresh()` is what rechecks `claude`.
 - `getOpenAtLogin()` reads `app.getLoginItemSettings().openAtLogin`. `setOpenAtLogin(v)` calls `app.setLoginItemSettings({ openAtLogin: v })` and returns the re-read value. The tray checkbox uses the same code in main.
@@ -225,6 +230,7 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `gitStatus` / `gitCommit` / `gitPush` | `git:status` / `git:commit` / `git:push` | invoke |
 | `startChat` / `endChat` / `dismissChat` / `listChats` | `chats:start` / `chats:end` / `chats:dismiss` / `chats:list` | invoke |
 | `setViewedChat` | `chats:setViewed` | send |
+| `openTerminal` | `terminal:open` | invoke |
 | `ptyScrollback` | `pty:scrollback` | invoke |
 | `ptyWrite` / `ptyResize` | `pty:write` / `pty:resize` | send |
 | `getAppState` / `getOpenAtLogin` / `setOpenAtLogin` | `app:state` / `app:getOpenAtLogin` / `app:setOpenAtLogin` | invoke |
@@ -233,6 +239,7 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `onOpenChat` | `chats:open` | main -> renderer, payload `string \| null` |
 | `onPtyData` | `pty:data` | main -> renderer, payload `{ chatId, data, end }` |
 | `onAppStateChanged` | `app:stateChanged` | main -> renderer, payload `AppState` |
+| `onTerminalExited` | `terminal:exited` | main -> renderer, payload `string` (shell id) |
 
 Handlers must validate the sender (the app's own window `webContents` only).
 
@@ -274,6 +281,7 @@ Environment overrides read by main (ignored unless `NODE_ENV=test`, except where
 |---|---|
 | `AGENT_CONTROL_CLAUDE_DIR` | the Claude entry's folder instead of `~/.claude`; `tests/e2e/helpers.ts` always sets it to a temp path that exists only if a test creates it |
 | `AGENT_CONTROL_REPOS_ROOT` | default root instead of `~/dev/GitHub` (its `Root.display` still shows `~` form when under home, else the absolute path) |
+| `AGENT_CONTROL_TERMINAL_SHELL` | the project Terminal's shell (e2e: `/bin/sh`), so tests never run the user's shell profile. |
 | `AGENT_CONTROL_SHELL_ENV=inherit` | skip the login-shell capture, use `process.env` (so the test PATH with the stub `claude` is used). `claude` is looked up on the cached PATH on every `refresh()`. |
 | `AGENT_CONTROL_FORCE_SOCKET_FAIL=1` | the socket bind fails on both the data-dir path and the tmp fallback (AC27) |
 | `AGENT_CONTROL_GH` | absolute path of the `gh` to run (the stub `tests/fixtures/gh-bin/gh`). Under `NODE_ENV=test` main uses only this and never looks `gh` up on PATH; unset or empty = `gh_missing`. Stub env (`GH_STUB_*`) is spec `specs/github.md` §9, plus `GH_STUB_MODE_FILE` (optional: a file whose contents override `GH_STUB_MODE`, so a test can change the mode after launch) |
@@ -289,6 +297,7 @@ interface AgentControlTest {
   quitDialog: { answer: 'quit' | 'cancel'; shown: string[] }  // `shown` = message texts, default answer 'cancel'
   folderDialog: { answer: string | null; shown: number }  // v2: addRoot's dialog; answer = absolute path "picked" (null = cancel, the default); `shown` counts opens
   chatPids(): Record<string, number>                 // chatId -> pty pid (AC24, AC30, AC32)
+  shellPids(): Record<string, number>                // project Terminal shells: id -> pty pid
   trayShow(): void                                   // same as a tray left-click
   requestQuit(): void                                // same as Cmd+Q
 }
@@ -382,7 +391,7 @@ Then it runs `gh repo clone <nameWithOwner> <absolute target>` (args array, `det
 
 **Browser webview**: the main `BrowserWindow` has `webviewTag: true`; the renderer uses `<webview src partition="persist:browser">` with no preload.
 - `will-attach-webview` deletes every `webPreferences` key and sets only `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `partition:'persist:browser'`; removes `allowpopups`; and cancels the attach unless `params.src` is `about:blank` or `http:`/`https:`/`agent-file:`.
-- Each guest: `window.open` of an http(s) URL loads in the same guest and is denied as a window; every other scheme is denied. `will-navigate`, `will-redirect` and `will-frame-navigate` allow `http:`/`https:`, and `agent-file:` only when the guest's current URL is already `agent-file:`.
+- Each guest: a real popup (`window.open` with disposition `new-window`, i.e. with features, as sign-in buttons do) of an http(s) URL opens as a **modal sheet on the app window** (`parent: win, modal: true`, 520x680), keeping `opener` so OAuth can hand its result back; it has the guest's hardened prefs and partition, the same navigation rules, Esc closes it, and its own `window.open` loads in place. Other http(s) `window.open`/`target=_blank` load in the same guest; every other scheme is denied. The guest gets `allowpopups` from main (2026-11-25) so these reach the handler. `will-navigate`, `will-redirect` and main-frame `will-frame-navigate` allow `http:`/`https:`, and `agent-file:` only when the guest's current URL is already `agent-file:`. Subframes may load any scheme Chromium allows (`about:srcdoc`, `blob:`, `data:`, used by artifact viewers and editors) except `agent-file:` from a non-`agent-file:` page (2026-11-25; gating them left such pages white).
 - The `persist:browser` session denies every permission request and check, and cancels every download.
 - `agent-file:` is registered privileged (standard, secure, fetch) before ready and handled **only** on `session.fromPartition('persist:browser')`, never the default session, so the app's own renderer cannot load it. The handler serves a confined regular file via `net.fetch(file://)` with `Content-Security-Policy: connect-src 'self'`, `Cross-Origin-Resource-Policy: same-origin` and `X-Content-Type-Options: nosniff`; anything else is 404.
 - The main window's own `will-navigate` and `setWindowOpenHandler` deny are unchanged.

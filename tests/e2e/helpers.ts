@@ -40,6 +40,7 @@ export async function launchWith(o: LaunchOpts = {}): Promise<Harness> {
       AGENT_CONTROL_REPOS_ROOT: f.reposRoot,
       AGENT_CONTROL_CLAUDE_DIR: join(f.tmp, 'claude-home'), // absent unless a test creates it; never the real ~/.claude
       AGENT_CONTROL_SHELL_ENV: 'inherit',
+      AGENT_CONTROL_TERMINAL_SHELL: '/bin/sh', // the project Terminal tab; never the user's shell profile
       STUB_LOG: f.log,
       AGENT_CONTROL_GH: join(ROOT, 'tests/fixtures/gh-bin/gh'),
       GH_STUB_LOG: join(f.tmp, 'gh.log'),

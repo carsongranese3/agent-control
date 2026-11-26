@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { alive, closeApp, expandPanel, launchWith, newChatIn, T, tab, type Harness } from './helpers'
@@ -199,7 +201,7 @@ test('Esc in commit box / URL box only blurs; Project/Browser tab switch keeps t
   })
   const p = h.page
   await newChatIn(h, 'alpha', undefined, 'my chat')
-  await expect(p.getByRole('tab', { name: 'my chat' })).toBeVisible()
+  await expect(p.getByRole('tab', { name: 'Chats' })).toBeVisible()
   const pids = await T(h).then((t) => Object.values(t.pids))
   expect(pids).toHaveLength(1)
   await p.getByRole('tab', { name: 'Browser' }).click()
@@ -207,12 +209,12 @@ test('Esc in commit box / URL box only blurs; Project/Browser tab switch keeps t
   await p.keyboard.press('Escape')
   await expect(p.getByRole('tab', { name: 'Browser' })).toBeVisible() // still in the chat view, not Back
   await expect(p.getByRole('textbox', { name: 'Address' })).not.toBeFocused()
-  await p.getByRole('tab', { name: 'my chat' }).click()
+  await p.getByRole('tab', { name: 'Chats' }).click()
   await expandPanel(h, 'Source control')
   const box = p.getByRole('textbox', { name: 'Commit message' })
   await box.focus(); await box.fill('x'); await p.keyboard.press('Escape')
   await expect(box).not.toBeFocused()
-  await expect(p.getByRole('tab', { name: 'my chat' })).toBeVisible()
+  await expect(p.getByRole('tab', { name: 'Chats' })).toBeVisible()
   expect(alive(pids[0])).toBe(true)
   await expect(p.locator('.xterm').first()).toBeVisible()
 })
@@ -286,4 +288,80 @@ test('browser full screen: button fills the window; Esc from the app or from ins
   await p.getByRole('button', { name: 'Full screen' }).click()
   await p.getByRole('button', { name: 'Exit full screen' }).click()
   await expect(p.getByRole('button', { name: 'Full screen' })).toBeVisible()
+})
+
+test('browser: blob:/data: subframes render (artifact viewers); a web page still cannot frame agent-file', async () => {
+  const frames = '<!doctype html><iframe srcdoc="<p>SRCDOC-OK</p>"></iframe><iframe id=b></iframe><iframe src="data:text/html,<p>DATA-OK</p>"></iframe>'
+    + "<script>document.getElementById('b').src = URL.createObjectURL(new Blob(['<p>BLOB-OK</p>'], { type: 'text/html' }))</script>"
+  h = await launchWith({ setup: (f) => { writeFileSync(join(f.reposRoot, 'alpha', 'page.html'), '<!doctype html><body>secret</body>') } })
+  let fileUrl = ''
+  const srv = createServer((q, r) => {
+    r.setHeader('content-type', 'text/html')
+    r.end(q.url === '/frames' ? frames : `<!doctype html><iframe src="${fileUrl}"></iframe>`)
+  })
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok))
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  const frameTexts = () => h.app.evaluate(async ({ webContents }) => {
+    const g = webContents.getAllWebContents().find((w) => w.getType() === 'webview')
+    // a frame that is still loading may never answer; give each a moment
+    const text = (f: Electron.WebFrameMain) => Promise.race([f.executeJavaScript('document.body ? document.body.innerText : ""').catch(() => ''), new Promise((r) => setTimeout(() => r(''), 500))])
+    return g ? Promise.all(g.mainFrame.frames.map(text)) : []
+  })
+  try {
+    const p = h.page
+    await tab(h, 'Projects')
+    await p.getByRole('button', { name: 'Open alpha', exact: true }).click()
+    await p.getByRole('tab', { name: 'Browser' }).click()
+    const addr = p.getByRole('textbox', { name: 'Address' })
+    await addr.fill(`${base}/frames`); await addr.press('Enter')
+    await expect.poll(() => guest(h), { timeout: 10000 }).toMatchObject({ url: `${base}/frames` })
+    await expect.poll(frameTexts, { timeout: 10000 }).toEqual(['SRCDOC-OK', 'BLOB-OK', 'DATA-OK'])
+    fileUrl = (await p.evaluate(() => window.agentControl.fileUrl('default', 'alpha', 'page.html')))!
+    await addr.fill(`${base}/framer`); await addr.press('Enter')
+    await expect.poll(() => guest(h), { timeout: 10000 }).toMatchObject({ url: `${base}/framer` })
+    await p.waitForTimeout(1000)
+    expect(await frameTexts()).not.toContain('secret')
+  } finally { srv.close() }
+})
+
+test('browser: a sign-in popup opens as a sheet on the app window, keeps its opener, and closes; target=_blank loads in place', async () => {
+  const pages: Record<string, string> = {
+    '/opener': `<!doctype html><title>waiting</title><a id=tab target=_blank href="/tabbed">tab</a>
+      <script>addEventListener('message', (e) => { document.title = e.data })</script>`,
+    '/popup': `<!doctype html><script>opener.postMessage('signed-in', '*'); setTimeout(() => close(), 300)</script>`,
+    '/stay': '<!doctype html><title>sheet</title>',
+    '/tabbed': '<!doctype html><title>tabbed</title>'
+  }
+  const srv = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url ?? ''] ?? '') })
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok))
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  const run = (js: string) => h.app.evaluate(({ webContents }, js) => webContents.getAllWebContents().find((w) => w.getType() === 'webview')!.executeJavaScript(js, true), js)
+  const windows = () => h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ url: w.webContents.getURL(), child: !!w.getParentWindow(), modal: w.isModal() })))
+  h = await launchWith()
+  try {
+    const p = h.page
+    await tab(h, 'Projects')
+    await p.getByRole('button', { name: 'Open alpha', exact: true }).click()
+    await p.getByRole('tab', { name: 'Browser' }).click()
+    const addr = p.getByRole('textbox', { name: 'Address' })
+    await addr.fill(`${base}/opener`); await addr.press('Enter')
+    await expect.poll(() => guest(h), { timeout: 10000 }).toMatchObject({ url: `${base}/opener` })
+    // OAuth-style popup: posts back to its opener, then closes itself
+    await run(`window.open('${base}/popup', 'signin', 'width=500,height=600'); 1`)
+    await expect.poll(() => guest(h), { timeout: 10000 }).toMatchObject({ title: 'signed-in', url: `${base}/opener` })
+    await expect.poll(async () => (await windows()).length, { timeout: 5000 }).toBe(1)
+    // a popup that stays is a modal sheet on the app window
+    await run(`window.open('${base}/stay', 'x', 'width=500,height=600'); 1`)
+    await expect.poll(async () => (await windows()).find((w) => w.url.endsWith('/stay')), { timeout: 10000 }).toMatchObject({ child: true, modal: true })
+    await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getParentWindow())?.close())
+    await expect.poll(async () => (await windows()).length, { timeout: 5000 }).toBe(1)
+    // non-web popups are refused
+    await run(`window.open('file:///etc/passwd', 'y', 'width=500,height=600'); 1`)
+    await p.waitForTimeout(500)
+    expect(await windows()).toHaveLength(1)
+    // target=_blank: same guest, no window
+    await run(`document.getElementById('tab').click(); 1`)
+    await expect.poll(() => guest(h), { timeout: 10000 }).toMatchObject({ title: 'tabbed' })
+    expect(await windows()).toHaveLength(1)
+  } finally { srv.close() }
 })
