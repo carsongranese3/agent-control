@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { discoverProjects, resolveRepo, validRepoName } from '../../src/main/repos'
+import { discoverProjects, resolveRepo, validRepoName, writeFile } from '../../src/main/repos'
 
 describe('validRepoName', () => {
   it.each(['', '.', '..', '.hidden', 'a/b', '../x', '/etc', 'a\\b', 'a\0b', 'x'.repeat(256), 5, null])('rejects %j', (n) => expect(validRepoName(n)).toBe(false))
@@ -147,4 +147,30 @@ describe('readFile images', () => {
     expect(readFile(d, 'b.svg')).toEqual({ state: 'image', mime: 'image/svg+xml', data: Buffer.from('<svg/>').toString('base64') })
   })
   it('over 10 MB stays binary', () => expect(readFile(d, 'big.png')).toEqual({ state: 'binary' }))
+})
+
+describe('writeFile', () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'ac-write-')))
+  const out = realpathSync(mkdtempSync(join(tmpdir(), 'ac-wout-')))
+  writeFileSync(join(d, 'a.md'), 'old')
+  writeFileSync(join(d, '.env'), 'S=1')
+  writeFileSync(join(d, 'p.png'), 'x')
+  writeFileSync(join(d, 'bin.dat'), Buffer.from([65, 0, 66]))
+  writeFileSync(join(out, 'x.txt'), 'outside')
+  symlinkSync(join(out, 'x.txt'), join(d, 'esc.txt'))
+  const bad = (rel: unknown, text: unknown = 'new') => expect(writeFile(d, rel, text).ok).toBe(false)
+  it('writes text over an existing file', () => {
+    expect(writeFile(d, 'a.md', 'new')).toEqual({ ok: true })
+    expect(readFileSync(join(d, 'a.md'), 'utf8')).toBe('new')
+  })
+  it('refuses hidden, traversal, escaping symlink, missing, image, binary', () => {
+    for (const r of ['.env', '../x', 'esc.txt', 'nope.txt', 'p.png', 'bin.dat']) bad(r)
+    expect(readFileSync(join(out, 'x.txt'), 'utf8')).toBe('outside')
+    expect(existsSync(join(d, 'nope.txt'))).toBe(false)
+  })
+  it('refuses non-string and over 1 MiB text', () => {
+    bad('a.md', 5)
+    bad('a.md', 'x'.repeat(1_048_577))
+    expect(writeFile(d, 'a.md', 'x'.repeat(1_048_576)).ok).toBe(true)
+  })
 })

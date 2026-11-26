@@ -10,7 +10,7 @@ import { readProjectDocs } from './docs'
 import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
 import { createGit } from './git'
 import { createGitHub } from './github'
-import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, type Resolved } from './repos'
+import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { startSocket } from './socket'
 import { isUuid, OPEN_URL } from './status'
@@ -430,6 +430,10 @@ function registerIpc() {
   })
   handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel)))
   handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel)))
+  handle('files:write', { ok: false, message: 'Invalid sender' }, (root, repo, rel, text) => {
+    const r = resolveIn(root, repo)
+    return r.ok ? writeFile(r.path, rel, text) : { ok: false, message: "Can't save: this project isn't available." }
+  })
   handle('files:url', null, (root, repo, rel) => {
     const r = resolveIn(root, repo)
     if (!r.ok || typeof rel !== 'string') return null

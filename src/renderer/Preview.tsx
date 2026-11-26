@@ -70,9 +70,21 @@ function RepoImg({ root, repo, dir, src, ...rest }: { root: string; repo: string
 
 export function Preview({ root, repo, path, onClose, onOpenInBrowser, onOpenFile }: { root: string; repo: string; path: string; onClose(): void; onOpenInBrowser(url: string): void; onOpenFile(path: string): void }) {
   const [file, setFile] = useState<FileContent | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState<string | null>(null) // null until the first edit; survives Preview <-> Edit
+  const [err, setErr] = useState<string | null>(null)
+  const canEdit = file?.state === 'text' && !file.truncated
+  const text = file?.state === 'text' ? draft ?? file.text : ''
+  const dirty = file?.state === 'text' && draft !== null && draft !== file.text
+  const save = async () => {
+    if (file?.state !== 'text' || !dirty) return
+    const r = await api.writeFile(root, repo, path, draft!)
+    if (r.ok) { setErr(null); setFile({ ...file, text: draft! }) } else setErr(r.message)
+  }
   useEffect(() => {
     let live = true
     setFile(null)
+    setEditing(false); setDraft(null); setErr(null)
     api.readFile(root, repo, path).then((f) => live && setFile(f)).catch(() => live && setFile({ state: 'unreadable' }))
     return () => { live = false }
   }, [root, repo, path])
@@ -85,20 +97,36 @@ export function Preview({ root, repo, path, onClose, onOpenInBrowser, onOpenFile
           {/\.html?$/i.test(path) && (
             <button className="btn ghost" onClick={() => api.fileUrl(root, repo, path).then((u) => u && onOpenInBrowser(u))}>Open in browser</button>
           )}
+          {canEdit && (editing
+            ? <button className="btn ghost" onClick={() => setEditing(false)}>Preview</button>
+            : <button className="btn ghost" aria-label="Edit file" title="Edit file" onClick={() => setEditing(true)}>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true"><path d="M11 2.5l2.5 2.5L5.5 13 2.5 13.5 3 10.5z" /></svg>
+              </button>)}
+          {editing && <button className="btn ghost" disabled={!dirty} onClick={save}>Save</button>}
+          {dirty && <span className="muted unsaved">• unsaved</span>}
           <button className="btn ghost" onClick={onClose}>Close preview <span className="kbd">esc</span></button>
         </span>
       </div>
+      {err && <p className="gerr" role="alert">{err}</p>}
       {!file ? <p className="muted note">Loading…</p>
         : file.state === 'image' ? <div className="pimgwrap"><img className="pimg" alt={path} src={`data:${file.mime};base64,${file.data}`} /></div>
         : file.state !== 'text' ? <p className="muted note">{MSG[file.state]}</p>
         : (
+          editing ? (
+            <textarea className="code editor" aria-label="File contents" spellCheck={false} value={text} autoFocus
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } // keep unsaved edits: Esc only leaves the field
+                else if (e.key === 's' && e.metaKey) { e.preventDefault(); save() }
+              }} />
+          ) : (
           <>
             {/\.(md|markdown)$/i.test(path)
-              ? <GhMarkdown root={root} repo={repo} path={path} text={file.text} onOpenUrl={onOpenInBrowser} onOpenFile={onOpenFile} />
-              : <CodeBlock path={path} text={file.text} />}
+              ? <GhMarkdown root={root} repo={repo} path={path} text={text} onOpenUrl={onOpenInBrowser} onOpenFile={onOpenFile} />
+              : <CodeBlock path={path} text={text} />}
             {file.truncated && <p className="muted note">Showing the first 256 KB of this file.</p>}
           </>
-        )}
+        ))}
     </div>
   )
 }

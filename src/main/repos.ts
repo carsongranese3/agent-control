@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
-import type { DirEntry, DirListing, EntryItem, FileContent, Project } from '../shared/types'
+import type { DirEntry, DirListing, EntryItem, FileContent, GitResult, Project } from '../shared/types'
 import { readBytes, readProjectDocs } from './docs'
 
 export function validRepoName(n: unknown): n is string {
@@ -98,6 +98,32 @@ export function readFile(repoPath: string, rel: unknown): FileContent {
   if (!r) return { state: 'unreadable' }
   if (r.buf.subarray(0, 8192).includes(0)) return { state: 'binary' }
   return { state: 'text', text: r.text, truncated: r.truncated }
+}
+
+const MAX_WRITE = 1_048_576
+
+/** Saves text over an existing regular text file (api.md §2 writeFile). Never creates; never throws. */
+export function writeFile(repoPath: string, rel: unknown, text: unknown): GitResult {
+  if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_WRITE) return { ok: false, message: "Can't save: the text is too large (1 MiB limit)." }
+  const c = confine(repoPath, rel, false)
+  if (!c.ok) return { ok: false, message: c.state === 'gone' ? "Can't save: this file no longer exists." : "Can't save: invalid path." }
+  if (IMAGE_MIME[extname(c.real).slice(1).toLowerCase()]) return { ok: false, message: "Can't save: images can't be edited." }
+  let fd: number | undefined
+  try {
+    // No O_CREAT/O_TRUNC: a file deleted after confine isn't recreated; O_NOFOLLOW refuses a symlink swapped in after confine.
+    fd = openSync(c.real, constants.O_RDWR | constants.O_NOFOLLOW)
+    if (!fstatSync(fd).isFile()) return { ok: false, message: "Can't save: not a regular file." }
+    const head = Buffer.alloc(8192)
+    if (head.subarray(0, readSync(fd, head, 0, 8192, 0)).includes(0)) return { ok: false, message: "Can't save: binary files can't be edited." }
+    const buf = Buffer.from(text, 'utf8')
+    ftruncateSync(fd, 0)
+    writeSync(fd, buf, 0, buf.length, 0)
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, message: (e as NodeJS.ErrnoException).code === 'ENOENT' ? "Can't save: this file no longer exists." : "Can't save: the file isn't writable." }
+  } finally {
+    if (fd !== undefined) try { closeSync(fd) } catch { /* already closed */ }
+  }
 }
 
 // --- Skills / Agents / Plugins cards (api.md §2 listEntryItems) ---

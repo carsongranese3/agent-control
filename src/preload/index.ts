@@ -21,6 +21,7 @@ const api: AgentControlApi = {
   listEntryItems: (id: string) => ipcRenderer.invoke('entries:items', id),
   listDir: (root: string, repo: string, rel: string) => ipcRenderer.invoke('files:listDir', root, repo, rel),
   readFile: (root: string, repo: string, rel: string) => ipcRenderer.invoke('files:readFile', root, repo, rel),
+  writeFile: (root: string, repo: string, rel: string, text: string) => ipcRenderer.invoke('files:write', root, repo, rel, text),
   fileUrl: (root: string, repo: string, rel: string) => ipcRenderer.invoke('files:url', root, repo, rel),
   gitStatus: (root: string, repo: string) => ipcRenderer.invoke('git:status', root, repo),
   gitCommit: (root: string, repo: string, message: string) => ipcRenderer.invoke('git:commit', root, repo, message),

@@ -131,6 +131,7 @@ export interface AgentControlApi {
   listEntryItems(id: string): Promise<EntryItem[]>                     // 'skills' | 'agents' | 'plugins'; never rejects
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
+  writeFile(root: string, repo: string, relPath: string, text: string): Promise<GitResult>
   fileUrl(root: string, repo: string, relPath: string): Promise<string | null>   // agent-file:// URL for the browser webview; null if invalid
   gitStatus(root: string, repo: string): Promise<GitState>
   gitCommit(root: string, repo: string, message: string): Promise<GitResult>

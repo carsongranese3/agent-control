@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { alive, closeApp, expandPanel, launchWith, newChatIn, T, tab, type Harness } from './helpers'
 
@@ -364,4 +364,24 @@ test('browser: a sign-in popup opens as a sheet on the app window, keeps its ope
     await expect.poll(() => guest(h), { timeout: 10000 }).toMatchObject({ title: 'tabbed' })
     expect(await windows()).toHaveLength(1)
   } finally { srv.close() }
+})
+
+test('preview: pencil edits the raw file, saves to disk, Preview shows the draft', async () => {
+  h = await launchWith({ setup: (f) => { writeFileSync(join(f.reposRoot, 'alpha', 'n.md'), '# Old\n') } })
+  await tab(h, 'Projects')
+  const p = h.page
+  await p.getByRole('button', { name: 'Open alpha', exact: true }).click()
+  await expandPanel(h, 'Files')
+  await p.getByRole('tree').getByRole('treeitem', { name: 'n.md' }).click()
+  await expect(p.getByRole('heading', { name: 'Old' })).toBeVisible()
+  await p.getByRole('button', { name: 'Edit file' }).click()
+  const box = p.getByRole('textbox', { name: 'File contents' })
+  await expect(box).toHaveValue('# Old\n')
+  await box.fill('# New\n')
+  await expect(p.getByText('• unsaved')).toBeVisible()
+  await box.press('Meta+s')
+  await expect(p.getByText('• unsaved')).toHaveCount(0)
+  expect(readFileSync(join(h.reposRoot, 'alpha', 'n.md'), 'utf8')).toBe('# New\n')
+  await p.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(p.getByRole('heading', { name: 'New' })).toBeVisible()
 })

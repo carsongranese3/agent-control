@@ -219,6 +219,8 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .preview { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .ppath { font-size: 12px; overflow-wrap: anywhere; }
 .code { margin: 0; padding: 14px 16px; background: var(--term); border: 1px solid #24262D; border-radius: 12px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.editor { flex: 1; min-height: 360px; resize: none; color: var(--text); white-space: pre; overflow: auto; }
+.unsaved { align-self: center; font-size: 12px; }
 .md { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; color: var(--text); }
 /* GitHub's README look (github-markdown-css, dark), in the app's tokens */
 .md > :first-child { margin-top: 0; }
