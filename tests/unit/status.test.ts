@@ -11,6 +11,10 @@ describe('parseWire', () => {
     const m = parseWire(wire(ID, { hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'hi', extra: 1 }))
     expect(m).toEqual({ chatId: ID, hook: { event: 'Notification', notificationType: 'idle_prompt', message: 'hi', toolName: undefined } })
   })
+  it('carries the url of the open shim message', () => {
+    expect(parseWire(wire(ID, { hook_event_name: 'AgentControlOpenUrl', url: 'http://localhost:5173' }))?.hook)
+      .toMatchObject({ event: 'AgentControlOpenUrl', url: 'http://localhost:5173' })
+  })
   it.each([
     ['bad id', wire('nope', { hook_event_name: 'Stop' })],
     ['bad json', wire(ID, '{x')],

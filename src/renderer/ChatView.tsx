@@ -9,6 +9,7 @@ interface Props {
   backLabel: string
   onBack(): void
   onEnd(): void
+  onOpenUrl(url: string): void
 }
 
 export function BackButton({ label, onClick }: { label: string; onClick(): void }) {
@@ -20,7 +21,7 @@ export function BackButton({ label, onClick }: { label: string; onClick(): void 
   )
 }
 
-export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd }: Props) {
+export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl }: Props) {
   const exited = chat.status === 'exited'
   return (
     <div className="chatview">
@@ -34,7 +35,7 @@ export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd }: Props) {
       </div>
       {exited && <p className="banner" role="status">This chat exited (code {chat.exitCode ?? '?'}).</p>}
       <div className="chatbody">
-        <Terminal chatId={chat.id} readOnly={exited} autoFocus={fresh} />
+        <Terminal chatId={chat.id} readOnly={exited} autoFocus={fresh} onOpenUrl={onOpenUrl} />
       </div>
     </div>
   )

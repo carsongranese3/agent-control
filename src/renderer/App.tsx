@@ -6,6 +6,7 @@ import { Board } from './Board'
 import { GitHub } from './GitHub'
 import { Entry } from './Entry'
 import { go } from './util'
+import type { OpenUrl } from './Browser'
 
 const api = window.agentControl
 // The three-pane view; `prev` is where Back goes (null = the tab's board/grid).
@@ -44,6 +45,8 @@ export default function App() {
   const [entryMenu, setEntryMenu] = useState<{ x: number; y: number; entry: Root } | null>(null)
   const [team, setTeam] = useState<string | null>(null) // the drilled-into Agents team or GitHub list; reset by every rail click
   const [selRoot, setSelRoot] = useState('default')
+  const [pages, setPages] = useState<Record<string, string>>({}) // chat id -> page it opened, not yet shown
+  const [wsUrl, setWsUrl] = useState<(OpenUrl & { key: string }) | null>(null)
   const chatsRef = useRef(chats)
   chatsRef.current = chats
 
@@ -60,6 +63,7 @@ export default function App() {
     const offs = [
       api.onChatsChanged(setChats),
       api.onAppStateChanged(setAppState),
+      api.onBrowserOpen(({ chatId, url }) => setPages((p) => ({ ...p, [chatId]: url }))),
       api.onOpenChat((id) =>
         id && chatsRef.current.some((c) => c.id === id)
           ? go(() => setView({ kind: 'chat', chatId: id, fresh: false, prev: null }), 'chat-h1')
@@ -155,6 +159,18 @@ export default function App() {
   const current = view?.kind === 'chat' ? chats.find((c) => c.id === view.chatId) : undefined
   const wsRoot = view?.kind === 'project' ? view.root : current?.root
   const wsRepo = view?.kind === 'project' ? view.repo : current?.repo
+
+  // A page a chat opened shows in its project's Browser tab once that project is on screen; until then the card says Page waiting.
+  const wsKey = wsRoot !== undefined && wsRepo !== undefined ? `${wsRoot}/${wsRepo}` : null
+  useEffect(() => {
+    if (!view) return setWsUrl(null)
+    const ids = Object.keys(pages).filter((id) => chats.some((c) => c.id === id && wsKey === `${c.root}/${c.repo}`))
+    if (!ids.length || !wsKey) return
+    setWsUrl((o) => ({ key: wsKey, url: pages[ids[ids.length - 1]], n: (o?.n ?? 0) + 1 }))
+    setPages((p) => Object.fromEntries(Object.entries(p).filter(([id]) => !ids.includes(id))))
+  }, [pages, chats, view, wsKey])
+  // An ended chat's page is dropped.
+  useEffect(() => setPages((p) => { const k = Object.keys(p).filter((id) => chats.some((c) => c.id === id)); return k.length === Object.keys(p).length ? p : Object.fromEntries(k.map((id) => [id, p[id]])) }), [chats])
   const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : isListed(tab) && view?.kind === 'project' ? `All ${tab}` : tab === 'projects' && view?.kind === 'project' ? 'All projects' : tab === 'github' && view?.kind === 'project' ? 'GitHub' : 'All chats'
 
   return (
@@ -206,6 +222,7 @@ export default function App() {
           <Workspace
             key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current}
             fresh={view.kind === 'chat' && view.fresh} vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined}
+            browserUrl={wsUrl?.key === wsKey ? wsUrl : null}
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
@@ -215,7 +232,7 @@ export default function App() {
           <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects} team={team} onTeam={(t) => go(() => setTeam(t), 'board-h1')}
             onAllFiles={() => openProject(tab, ENTRY[tab][0])} onOpen={(f) => openProject(tab, ENTRY[tab][0], undefined, f ?? undefined)} />
         ) : tab !== 'github' && (
-          <Board tab={tab} projects={projects} roots={roots} selRoot={sel} loadError={loadError} appState={appState} chats={chats} lastProj={lastProj}
+          <Board tab={tab} projects={projects} roots={roots} selRoot={sel} loadError={loadError} appState={appState} chats={chats} lastProj={lastProj} pages={pages}
             onOpen={openFromBoard} onEnd={end} onDismiss={dismiss} onNewChat={newChat} onOpenProject={openProject} />
         )}
         {/* Always mounted so clone state survives tab switches; it renders nothing unless shown. */}

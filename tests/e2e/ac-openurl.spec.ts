@@ -1,0 +1,57 @@
+import { expect, test } from '@playwright/test'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { api, card, closeApp, launchWith, newChatIn, tab, type Harness } from './helpers'
+
+let h: Harness
+let server: Server
+let base = ''
+test.beforeAll(async () => {
+  server = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(`<title>page${q.url}</title>`) })
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+test.afterAll(() => server.close())
+test.afterEach(async () => { if (h) await closeApp(h) })
+
+const guestTitle = () => h.app.evaluate(async ({ webContents }) => {
+  const g = webContents.getAllWebContents().find((w) => w.getType() === 'webview')
+  return g ? g.executeJavaScript('document.title').catch(() => null) : null
+})
+
+test('chat links open in the Browser tab: `open <url>` from the chat, a clicked link, and Page waiting when elsewhere', async () => {
+  h = await launchWith()
+  const p = h.page
+  await newChatIn(h, 'alpha', undefined, 'c1')
+  await expect(p.getByRole('tab', { name: 'c1' })).toBeVisible()
+  const id = (await api.chats(h))[0].id
+  const browserTab = p.getByRole('tab', { name: 'Browser' })
+
+  // 1. The chat runs `open <url>`: the shim on PATH sends it to this chat's Browser tab.
+  await api.write(h, id, `:open ${base}/one\n`)
+  await expect(browserTab).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(guestTitle, { timeout: 10000 }).toBe('page/one')
+
+  // 2. Clicking a URL printed in the terminal opens it there too.
+  await p.getByRole('tab', { name: 'c1' }).click()
+  await api.write(h, id, `${base}/two\n`) // the tty echoes the line: a row that is just the URL
+  const row = p.locator('.xterm-rows > div').filter({ hasText: new RegExp(`^${base.replace(/\./g, '\\.')}/two\\s*$`) }).first()
+  const bb = (await row.boundingBox())!
+  await p.mouse.move(bb.x + 30, bb.y + bb.height / 2) // xterm finds links on hover, then the click activates
+  await p.mouse.move(bb.x + 40, bb.y + bb.height / 2)
+  await p.mouse.click(bb.x + 40, bb.y + bb.height / 2)
+  await expect(browserTab).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(guestTitle).toBe('page/two')
+
+  // 3. Opened while you're on the board: the card says Page waiting; opening the chat shows it.
+  await p.getByRole('tab', { name: 'c1' }).click()
+  await api.write(h, id, `:open ${base}/three 1500\n`)
+  await p.locator('#chat-h1').focus()
+  await p.keyboard.press('Escape') // chat -> project
+  await p.keyboard.press('Escape') // project -> board
+  await tab(h, 'Chats')
+  await expect(card(h, 'c1').getByText('Page waiting')).toBeVisible({ timeout: 5000 })
+  await card(h, 'c1').getByRole('button', { name: 'Open c1' }).click()
+  await expect(browserTab).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(guestTitle, { timeout: 10000 }).toBe('page/three')
+})

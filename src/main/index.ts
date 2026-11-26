@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, session, shell, Tray, type IpcMainInvokeEvent } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -13,7 +13,7 @@ import { createGitHub } from './github'
 import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { startSocket } from './socket'
-import { isUuid } from './status'
+import { isUuid, OPEN_URL } from './status'
 
 const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -160,7 +160,9 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   }
   // Args array only, never a shell string. The chat name stays in the app; nothing is sent to claude.
   const args = status.on ? ['--settings', settingsFile] : []
-  const env = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
+  const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
+  // api.md §3: our `open` shim first on PATH (and as $BROWSER) sends the chat's web URLs to its Browser tab.
+  if (status.on) Object.assign(env, { PATH: `${shimDir}:${loginEnv.PATH ?? ''}`, BROWSER: join(shimDir, 'open') })
   try {
     chats.start({ chat, file: claude, args, cwd: r.path, env })
   } catch (e) {
@@ -170,12 +172,25 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
 }
 
 // ---- hooks settings + socket
+let shimDir = ''
+function openFromChat(chatId: string, url: unknown) {
+  const ok = typeof url === 'string' && url.length <= 4096 && (urlProto(url) === 'http:' || urlProto(url) === 'https:')
+  if (!ok || !chats.get(chatId)) return console.error('[socket] dropped: bad open-url message')
+  win?.webContents.send('browser:open', { chatId, url })
+}
 async function setupStatus() {
   const hookSh = join(RES, 'hook', 'hook.sh')
   if (hookSh.includes("'")) return setState({ status: { on: false, reason: 'Unsupported install path' } })
   try {
     const dir = app.getPath('userData')
-    const s = await startSocket(dir, (id, h) => { if (!chats.hook(id, h)) console.error('[socket] dropped: unknown chat', id) },
+    shimDir = join(dir, 'bin')
+    mkdirSync(shimDir, { recursive: true, mode: 0o700 })
+    copyFileSync(join(RES, 'bin', 'open'), join(shimDir, 'open'))
+    chmodSync(join(shimDir, 'open'), 0o700)
+    const s = await startSocket(dir, (id, h) => {
+      if (h.event === OPEN_URL) return openFromChat(id, h.url)
+      if (!chats.hook(id, h)) console.error('[socket] dropped: unknown chat', id)
+    },
       TEST && process.env.AGENT_CONTROL_FORCE_SOCKET_FAIL === '1')
     socketPath = s.path
     const entry = [{ hooks: [{ type: 'command', command: `/bin/sh '${hookSh}'`, timeout: 5 }] }]

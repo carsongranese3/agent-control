@@ -14,6 +14,7 @@ interface Props {
   roots: Root[]
   selRoot: string
   lastProj: { root: string; name: string } | null
+  pages: Record<string, string>  // chat id -> a page the chat opened, waiting for you to open the chat
   onOpen(id: string): void
   onEnd(id: string): void
   onDismiss(id: string): void
@@ -21,7 +22,7 @@ interface Props {
   onOpenProject(root: string, repo: string, vt?: string): void
 }
 
-function Card({ chat, now, onOpen, onEnd, onDismiss }: { chat: Chat; now: number } & Pick<Props, 'onEnd' | 'onDismiss'> & { onOpen(): void }) {
+function Card({ chat, now, page, onOpen, onEnd, onDismiss }: { chat: Chat; now: number; page?: string } & Pick<Props, 'onEnd' | 'onDismiss'> & { onOpen(): void }) {
   const needs = isNeeds(chat)
   const c = clock(chat, now)
   return (
@@ -33,6 +34,7 @@ function Card({ chat, now, onOpen, onEnd, onDismiss }: { chat: Chat; now: number
         </span>
         <span className="title">{chat.title}</span>
         <span className="mono repo">{chat.repo}</span>
+        {page && <span className="mono small" style={{ color: 'var(--needs)' }} title={page}>Page waiting</span>}
       </button>
       {chat.status === 'needs_you' && chat.message && <code className="msg">{chat.message}</code>}
       <div className="actions">
@@ -44,20 +46,20 @@ function Card({ chat, now, onOpen, onEnd, onDismiss }: { chat: Chat; now: number
   )
 }
 
-function Lane({ label, color, empty, chats, now, ...h }: { label: string; color: string; empty: string; chats: Chat[]; now: number } & Pick<Props, 'onOpen' | 'onEnd' | 'onDismiss'>) {
+function Lane({ label, color, empty, chats, now, ...h }: { label: string; color: string; empty: string; chats: Chat[]; now: number } & Pick<Props, 'onOpen' | 'onEnd' | 'onDismiss' | 'pages'>) {
   return (
     <section className="lane">
       <h2><span className="dot" style={{ background: color }} />{label}<span className="mono count">{chats.length}</span></h2>
       {chats.length === 0 ? <p className="muted note">{empty}</p> : (
         <div className="grid chats">
-          {chats.map((c) => <Card key={c.id} chat={c} now={now} onOpen={() => h.onOpen(c.id)} onEnd={h.onEnd} onDismiss={h.onDismiss} />)}
+          {chats.map((c) => <Card key={c.id} chat={c} now={now} page={h.pages[c.id]} onOpen={() => h.onOpen(c.id)} onEnd={h.onEnd} onDismiss={h.onDismiss} />)}
         </div>
       )}
     </section>
   )
 }
 
-export function Board({ tab, projects, roots, selRoot, loadError, appState, chats, lastProj, onOpen, onEnd, onDismiss, onNewChat, onOpenProject }: Props) {
+export function Board({ tab, projects, roots, selRoot, loadError, appState, chats, lastProj, pages, onOpen, onEnd, onDismiss, onNewChat, onOpenProject }: Props) {
   const now = useNow()
   const [text, setText] = useState('')
   const list = projects ?? []
@@ -143,8 +145,8 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
         </form>
       </header>
 
-      <Lane label="Needs you" color="var(--needs)" empty="Nothing waiting on you." chats={needs} now={now} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
-      <Lane label="Working" color="var(--working)" empty="No chats working." chats={working} now={now} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
+      <Lane label="Needs you" color="var(--needs)" empty="Nothing waiting on you." chats={needs} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
+      <Lane label="Working" color="var(--working)" empty="No chats working." chats={working} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
 
     </>
   )

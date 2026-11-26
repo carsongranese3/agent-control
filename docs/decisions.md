@@ -100,3 +100,8 @@
 ## 2026-11-25 — Browser full screen
 - The Browser toolbar's **Full screen** button makes the Browser fill the app window (CSS `position: fixed`, not macOS window full screen). Esc, or the button again, restores it, and that Esc does not also go Back.
 - Esc typed inside the page never reaches the renderer, so main forwards it from the guest's `before-input-event` as `browser:escape` (`onBrowserEscape`, api.md §8). It is not consumed, so the page still gets its Esc.
+
+## 2026-11-25 — Chat links open in the Browser tab
+- Clicking a URL in a chat's terminal (plain text via `@xterm/addon-web-links`, or an OSC 8 link) opens it in that project's Browser tab. Plain click, no modifier.
+- When a chat runs `open <url>` (Claude's Bash tool, or tools that honour `$BROWSER`), a shim `open` first on the chat's PATH sends the URL over the existing hook socket as a pseudo-event `AgentControlOpenUrl`. Anything that is not a lone http(s) URL goes to `/usr/bin/open`. Only the app's own chats get the shim; the user's Terminal is untouched. Shell profiles that rebuild PATH from scratch would hide it (falls back to the system browser).
+- The tab only switches if that chat's project is on screen; otherwise the board card shows **Page waiting** and the page opens when the project or chat is opened. Text URLs are never auto-opened (too noisy).

@@ -185,7 +185,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .ctab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 12px; color: var(--muted); font-size: 13px; margin-bottom: -1px; }
 .ctab[aria-selected="true"] { color: var(--strong); border-bottom-color: var(--needs); }
 .browser { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
-.browser.full { position: fixed; inset: 0; z-index: 1000; padding: 10px; background: var(--bg); }
+.browser.full { position: fixed; inset: 0; z-index: 5000; /* above the sticky tree/git headers (.ghead 2000) */ padding: 10px; background: var(--bg); }
 .btoolbar { display: flex; gap: 6px; align-items: center; }
 .btoolbar .btn { min-width: 36px; padding: 0; }
 .burl { flex: 1; min-width: 0; min-height: 36px; font: 13px var(--mono); }

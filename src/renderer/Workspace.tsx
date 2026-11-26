@@ -23,6 +23,7 @@ interface Props {
   noClaude: boolean
   backLabel: string
   initialPreview?: string        // file shown in the Preview pane on open
+  browserUrl?: OpenUrl | null    // a page one of this project's chats opened (api.md §3)
   onBack(): void
   onEnd(): void
   onOpenChat(id: string): void
@@ -89,6 +90,7 @@ export function Workspace(p: Props) {
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
   const openInBrowser = (url: string) => { setPreview(null); setTab('browser'); setOpenUrl((o) => ({ url, n: (o?.n ?? 0) + 1 })) }
+  useEffect(() => { if (p.browserUrl) openInBrowser(p.browserUrl.url) }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refetch whenever the project list refreshes (mount + window focus).
   useEffect(() => {
@@ -135,7 +137,8 @@ export function Workspace(p: Props) {
         <div hidden={tab !== 'browser' || !!preview} className="centre-body"><Browser open={openUrl} /></div>
         <div hidden={tab !== 'main' || !!preview} className="centre-body">
           {chat ? (
-            <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} />
+            <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd}
+              onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
           ) : (
             <div className="chatview">
               <div className="toprow"><BackButton label={p.backLabel} onClick={p.onBack} /></div>

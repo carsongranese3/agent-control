@@ -1,10 +1,12 @@
 import type { Chat, NeedsReason } from '../shared/types'
 
-export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string }
+export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; url?: string }
 export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; message?: string } | null
 
+/** Not a Claude Code hook: sent by resources/bin/open when a chat opens a web URL (api.md §3). */
+export const OPEN_URL = 'AgentControlOpenUrl'
 const ALLOWED = new Set(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
-  'PermissionRequest', 'Notification', 'Stop', 'StopFailure'])
+  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', OPEN_URL])
 const INPUT_TYPES = new Set(['idle_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isUuid = (s: unknown): s is string => typeof s === 'string' && UUID.test(s)
@@ -21,7 +23,7 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   const event = p.hook_event_name
   if (typeof event !== 'string' || !ALLOWED.has(event)) return null
   const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
-  return { chatId, hook: { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name) } }
+  return { chatId, hook: { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), url: s(p.url) } }
 }
 
 export function mapHook(h: Hook): Next {

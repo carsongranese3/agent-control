@@ -23,6 +23,8 @@ console.log('stub claude ready')
 require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const t = line.trim()
   if (cmds[t]) cmds[t]()
+  // `:open <url> [delayMs]` runs `open` from PATH, as Claude's Bash tool would (the app puts its shim first)
+  else if (t.startsWith(':open ')) { const [, u, ms] = t.split(/\s+/); setTimeout(() => spawnSync('open', [u], { env: process.env, timeout: 5000 }), Number(ms || 0)) }
   else if (t.startsWith(':exit')) process.exit(Number(t.split(/\s+/)[1] || 0))
   else console.log('echo: ' + line)
 })

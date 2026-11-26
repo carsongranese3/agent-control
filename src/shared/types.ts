@@ -152,5 +152,6 @@ export interface AgentControlApi {
   setOpenAtLogin(value: boolean): Promise<boolean>
   listGitHubRepos(): Promise<GitHubList>                               // never rejects
   cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
+  onBrowserOpen(cb: (m: { chatId: string; url: string }) => void): Unsubscribe  // a chat ran `open <http(s) url>`
   onBrowserEscape(cb: () => void): Unsubscribe                           // Esc pressed inside the Browser webview
 }

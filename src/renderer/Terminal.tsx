@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 
 const api = window.agentControl
 
-export function Terminal({ chatId, readOnly, autoFocus }: { chatId: string; readOnly: boolean; autoFocus: boolean }) {
+export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl }: { chatId: string; readOnly: boolean; autoFocus: boolean; onOpenUrl(url: string): void }) {
   const host = useRef<HTMLDivElement>(null)
+  const openUrl = useRef(onOpenUrl) // a ref, so a new callback doesn't rebuild the terminal
+  openUrl.current = onOpenUrl
 
   useEffect(() => {
     let disposed = false
@@ -17,8 +20,10 @@ export function Terminal({ chatId, readOnly, autoFocus }: { chatId: string; read
       scrollback: 10000,
       disableStdin: readOnly,
       cursorBlink: !reduce,
-      theme: { background: '#101114', foreground: '#D6D4CE', cursor: '#D6D4CE', selectionBackground: '#3A3D46' }
+      theme: { background: '#101114', foreground: '#D6D4CE', cursor: '#D6D4CE', selectionBackground: '#3A3D46' },
+      linkHandler: { activate: (_e, uri) => openUrl.current(uri) } // OSC 8 links
     })
+    term.loadAddon(new WebLinksAddon((_e, uri) => openUrl.current(uri))) // plain-text http(s) URLs
     const fit = new FitAddon()
     term.loadAddon(fit)
     const cleanups: Array<() => void> = []

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Agent Control: first on PATH (and $BROWSER) in the app's chats. A lone http(s) URL goes to
+# the app's Browser tab over the hook socket; anything else, or no app to reach, goes to the real open.
+if [ $# -eq 1 ] && [ -n "$AGENT_CONTROL_CHAT_ID" ] && [ -S "$AGENT_CONTROL_SOCKET" ]; then
+  case "$1" in
+    *'"'*|*'\'*) ;; # can't sit in the JSON below unescaped; let the real open have it
+    http://*|https://*)
+      printf '%s\n{"hook_event_name":"AgentControlOpenUrl","url":"%s"}' "$AGENT_CONTROL_CHAT_ID" "$1" \
+        | /usr/bin/nc -U -w 1 "$AGENT_CONTROL_SOCKET" >/dev/null 2>&1 && exit 0 ;;
+  esac
+fi
+exec /usr/bin/open "$@"
