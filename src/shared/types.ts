@@ -152,4 +152,5 @@ export interface AgentControlApi {
   setOpenAtLogin(value: boolean): Promise<boolean>
   listGitHubRepos(): Promise<GitHubList>                               // never rejects
   cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
+  onBrowserEscape(cb: () => void): Unsubscribe                           // Esc pressed inside the Browser webview
 }

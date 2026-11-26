@@ -213,6 +213,8 @@ function createWindow(hidden: boolean) {
     if (params.src !== 'about:blank' && !WEB_OK.has(urlProto(params.src))) e.preventDefault()
   })
   win.webContents.on('did-attach-webview', (_e, guest) => {
+    // Esc typed inside the page never reaches the renderer; forward it so it can leave full screen (the page still gets it).
+    guest.on('before-input-event', (_ev, i) => { if (i.type === 'keyDown' && i.key === 'Escape') win?.webContents.send('browser:escape') })
     guest.setWindowOpenHandler(({ url }) => {
       if (url.startsWith('http:') || url.startsWith('https:')) void guest.loadURL(url)
       return { action: 'deny' }

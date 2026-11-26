@@ -255,3 +255,35 @@ test('left pane stacks Source control directly under Files', async () => {
   const fh = await box('.filesbody .ghead'); s = await sc()
   expect(s.y - (fh.y + fh.height)).toBeLessThan(40)
 })
+
+test('browser full screen: button fills the window; Esc from the app or from inside the page restores it without going Back', async () => {
+  h = await launchWith({ setup: (f) => { writeFileSync(join(f.reposRoot, 'alpha', 'page.html'), '<!doctype html><title>guest-ok</title><body>hi</body>') } })
+  await tab(h, 'Projects')
+  const p = h.page
+  await p.getByRole('button', { name: 'Open alpha', exact: true }).click()
+  await expandPanel(h, 'Files')
+  await p.getByRole('tree').getByRole('treeitem', { name: 'page.html' }).click()
+  await p.getByRole('button', { name: 'Open in browser' }).click()
+  await expect.poll(() => guest(h), { timeout: 10000 }).toMatchObject({ title: 'guest-ok' })
+  const win = () => p.evaluate(() => [window.innerWidth, window.innerHeight])
+  const box = async () => { const b = (await p.locator('.browser').boundingBox())!; return [Math.round(b.width), Math.round(b.height)] }
+
+  await p.getByRole('button', { name: 'Full screen' }).click()
+  await expect.poll(box).toEqual(await win())
+  await p.keyboard.press('Escape') // focus is in the app
+  await expect(p.getByRole('button', { name: 'Full screen' })).toBeVisible()
+  await expect(p.getByRole('tab', { name: 'Browser' })).toBeVisible() // not Back
+
+  await p.getByRole('button', { name: 'Full screen' }).click()
+  await expect(p.getByRole('button', { name: 'Exit full screen' })).toBeVisible()
+  await h.app.evaluate(({ webContents }) => {
+    const g = webContents.getAllWebContents().find((w) => w.getType() === 'webview')!
+    g.focus(); g.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+  })
+  await expect(p.getByRole('button', { name: 'Full screen' })).toBeVisible()
+  await expect(p.getByRole('tab', { name: 'Browser' })).toBeVisible()
+
+  await p.getByRole('button', { name: 'Full screen' }).click()
+  await p.getByRole('button', { name: 'Exit full screen' }).click()
+  await expect(p.getByRole('button', { name: 'Full screen' })).toBeVisible()
+})

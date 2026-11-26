@@ -45,6 +45,7 @@ const api: AgentControlApi = {
   getOpenAtLogin: () => ipcRenderer.invoke('app:getOpenAtLogin'),
   setOpenAtLogin: (v: boolean) => ipcRenderer.invoke('app:setOpenAtLogin', v),
   listGitHubRepos: () => ipcRenderer.invoke('github:list'),
-  cloneGitHubRepo: (id: string) => ipcRenderer.invoke('github:clone', id)
+  cloneGitHubRepo: (id: string) => ipcRenderer.invoke('github:clone', id),
+  onBrowserEscape: (cb) => on('browser:escape', cb)
 }
 contextBridge.exposeInMainWorld('agentControl', api)

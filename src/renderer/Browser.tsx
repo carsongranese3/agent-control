@@ -16,6 +16,16 @@ export function Browser({ open }: { open: OpenUrl | null }) {
   const wv = useRef<WebviewEl>(null)
   const [src, setSrc] = useState<string | null>(null)
   const [text, setText] = useState('')
+  const [full, setFull] = useState(false)
+
+  // Full screen: Esc from the app (capture, so it doesn't also go Back) or from inside the page leaves it.
+  useEffect(() => {
+    if (!full) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); setFull(false) } }
+    window.addEventListener('keydown', onKey, true)
+    const off = window.agentControl.onBrowserEscape(() => setFull(false))
+    return () => { window.removeEventListener('keydown', onKey, true); off() }
+  }, [full])
 
   const go = (url: string) => {
     setText(url)
@@ -34,7 +44,7 @@ export function Browser({ open }: { open: OpenUrl | null }) {
   }, [src])
 
   return (
-    <div className="browser">
+    <div className={full ? 'browser full' : 'browser'}>
       <form className="btoolbar" onSubmit={(e) => { e.preventDefault(); const u = normalizeUrl(text); if (u) go(u) }}>
         <button type="button" className="btn ghost" aria-label="Back" disabled={!src} onClick={() => wv.current?.goBack()}>‹</button>
         <button type="button" className="btn ghost" aria-label="Forward" disabled={!src} onClick={() => wv.current?.goForward()}>›</button>
@@ -42,6 +52,8 @@ export function Browser({ open }: { open: OpenUrl | null }) {
         <input className="field burl" aria-label="Address" placeholder="localhost:3000 or example.com" autoComplete="off" spellCheck={false}
           value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } }} />
+        <button type="button" className="btn ghost" aria-label={full ? 'Exit full screen' : 'Full screen'} aria-pressed={full}
+          title={full ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setFull((f) => !f)}>{full ? '⤡' : '⤢'}</button>
       </form>
       {src ? <webview ref={wv as React.Ref<HTMLElement>} className="bview" src={src} partition="persist:browser" />
         : <p className="muted note">Enter a URL</p>}
