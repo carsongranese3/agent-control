@@ -13,7 +13,7 @@ import { createGitHub } from './github'
 import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { startSocket } from './socket'
-import { isUuid, OPEN_URL } from './status'
+import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
 
 const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -196,7 +196,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   // api.md §3: our `open` shim first on PATH (and as $BROWSER) sends the chat's web URLs to its Browser tab.
   if (status.on) Object.assign(env, { PATH: `${shimDir}:${loginEnv.PATH ?? ''}`, BROWSER: join(shimDir, 'open') })
   try {
-    chats.start({ chat, file: claude, args, cwd: r.path, env })
+    chats.start({ autoTitle: chat.title === 'New chat', chat, file: claude, args, cwd: r.path, env })
   } catch (e) {
     return err('SPAWN_FAILED', String((e as Error).message))
   }
@@ -221,7 +221,11 @@ async function setupStatus() {
     chmodSync(join(shimDir, 'open'), 0o700)
     const s = await startSocket(dir, (id, h) => {
       if (h.event === OPEN_URL) return openFromChat(id, h.url)
-      if (!chats.hook(id, h)) console.error('[socket] dropped: unknown chat', id)
+      if (!chats.hook(id, h)) return console.error('[socket] dropped: unknown chat', id)
+      if ((h.event === 'Stop' || h.event === 'StopFailure') && h.transcriptPath) {
+        const t = readTranscriptTitle(h.transcriptPath, join(CLAUDE_DIR, 'projects'))
+        if (t) chats.autoRetitle(id, makeTitle(t))
+      }
     },
       TEST && process.env.AGENT_CONTROL_FORCE_SOCKET_FAIL === '1')
     socketPath = s.path

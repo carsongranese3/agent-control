@@ -5,14 +5,14 @@ import { applyStatus, mapHook, type Hook } from './status'
 // shortcut: scrollback capped by characters, not lines (trimmed from the front); switch to a line ring if memory matters
 const MAX_SCROLLBACK = 2_000_000
 
-interface Entry { chat: Chat; proc: pty.IPty; buf: string; end: number; exited: boolean }
+interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; exited: boolean }
 interface Handlers {
   onChange(): void
   onData(chatId: string, data: string, end: number): void
   onNeedsYou(chat: Chat): void  // a transition into the Needs you lane (hook or non-zero exit)
   onRemoved(chatId: string): void
 }
-export interface StartOpts { chat: Chat; file: string; args: string[]; cwd: string; env: Record<string, string> }
+export interface StartOpts { chat: Chat; file: string; args: string[]; cwd: string; env: Record<string, string>; autoTitle?: boolean }
 
 export class ChatManager {
   private entries = new Map<string, Entry>()
@@ -25,7 +25,7 @@ export class ChatManager {
 
   start(o: StartOpts): Chat {
     const proc = pty.spawn(o.file, o.args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: o.cwd, env: o.env })
-    const e: Entry = { chat: o.chat, proc, buf: '', end: 0, exited: false }
+    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, exited: false }
     this.entries.set(o.chat.id, e)
     proc.onData((d) => {
       e.buf += d
@@ -56,6 +56,14 @@ export class ChatManager {
     if (changed) this.h.onChange()
     if (entered) this.h.onNeedsYou({ ...e.chat })
     return true
+  }
+
+  /** Retitle a chat that started unnamed (Claude Code's session title); named chats never change. */
+  autoRetitle(id: string, title: string) {
+    const e = this.entries.get(id)
+    if (!e?.autoTitle || e.chat.title === title) return
+    e.chat.title = title
+    this.h.onChange()
   }
 
   scrollback(id: string) { const e = this.entries.get(id); return e ? { data: e.buf, end: e.end } : { data: '', end: 0 } }

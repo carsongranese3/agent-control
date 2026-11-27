@@ -171,3 +171,15 @@ test('AC23 forged socket messages change no status (control: a well-formed one d
   await sleep(300)
   expect(await api.chats(h)).toHaveLength(0)
 })
+
+test('unnamed chat takes the session title after :title; a named chat keeps its name', async () => {
+  h = await launchWith({})
+  const u = await api.start(h, 'alpha')
+  const n = await api.start(h, 'alpha', 'my name')
+  await expect(card(h, 'New chat')).toBeVisible()
+  await api.write(h, n.id, ':title Other\n')
+  await api.write(h, u.id, ':title Fix login bug\n')
+  await expect(card(h, 'Fix login bug')).toBeVisible()
+  await sleep(500)
+  expect((await api.chats(h)).map((c) => c.title).sort()).toEqual(['Fix login bug', 'my name'])
+})

@@ -41,7 +41,7 @@ export interface Chat {
   id: string                   // UUID v4
   root: string                 // v2: Root.id it was started in; kept even if the root is later removed
   repo: string                 // project name (may no longer be in the projects list, AC28)
-  title: string                // chat name, newlines -> spaces, trimmed, max 80 chars then '…'; else 'New chat'
+  title: string                // chat name, newlines -> spaces, trimmed, max 80 chars then '…'; unnamed chats take Claude Code's session title (custom-title, else ai-title) once written, else 'New chat'
   status: ChatStatus
   needsReason?: NeedsReason    // present only when status === 'needs_you'
   message?: string             // hook text, plain text, max 500 chars
@@ -255,7 +255,7 @@ Handlers must validate the sender (the app's own window `webContents` only).
 
 **Socket**: one message per connection. The hook script connects, writes the message, ends the connection. Main reads until end and aborts and drops the connection if more than 1 MiB (1,048,576 bytes; PostToolUse payloads include tool output). Mode 0600 socket (`<userData>/ac.sock`) in the 0700 data dir; if that path is over 100 bytes, a short fallback under `os.tmpdir()` (spec §9).
 
-**Wire format**: line 1 is the chat id (from `AGENT_CONTROL_CHAT_ID`), then `\n`, then Claude Code's raw hook JSON exactly as received on stdin. Main parses only `hook_event_name`, `notification_type`, `message` and `tool_name`.
+**Wire format**: line 1 is the chat id (from `AGENT_CONTROL_CHAT_ID`), then `\n`, then Claude Code's raw hook JSON exactly as received on stdin. Main parses only `hook_event_name`, `notification_type`, `message`, `tool_name` and `transcript_path`. On `Stop`/`StopFailure`, for a chat started with no (or a blank) name, main reads `transcript_path` if its real path ends `.jsonl` and sits under `<claude dir>/projects/`, scans at most the file's last 1 MiB, and sets `title` to the last `custom-title` record's `customTitle`, else the last `ai-title` record's `aiTitle` (through the normal title rules), then sends `chats:changed`. Any error keeps the current title; a chat the user named is never retitled.
 
 Main accepts only: a first line that is a UUID of a **live** chat, valid JSON object after it, and `hook_event_name` in `UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure | PermissionRequest | Notification | Stop | StopFailure | AgentControlOpenUrl`. `AgentControlOpenUrl` is not a status event: if `url` is a string of at most 4096 chars whose protocol is `http:`/`https:`, main sends `browser:open` `{ chatId, url }` to the renderer (§8); else it drops it. Else it drops the message silently and logs in main. `PermissionRequest` message = `Claude needs your permission to use ${tool_name}`; messages are truncated to 500 chars. Status mapping is spec §3 (an unlisted `notification_type` is accepted and ignored).
 

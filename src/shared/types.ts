@@ -28,7 +28,7 @@ export interface Chat {
   id: string                   // UUID v4
   root: string                 // Root.id it was started in; kept even if the root is later removed
   repo: string                 // project name (may no longer be in the projects list, AC28)
-  title: string                // chat name, newlines -> spaces, trimmed, max 80 chars then '…'; else 'New chat'
+  title: string                // chat name, newlines -> spaces, trimmed, max 80 chars then '…'; unnamed chats take Claude Code's session title (custom-title, else ai-title) once written, else 'New chat'
   status: ChatStatus
   needsReason?: NeedsReason    // present only when status === 'needs_you'
   message?: string             // hook text, plain text, max 500 chars

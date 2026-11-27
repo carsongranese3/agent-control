@@ -25,6 +25,13 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
   if (cmds[t]) cmds[t]()
   // `:open <url> [delayMs]` runs `open` from PATH, as Claude's Bash tool would (the app puts its shim first)
   else if (t.startsWith(':open ')) { const [, u, ms] = t.split(/\s+/); setTimeout(() => spawnSync('open', [u], { env: process.env, timeout: 5000 }), Number(ms || 0)) }
+  // `:title <text>` appends an ai-title to this chat's transcript under $AGENT_CONTROL_CLAUDE_DIR/projects, then fires Stop with transcript_path
+  else if (t.startsWith(':title ')) {
+    const d = require('path').join(process.env.AGENT_CONTROL_CLAUDE_DIR, 'projects', 'x'); fs.mkdirSync(d, { recursive: true })
+    const p = require('path').join(d, process.env.AGENT_CONTROL_CHAT_ID + '.jsonl')
+    fs.appendFileSync(p, JSON.stringify({ type: 'ai-title', aiTitle: t.slice(7), sessionId: 's' }) + '\n')
+    fire('Stop', { transcript_path: p })
+  }
   else if (t.startsWith(':exit')) process.exit(Number(t.split(/\s+/)[1] || 0))
   else console.log('echo: ' + line)
 })

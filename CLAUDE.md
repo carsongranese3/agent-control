@@ -24,7 +24,8 @@ A personal macOS app that lives in the menu bar and runs Claude Code chats acros
 - GitHub: the `gh` CLI the user is already signed in to, found on the captured login PATH and run with an args array (`gh repo list`, `gh api graphql` for the user's Lists, `gh repo clone`); the app never reads or stores a token. Under test only `AGENT_CONTROL_GH` (the stub `tests/fixtures/gh-bin/gh`) is used, never PATH. GitHub Desktop is reached by `shell.openExternal('x-github-client://openLocalRepo/<path>')`, built in main. `docs/api.md` §7.
 - Git: the `git` binary on the captured login PATH (fallback `/usr/bin/git`), run with an args array in the resolved repo path and `GIT_TERMINAL_PROMPT=0`, for status, log, commit and push (`src/main/git.ts`, `docs/api.md` §2 Git, §8). The user's own credential helpers and repo hooks apply.
 - Claude Code hooks (v1: status). Each chat the app starts gets its hooks through `claude --settings <app-owned hooks-settings.json in userData>`, never by editing `~/.claude/settings.json` (checked: they merge with the user's own hooks). The hook is `/bin/sh resources/hook/hook.sh`, which pipes the chat id plus the raw hook JSON to the app's Unix socket with `/usr/bin/nc -U`. The wire format is in `docs/api.md` §3.
-- Later: subagent events from the same hooks; `~/.claude/projects/` transcripts (context %).
+- Chat titles: a chat started without a name takes Claude Code's session title (the `/resume` name: last `custom-title`, else `ai-title`), read on `Stop` from the hook's `transcript_path`, confined to `~/.claude/projects/*.jsonl`, last 1 MiB, read-only (`readTranscriptTitle` in `src/main/status.ts`). Named chats never change.
+- Later: subagent events from the same hooks; transcripts for context %.
 - Refresh requirements: terminals are live (pty stream); the repo list and project docs refresh on window focus.
 
 ## Conventions
