@@ -32,7 +32,7 @@ const entryRoots = (): Root[] => ENTRY_IDS.map((id) => {
 })
 let store: RootStore // created in whenReady (needs userData)
 const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources')
-const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure']
+const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop']
 
 app.setName('Agent Control')
 // api.md §8: the browser webview's file scheme. Privileged before ready; handled only on the browser session.
@@ -83,7 +83,7 @@ const git = createGit({ ready: envPromise, env: () => loginEnv })
 // ---- chats
 const live = new Map<string, Notification>()
 const inNeedsLane = (c: Chat) => c.status === 'needs_you' || c.status === 'exited'
-const LABEL = { permission: 'Asking permission', finished: 'Finished, waiting for you', input: 'Waiting for input' }
+const LABEL = { permission: 'Asking permission', finished: 'Finished', input: 'Waiting for input' }
 const label = (c: Chat) => (c.status === 'exited' ? `Exited (code ${c.exitCode})` : LABEL[c.needsReason ?? 'input'])
 
 const chats: ChatManager = new ChatManager({

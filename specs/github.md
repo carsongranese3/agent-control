@@ -1,6 +1,7 @@
 # Spec: GitHub tab (delta on v2)
 
 Status: approved 2026-11-24 · Mode B (change to the built v2)
+Extended 2026-11-25 by GitHub Lists (cards per List, `gh api graphql`); see decisions.md and api.md §7.
 Sources: `docs/decisions.md` "2026-11-24 — GitHub section scope" (settled, not re-asked here), `specs/v1.md` §1 rail decision and AC17, `specs/v2.md`, `docs/api.md` (§2 Roots, §4 test hooks, §5 validation), `docs/design.md`, `src/main/env.ts`, `src/main/repos.ts`.
 
 Everything in `specs/v1.md` and `specs/v2.md` stays true unless a section below replaces it. No prototype: the tab reuses the Projects-tab look (h1 + subline, banners, `.proj` card grid `minmax(260px, 1fr)`, pills, mono labels; `docs/design.md` tokens).

@@ -1,13 +1,15 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
+import { escapeShellPath } from './util'
 
 const api = window.agentControl
 
 export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, label = 'Embedded claude terminal' }: { chatId: string; readOnly: boolean; autoFocus: boolean; onOpenUrl(url: string): void; label?: string }) {
   const host = useRef<HTMLDivElement>(null)
+  const termRef = useRef<XTerm | null>(null)
   const openUrl = useRef(onOpenUrl) // a ref, so a new callback doesn't rebuild the terminal
   openUrl.current = onOpenUrl
 
@@ -27,6 +29,7 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, label = 'Embe
     const fit = new FitAddon()
     term.loadAddon(fit)
     const cleanups: Array<() => void> = []
+    termRef.current = term
 
     // Catch-up per docs/api.md: queue live chunks, replay scrollback, then drop overlap by `end`.
     let sbEnd: number | null = null
@@ -75,9 +78,19 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, label = 'Embe
     }
   }, [chatId, readOnly, autoFocus])
 
+  const [over, setOver] = useState(false)
+  const drop = (e: React.DragEvent) => {
+    e.preventDefault()
+    setOver(false)
+    if (readOnly) return
+    const text = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean).map(escapeShellPath).join(' ')
+    if (text) { termRef.current?.paste(text + ' '); termRef.current?.focus() }
+  }
   return (
     <div className="termwrap">
-      <div className="term" role="group" aria-label={label}><div className="term-host" ref={host} /></div>
+      <div className={over ? 'term dropping' : 'term'} role="group" aria-label={label}
+        onDragOver={(e) => { if (!readOnly && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }} onDrop={drop}><div className="term-host" ref={host} /></div>
       {!readOnly && <p className="term-hint">⌘Esc to leave the terminal</p>}
     </div>
   )

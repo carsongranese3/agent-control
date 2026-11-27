@@ -4,12 +4,17 @@ import type { Chat, Decision } from '../shared/types'
 
 export const isNeeds = (c: Chat) => c.status === 'needs_you' || c.status === 'exited'
 
+export const isFinished = (c: Chat) => c.status === 'needs_you' && c.needsReason === 'finished'
+
+/** Backslash-escape a path for a shell prompt, like iTerm: anything but plain path characters, incl. unicode spaces (U+202F in screenshot names). */
+export const escapeShellPath = (p: string) => p.replace(/\p{Cc}/gu, '').replace(/[^\p{L}\p{M}\p{N}_\-.,:/@%+=~]|\p{Zs}/gu, '\\$&')
+
 export function statusLabel(c: Chat): string {
   if (c.status === 'exited') return `Exited (code ${c.exitCode ?? '?'})`
   if (c.status === 'working') return 'Working'
   if (c.status === 'unknown') return 'Open'
   if (c.needsReason === 'permission') return 'Asking permission'
-  if (c.needsReason === 'finished') return 'Finished, waiting for you'
+  if (c.needsReason === 'finished') return 'Finished'
   return 'Waiting for input'
 }
 

@@ -196,5 +196,5 @@ test('AC33 security config: contextIsolation, no nodeIntegration, sandbox; rende
   }))
   expect(r).toMatchObject({ req: 'undefined', proc: 'undefined', mod: 'undefined', ipc: 'undefined' })
   expect(r.keys).toEqual(['addRoot', 'cloneGitHubRepo', 'dismissChat', 'endChat', 'fileUrl', 'getAppState', 'getOpenAtLogin', 'getProjectDocs', 'gitCommit', 'gitPush', 'gitStatus', 'listChats', 'listDir', 'listEntryItems', 'listGitHubRepos', 'listRoots', 'onAppStateChanged', 'onBrowserEscape', 'onBrowserOpen',
-    'onChatsChanged', 'onOpenChat', 'onPtyData', 'onTerminalExited', 'openTerminal', 'ptyResize', 'ptyScrollback', 'ptyWrite', 'readFile', 'refresh', 'removeRoot', 'setEntryFolder', 'setOpenAtLogin', 'setViewedChat', 'startChat', 'writeFile'])
+    'onChatsChanged', 'onOpenChat', 'onPtyData', 'onTerminalExited', 'openTerminal', 'pathForFile', 'ptyResize', 'ptyScrollback', 'ptyWrite', 'readFile', 'refresh', 'removeRoot', 'setEntryFolder', 'setOpenAtLogin', 'setViewedChat', 'startChat', 'writeFile'])
 })

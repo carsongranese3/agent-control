@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AppState, Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
-import { clock, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
+import { clock, isFinished, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
 
@@ -24,12 +24,13 @@ interface Props {
 
 function Card({ chat, now, page, onOpen, onEnd, onDismiss }: { chat: Chat; now: number; page?: string } & Pick<Props, 'onEnd' | 'onDismiss'> & { onOpen(): void }) {
   const needs = isNeeds(chat)
+  const fin = isFinished(chat)
   const c = clock(chat, now)
   return (
-    <article className={`card ${needs ? 'needs' : ''}`} style={{ viewTransitionName: vtName('card', chat.id) }}>
+    <article className={`card ${needs && !fin ? 'needs' : ''}`} style={{ viewTransitionName: vtName('card', chat.id) }}>
       <button className="open" onClick={onOpen}>
         <span className="row">
-          <span className="status" style={{ color: needs ? 'var(--needs)' : 'var(--working)' }}>{statusLabel(chat)}</span>
+          <span className="status" style={{ color: fin ? 'var(--done)' : needs ? 'var(--needs)' : 'var(--working)' }}>{statusLabel(chat)}</span>
           {c && <span className="mono" style={{ color: chat.status === 'needs_you' ? 'var(--needs)' : 'var(--muted)' }}>{c}</span>}
         </span>
         <span className="title">{chat.title}</span>
@@ -67,7 +68,9 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
   const [pick, setPick] = useState<string | null>(null)
   const selected = [pick, lastProj && key(lastProj)].find((k) => k && list.some((p) => key(p) === k)) ?? (list[0] ? key(list[0]) : '')
 
-  const needs = chats.filter(isNeeds).sort((a, b) => a.statusSince - b.statusSince)
+  const byAge = (a: Chat, b: Chat) => a.statusSince - b.statusSince
+  const needs = chats.filter((c) => isNeeds(c) && !isFinished(c)).sort(byAge)
+  const finished = chats.filter(isFinished).sort(byAge)
   const working = chats.filter((c) => !isNeeds(c)).sort((a, b) => a.statusSince - b.statusSince)
   const noClaude = appState ? !appState.claudeFound : false
   const blocked = noClaude || list.length === 0
@@ -146,6 +149,7 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
       </header>
 
       <Lane label="Needs you" color="var(--needs)" empty="Nothing waiting on you." chats={needs} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
+      <Lane label="Finished" color="var(--done)" empty="Nothing finished yet." chats={finished} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
       <Lane label="Working" color="var(--working)" empty="No chats working." chats={working} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
 
     </>

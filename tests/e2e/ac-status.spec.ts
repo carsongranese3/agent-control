@@ -37,7 +37,7 @@ test('AC19 :work -> Working; :stop -> Finished; :idle right after :stop keeps th
   await expect(lane('Working')).toContainText('flow')
   await expect(h1()).toHaveText('Nothing needs you')
   await api.write(h, c.id, ':stop\n')
-  await expect(card(h, 'flow')).toContainText('Finished, waiting for you')
+  await expect(card(h, 'flow')).toContainText('Finished')
   const before = (await api.chats(h))[0]
   const notesBefore = (await T(h)).notifications.length
   await sleep(1100)

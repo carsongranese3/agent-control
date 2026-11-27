@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Chat } from '../../src/shared/types'
 import { applyStatus, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
 
@@ -105,5 +105,70 @@ describe('titleFromTranscript / readTranscriptTitle', () => {
     expect(readTranscriptTitle(join(proj, 'link.jsonl'), proj)).toBeUndefined()
     const big = join(proj, 'big.jsonl'); writeFileSync(big, ai('old') + '\n' + 'x'.repeat(1100 * 1024) + '\n' + ai('new') + '\n')
     expect(readTranscriptTitle(big, proj)).toBe('new')
+  })
+})
+
+import { CAP_MS, parsePs, SETTLE_MS, settleStep, shellTrees } from '../../src/main/status'
+import { ChatManager } from '../../src/main/chats'
+
+describe('subagent hooks and settle rule', () => {
+  it('parses agent_id and accepts Subagent events', () => {
+    const id = '11111111-1111-4111-8111-111111111111'
+    const r = parseWire(Buffer.from(`${id}\n{"hook_event_name":"SubagentStart","agent_id":"a1"}`))
+    expect(r?.hook).toMatchObject({ event: 'SubagentStart', agentId: 'a1' })
+    expect(mapHook(r!.hook)).toBeNull()
+  })
+  it('settleStep', () => {
+    const q = { busy: false, waiting: false, waitedMs: 0, quietMs: 0 }
+    expect(settleStep(q)).toBe('finish')
+    expect(settleStep({ ...q, busy: true })).toBe('wait')
+    expect(settleStep({ ...q, waiting: true, quietMs: SETTLE_MS - 1 })).toBe('wait')
+    expect(settleStep({ ...q, waiting: true, quietMs: SETTLE_MS })).toBe('finish')
+    expect(settleStep({ ...q, busy: true, waiting: true, waitedMs: CAP_MS })).toBe('finish')
+  })
+  it('shellTrees finds background shells only, minus baseline and hook.sh', () => {
+    const rows = parsePs([
+      '10 1 claude', '11 10 /bin/zsh -c sleep 99', '12 11 sleep 99', '13 10 node mcp.js', '14 13 -bash',
+      '15 10 /bin/sh /app/resources/hook/hook.sh', '16 10 /bin/zsh -c npm run dev', '17 16 node server.js', '99 1 /bin/zsh'
+    ].join('\n'))
+    expect(shellTrees(rows, 10, new Set([14])).map((c) => c.pid)).toEqual([11, 16])
+    expect(shellTrees(rows, 10, new Set()).find((c) => c.pid === 16)?.tree).toEqual([16, 17])
+  })
+})
+
+describe('ChatManager Stop with work in flight', () => {
+  it('stays working while a subagent runs, then finishes after the settle delay', async () => {
+    vi.useFakeTimers()
+    const needs: unknown[] = []
+    const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou: (c) => needs.push(c), onRemoved() {} }, async () => [])
+    // bypass pty: register an entry directly
+    const chat = { id: 'c', status: 'working', statusSince: 0 } as never
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, subs: new Set(), seq: 0, lastHook: 0 })
+    m.hook('c', { event: 'SubagentStart', agentId: 'a' })
+    m.hook('c', { event: 'Stop' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(m.get('c')?.status).toBe('working')
+    m.hook('c', { event: 'SubagentStop', agentId: 'a' })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(m.get('c')?.status).toBe('working')
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(m.get('c')?.status).toBe('needs_you')
+    expect(needs).toHaveLength(1)
+    m.hook('c', { event: 'Stop' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(needs).toHaveLength(1)
+    vi.useRealTimers()
+  })
+  it('a resumed turn cancels the pending finish', async () => {
+    vi.useFakeTimers()
+    const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou() {}, onRemoved() {} }, async () => [5])
+    const chat = { id: 'c', status: 'working', statusSince: 0 } as never
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, subs: new Set(), seq: 0, lastHook: 0 })
+    m.hook('c', { event: 'Stop' })
+    await vi.advanceTimersByTimeAsync(4_000)
+    m.hook('c', { event: 'PreToolUse' })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(m.get('c')?.status).toBe('working')
+    vi.useRealTimers()
   })
 })

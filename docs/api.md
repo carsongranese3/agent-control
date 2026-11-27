@@ -1,7 +1,7 @@
 # IPC contract: main process <-> renderer
 
 Status: locked for v1 (2026-11-21); v2 additions locked 2026-11-22 (`specs/v2.md`, marked **v2**). Source: `specs/v1.md`. Not HTTP. Names below are law for both builders.
-The GitHub tab's (§7) and Git panel's (§2 Git, §8) types and ErrorCodes are in `src/shared/types.ts` only, not repeated in §1.
+`EntryItem` (§2 Roots), the GitHub tab's (§7) and Git panel's (§2 Git, §8) types and ErrorCodes are in `src/shared/types.ts` only, not repeated in §1.
 Spec vocabulary wins: a chat's project is `repo`, per spec §2.
 
 - Renderer reaches main only through `window.agentControl` (preload `contextBridge.exposeInMainWorld`). No Node, no `ipcRenderer` in the renderer.
@@ -85,7 +85,7 @@ export type Result<T> =
   | { ok: false; error: { code: ErrorCode; message: string } }
 ```
 
-Errors: `invoke` rejections lose custom fields across the bridge, so the fallible calls (`startChat`, and v2 `addRoot`, `removeRoot`, `setEntryFolder`) return `Result<T>`. `listDir`, `readFile` and `gitStatus` encode failure in their `state` field; `gitCommit`/`gitPush` return `GitResult`. Every other call never rejects: bad or unknown input is a silent no-op or an empty value.
+Errors: `invoke` rejections lose custom fields across the bridge, so the fallible calls (`startChat`, `openTerminal`, `cloneGitHubRepo`, and v2 `addRoot`, `removeRoot`, `setEntryFolder`) return `Result<T>`. `listDir`, `readFile` and `gitStatus` encode failure in their `state` field; `gitCommit`/`gitPush`/`writeFile` return `GitResult`. Every other call never rejects: bad or unknown input is a silent no-op or an empty value.
 
 ## 2. `window.agentControl`
 
@@ -100,10 +100,12 @@ export interface AgentControlApi {
   addRoot(): Promise<Result<{ root: Root; added: boolean }>>   // added=false: duplicate, root is the existing one
   removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op, current list
   setEntryFolder(id: string, reset?: boolean): Promise<Result<Root[]>> // folder dialog for a rail entry, or reset to its default; resolves to AppState.entries
+  listEntryItems(id: string): Promise<EntryItem[]>                     // 'skills' | 'agents' | 'plugins'; never rejects
 
-  // Files (v2, read-only)
+  // Files (v2)
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
+  writeFile(root: string, repo: string, relPath: string, text: string): Promise<GitResult>
   fileUrl(root: string, repo: string, relPath: string): Promise<string | null>   // agent-file:// URL for the Browser webview; null if invalid
 
   // Git (§8)
@@ -121,8 +123,11 @@ export interface AgentControlApi {
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
 
   // Terminal
+  openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's login shell (reused while alive); its id works with the pty* calls
+  onTerminalExited(cb: (id: string) => void): Unsubscribe
   ptyScrollback(chatId: string): Promise<{ data: string; end: number }>
   ptyWrite(chatId: string, data: string): void
+  pathForFile(file: File): string
   ptyResize(chatId: string, cols: number, rows: number): void
   onPtyData(chatId: string, cb: (data: string, end: number) => void): Unsubscribe
 
@@ -131,6 +136,12 @@ export interface AgentControlApi {
   onAppStateChanged(cb: (state: AppState) => void): Unsubscribe
   getOpenAtLogin(): Promise<boolean>
   setOpenAtLogin(value: boolean): Promise<boolean>   // resolves to the value the OS reports afterwards
+
+  // GitHub (§7) and Browser (§8)
+  listGitHubRepos(): Promise<GitHubList>                               // never rejects
+  cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
+  onBrowserOpen(cb: (m: { chatId: string; url: string }) => void): Unsubscribe  // a chat ran `open <http(s) url>`
+  onBrowserEscape(cb: () => void): Unsubscribe                           // Esc pressed inside the Browser webview
 }
 ```
 
@@ -142,7 +153,7 @@ export interface AgentControlApi {
 
 ### Roots (v2)
 - A root is a folder whose direct `.git`-containing children are projects. The default root (`id: 'default'`) is `~/dev/GitHub`, or `AGENT_CONTROL_REPOS_ROOT` under test; it can't be removed. The renderer refers to roots only by `id` and never sends a path.
-- **The Claude entry:** the reserved root id `'claude'` is not in `listRoots`/`AppState.roots`; it holds exactly one project, `name: 'Claude'`, which is `~/.claude` (realpath; `AGENT_CONTROL_CLAUDE_DIR` under test). `refresh` appends `{ root: 'claude', name: 'Claude', docs }` to `projects` when that folder exists. `listDir`/`readFile`/`getProjectDocs`/`startChat` accept it with the same rules as a repo; any other name under `'claude'` is `INVALID_REPO`, a missing folder is `REPO_GONE`. A chat started there has `root: 'claude', repo: 'Claude'`. The left rail shows it as a "Claude" item under Chats and Projects (only when the folder exists); the sidebar, project grid and board root groups do not.
+- **The Claude entry:** the reserved root id `'claude'` is not in `listRoots`/`AppState.roots`; it holds exactly one project, `name: 'Claude'`, which is `~/.claude` (realpath; `AGENT_CONTROL_CLAUDE_DIR` under test). `refresh` appends `{ root: 'claude', name: 'Claude', docs }` to `projects` when that folder exists. `listDir`/`readFile`/`getProjectDocs`/`startChat` accept it with the same rules as a repo; any other name under `'claude'` is `INVALID_REPO`, a missing folder is `REPO_GONE`. A chat started there has `root: 'claude', repo: 'Claude'`. The left rail shows it as a "Claude" item under Chats and Projects (a missing folder shows a "Choose Claude folder" button, like the other entries); the sidebar, project grid and board root groups do not.
 - **Skills / Agents / Plugins entries:** reserved root ids `'skills'`, `'agents'`, `'plugins'` work exactly like `'claude'`, each with one project (`'Skills'`, `'Agents'`, `'Plugins'`). `refresh` appends each whose folder exists. GitHub is its own tab (§7).
 - **Entry folders:** each of the four entries has a folder the user can choose; with none chosen, Claude's is `~/.claude` and the others are `<Claude's folder>/skills|agents|plugins` (so choosing Claude's folder moves the defaults too). `AppState.entries: Root[]` lists all four in order `claude, skills, agents, plugins`, with `display` the folder, `state` its `rootState`, and `isDefault: true` when no folder is chosen. Rail items: "Open <Name>" when the folder exists, else "Choose <Name> folder" (click opens the folder dialog). Right-click (or the context-menu key) opens a menu "<Name> folder" showing the folder, with **Choose folder…** and **Use default** (disabled when `isDefault`). Changing the folder of the entry being viewed closes that view.
 - `listEntryItems(id)` (2026-11-25): what the Skills / Agents / Plugins pages show as cards, read fresh from that entry's folder on each call. `id` is `'skills' | 'agents' | 'plugins'`; anything else (including `'claude'`) or a missing/unreadable folder resolves to `[]`. Never rejects. Returns `EntryItem[]` (`{name, description, file, group}`; `group` is `null` for every skill and plugin) sorted by `name` case-insensitive, at most 500 (at most 2,000 candidates are read per listing, before any frontmatter is parsed):
@@ -203,6 +214,7 @@ export interface AgentControlApi {
   3. For each queued or later chunk with start = `end - data.length`: skip if `end <= sb.end`; if `start < sb.end` write `data.slice(sb.end - start)`; else write `data`.
   4. Call `ptyResize` with the fitted size. A disposed xterm is rebuilt the same way.
 - `ptyWrite(chatId, data)`: fire-and-forget. `data` goes to the pty **unmodified** (keystrokes, paste, Esc and Ctrl sequences). Ignored for exited or unknown chats. The renderer sets the terminal read-only for exited chats.
+- `pathForFile(file)`: synchronous, preload-only (Electron `webUtils.getPathForFile`); the absolute path of a dropped `File`, or `""` when it has none (e.g. an image dragged out of a web page). Nothing is sent to main.
 - `ptyResize(chatId, cols, rows)`: integers 1..1000, otherwise ignored. The pty starts at 120x32 and the renderer resizes after mount.
 
 ### Project terminal (2026-11-25)
@@ -241,6 +253,8 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `onPtyData` | `pty:data` | main -> renderer, payload `{ chatId, data, end }` |
 | `onAppStateChanged` | `app:stateChanged` | main -> renderer, payload `AppState` |
 | `onTerminalExited` | `terminal:exited` | main -> renderer, payload `string` (shell id) |
+| `onBrowserOpen` | `browser:open` | main -> renderer, payload `{ chatId, url }` |
+| `onBrowserEscape` | `browser:escape` | main -> renderer, no payload |
 
 Handlers must validate the sender (the app's own window `webContents` only).
 
@@ -255,9 +269,9 @@ Handlers must validate the sender (the app's own window `webContents` only).
 
 **Socket**: one message per connection. The hook script connects, writes the message, ends the connection. Main reads until end and aborts and drops the connection if more than 1 MiB (1,048,576 bytes; PostToolUse payloads include tool output). Mode 0600 socket (`<userData>/ac.sock`) in the 0700 data dir; if that path is over 100 bytes, a short fallback under `os.tmpdir()` (spec §9).
 
-**Wire format**: line 1 is the chat id (from `AGENT_CONTROL_CHAT_ID`), then `\n`, then Claude Code's raw hook JSON exactly as received on stdin. Main parses only `hook_event_name`, `notification_type`, `message`, `tool_name` and `transcript_path`. On `Stop`/`StopFailure`, for a chat started with no (or a blank) name, main reads `transcript_path` if its real path ends `.jsonl` and sits under `<claude dir>/projects/`, scans at most the file's last 1 MiB, and sets `title` to the last `custom-title` record's `customTitle`, else the last `ai-title` record's `aiTitle` (through the normal title rules), then sends `chats:changed`. Any error keeps the current title; a chat the user named is never retitled.
+**Wire format**: line 1 is the chat id (from `AGENT_CONTROL_CHAT_ID`), then `\n`, then Claude Code's raw hook JSON exactly as received on stdin. Main parses only `hook_event_name`, `notification_type`, `message`, `tool_name`, `agent_id` and `transcript_path`. On `Stop`/`StopFailure`, for a chat started with no (or a blank) name, main reads `transcript_path` if its real path ends `.jsonl` and sits under `<claude dir>/projects/`, scans at most the file's last 1 MiB, and sets `title` to the last `custom-title` record's `customTitle`, else the last `ai-title` record's `aiTitle` (through the normal title rules), then sends `chats:changed`. Any error keeps the current title; a chat the user named is never retitled.
 
-Main accepts only: a first line that is a UUID of a **live** chat, valid JSON object after it, and `hook_event_name` in `UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure | PermissionRequest | Notification | Stop | StopFailure | AgentControlOpenUrl`. `AgentControlOpenUrl` is not a status event: if `url` is a string of at most 4096 chars whose protocol is `http:`/`https:`, main sends `browser:open` `{ chatId, url }` to the renderer (§8); else it drops it. Else it drops the message silently and logs in main. `PermissionRequest` message = `Claude needs your permission to use ${tool_name}`; messages are truncated to 500 chars. Status mapping is spec §3 (an unlisted `notification_type` is accepted and ignored).
+Main accepts only: a first line that is a UUID of a **live** chat, valid JSON object after it, and `hook_event_name` in `UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure | PermissionRequest | Notification | Stop | StopFailure | SubagentStart | SubagentStop | AgentControlOpenUrl`. `AgentControlOpenUrl` is not a status event: if `url` is a string of at most 4096 chars whose protocol is `http:`/`https:`, main sends `browser:open` `{ chatId, url }` to the renderer (§8); else it drops it. Else it drops the message silently and logs in main. `PermissionRequest` message = `Claude needs your permission to use ${tool_name}`; messages are truncated to 500 chars. Status mapping is spec §3 (an unlisted `notification_type` is accepted and ignored). `SubagentStart`/`SubagentStop` only add/remove `agent_id` (a string of at most 128 chars, else ignored; at most 256 tracked per chat) in the chat's running-subagent set; they never change status. **Finished means everything finished**: on `Stop`/`StopFailure`, if no subagent is running and the chat has no background shell, the chat goes `needs_you`/`finished` at once. Otherwise it stays `working`, main re-checks every 3 s, and it goes finished (one notification) once nothing is in flight and no hook has arrived for 5 s; any other hook (a resumed turn) cancels the wait. Background shell = a `zsh/bash/sh/fish/dash` process under the chat's `claude` pid (`/bin/ps -A -o pid=,ppid=,command=`), not present at the chat's first `UserPromptSubmit` (MCP servers), not the app's own `hook.sh`, and whose subtree has no listening TCP socket (`/usr/sbin/lsof`, a dev server). Safety cap: after 60 min of waiting it goes finished anyway.
 
 **Hook script**: `resources/hook/hook.sh`, run as `/bin/sh <path>` (packaged: `Contents/Resources/resources/hook/hook.sh`, via electron-builder `extraResources`). It writes the chat id line, then stdin, to `/usr/bin/nc -U -w 1 "$AGENT_CONTROL_SOCKET"`. It prints nothing to stdout or stderr and always exits 0. With no chat id or no socket it just drains stdin. No Node or Electron starts per hook.
 
@@ -268,7 +282,8 @@ Main accepts only: a first line that is a UUID of a **live** chat, valid JSON ob
   "hooks": {
     "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "command": "<CMD>", "timeout": 5 }] }],
     "PreToolUse": "...same shape...", "PostToolUse": "...", "PostToolUseFailure": "...",
-    "PermissionRequest": "...", "Notification": "...", "Stop": "...", "StopFailure": "..."
+    "PermissionRequest": "...", "Notification": "...", "Stop": "...", "StopFailure": "...",
+    "SubagentStart": "...", "SubagentStop": "..."
   }
 }
 ```

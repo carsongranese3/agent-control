@@ -162,3 +162,15 @@ test('AC17 GitHub is a real tab (not a placeholder); entries with no folder offe
   for (const n of ['Claude', 'Skills', 'Agents', 'Plugins']) await expect(nav.getByRole('button', { name: `Choose ${n} folder` })).toBeVisible()
   await expect(b).toHaveAttribute('aria-current', 'page')
 })
+
+test('Finished lane sits between Needs you and Working; a finished chat lands there and the h1 does not count it', async () => {
+  h = await launchWith({})
+  await expect(h.page.getByText('Nothing finished yet.')).toBeVisible()
+  const c = await api.startWorking(h, 'alpha', 'done one')
+  await api.write(h, c.id, ':stop\n')
+  const lane = (n: string) => h.page.locator('section.lane').filter({ has: h.page.getByRole('heading', { level: 2, name: n }) })
+  await expect(lane('Finished').locator('article').filter({ hasText: 'done one' })).toContainText('Finished')
+  await expect(lane('Finished').getByRole('button', { name: 'End' })).toBeVisible()
+  await expect(h1()).toHaveText('Nothing needs you')
+  expect(await h.page.locator('section.lane h2').allTextContents()).toEqual(['Needs you0', 'Finished1', 'Working0'])
+})

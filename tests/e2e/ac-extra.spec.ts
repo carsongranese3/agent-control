@@ -8,7 +8,7 @@ let h: Harness
 test.afterEach(async () => { await closeApp(h) })
 const mode = (p: string) => statSync(p).mode & 0o777
 
-test('SEC data dir is 0700, socket and settings file are 0600; settings hold only hooks, 8 events, timeout 5, no matcher', async () => {
+test('SEC data dir is 0700, socket and settings file are 0600; settings hold only hooks, 10 events, timeout 5, no matcher', async () => {
   h = await launchWith({})
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   expect(mode(h.userData)).toBe(0o700)
@@ -16,7 +16,7 @@ test('SEC data dir is 0700, socket and settings file are 0600; settings hold onl
   expect(mode(join(h.userData, 'hooks-settings.json'))).toBe(0o600)
   const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
   expect(Object.keys(s)).toEqual(['hooks'])
-  expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'Stop', 'StopFailure', 'UserPromptSubmit'])
+  expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
   for (const g of Object.values<any>(s.hooks)) {
     expect(g).toHaveLength(1)
     expect(g[0].matcher).toBeUndefined()
@@ -36,7 +36,7 @@ test('EDGE a long user-data path falls back to a short tmp socket and status sti
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   const c = await api.start(h, 'alpha', 'long path')
   await api.write(h, c.id, ':stop\n')
-  await expect(card(h, 'long path')).toContainText('Finished, waiting for you')
+  await expect(card(h, 'long path')).toContainText('Finished')
   expect(mode(h.userData)).toBe(0o700)
 })
 
@@ -45,7 +45,7 @@ test('EDGE a stale socket file from a crashed run is replaced at launch', async 
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   const c = await api.start(h, 'alpha', 'after stale')
   await api.write(h, c.id, ':stop\n')
-  await expect(card(h, 'after stale')).toContainText('Finished, waiting for you')
+  await expect(card(h, 'after stale')).toContainText('Finished')
 })
 
 test('EDGE IPC with unknown ids / bad payloads is a silent no-op and never rejects', async () => {

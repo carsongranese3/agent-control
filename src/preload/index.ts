@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { AgentControlApi } from '../shared/types'
 
 const on = <T>(channel: string, cb: (p: T) => void) => {
@@ -37,6 +37,7 @@ const api: AgentControlApi = {
   onTerminalExited: (cb) => on('terminal:exited', cb),
   ptyScrollback: (id: string) => ipcRenderer.invoke('pty:scrollback', id),
   ptyWrite: (id: string, data: string) => ipcRenderer.send('pty:write', id, data),
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
   ptyResize: (id: string, cols: number, rows: number) => ipcRenderer.send('pty:resize', id, cols, rows),
   onPtyData: (id: string, cb: (data: string, end: number) => void) => {
     const f = (m: { chatId: string; data: string; end: number }) => { if (m.chatId === id) cb(m.data, m.end) }

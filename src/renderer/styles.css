@@ -3,7 +3,7 @@
   --bg: #16171B; --rail: #121317; --sidebar: #18191D; --surface: #1E2026;
   --border: #2C2F37; --text: #E8E6E1; --strong: #F0EEE9; --muted: #A3A3AD; --faint: #8E8E98;
   --needs: #F2B84B; --needs-hi: #FFD27A; --working: #5CC8B8; --term: #101114;
-  --git-mod: #E2C08D; --git-add: #73C991; --git-del: #E57373;
+  --git-mod: #E2C08D; --git-add: #73C991; --done: #73C991; --git-del: #E57373;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
 }
@@ -191,6 +191,16 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .btoolbar .btn { min-width: 36px; padding: 0; }
 .burl { flex: 1; min-width: 0; min-height: 36px; font: 13px var(--mono); }
 .bview { flex: 1; min-height: 0; border: 1px solid #24262D; border-radius: 12px; overflow: hidden; background: #fff; }
+.bview[hidden] { display: none; }
+.btabs { display: flex; gap: 2px; align-items: center; border-bottom: 1px solid #24262D; flex: none; overflow-x: auto; }
+.btab { display: flex; align-items: center; max-width: 200px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.btab[data-active="true"] { border-bottom-color: var(--needs); }
+.btab-name { background: none; border: 0; padding: 6px 4px 6px 12px; color: var(--muted); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btab[data-active="true"] .btab-name { color: var(--strong); }
+.btab-x { background: none; border: 0; padding: 2px 6px; margin-right: 4px; border-radius: 6px; color: var(--muted); font-size: 15px; line-height: 1; }
+.btab-x:hover { color: var(--strong); background: var(--surface); }
+.btab-new { min-height: 28px; min-width: 28px; padding: 0; }
+.term.dropping { border-color: var(--needs); box-shadow: inset 0 0 0 1px var(--needs); }
 .pactions { display: flex; gap: 8px; flex-wrap: wrap; }
 .pimgwrap { background: conic-gradient(#1B1C21 25%, #22242A 0 50%, #1B1C21 0 75%, #22242A 0) 0 0 / 16px 16px; border: 1px solid #24262D; border-radius: 12px; padding: 12px; overflow: auto; }
 .pimg { display: block; max-width: 100%; height: auto; margin: 0 auto; }

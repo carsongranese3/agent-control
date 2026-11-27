@@ -55,3 +55,29 @@ test('chat links open in the Browser tab: `open <url>` from the chat, a clicked 
   await expect(browserTab).toHaveAttribute('aria-selected', 'true')
   await expect.poll(guestTitle, { timeout: 10000 }).toBe('page/three')
 })
+
+test('Browser tabs: an open request adds a tab, the same URL focuses it, tabs switch, and closing the last leaves a New tab', async () => {
+  h = await launchWith()
+  const p = h.page
+  await newChatIn(h, 'alpha', undefined, 'c1')
+  const id = (await api.chats(h))[0].id
+  const tabs = p.getByRole('tablist', { name: 'Browser tabs' })
+  await api.write(h, id, `:open ${base}/a\n`)
+  await expect(tabs.getByRole('tab', { name: 'page/a' })).toHaveAttribute('aria-selected', 'true', { timeout: 10000 })
+  await api.write(h, id, `:open ${base}/b\n`)
+  await expect(tabs.getByRole('tab', { name: 'page/b' })).toHaveAttribute('aria-selected', 'true', { timeout: 10000 })
+  await expect(tabs.getByRole('tab')).toHaveCount(2)
+  await tabs.getByRole('tab', { name: 'page/a' }).click()
+  await expect(p.getByRole('textbox', { name: 'Address' })).toHaveValue(`${base}/a`)
+  await api.write(h, id, `:open ${base}/b\n`) // same URL as tab b: focuses it, no third tab
+  await expect(tabs.getByRole('tab', { name: 'page/b' })).toHaveAttribute('aria-selected', 'true')
+  await expect(tabs.getByRole('tab')).toHaveCount(2)
+  await p.getByRole('button', { name: 'New tab' }).click()
+  await expect(tabs.getByRole('tab', { name: 'New tab' })).toHaveAttribute('aria-selected', 'true')
+  await p.getByRole('button', { name: 'Close New tab' }).click()
+  await p.getByRole('button', { name: 'Close page/a' }).click()
+  await p.getByRole('button', { name: 'Close page/b' }).click()
+  await expect(tabs.getByRole('tab')).toHaveCount(1)
+  await expect(tabs.getByRole('tab', { name: 'New tab' })).toBeVisible()
+  await expect(p.getByText('Enter a URL')).toBeVisible()
+})

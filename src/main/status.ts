@@ -2,13 +2,13 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } fro
 import { sep } from 'node:path'
 import type { Chat, NeedsReason } from '../shared/types'
 
-export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; url?: string; transcriptPath?: string }
+export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string }
 export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; message?: string } | null
 
 /** Not a Claude Code hook: sent by resources/bin/open when a chat opens a web URL (api.md §3). */
 export const OPEN_URL = 'AgentControlOpenUrl'
 const ALLOWED = new Set(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
-  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', OPEN_URL])
+  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', OPEN_URL])
 const INPUT_TYPES = new Set(['idle_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isUuid = (s: unknown): s is string => typeof s === 'string' && UUID.test(s)
@@ -25,7 +25,7 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   const event = p.hook_event_name
   if (typeof event !== 'string' || !ALLOWED.has(event)) return null
   const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
-  return { chatId, hook: { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), url: s(p.url), transcriptPath: s(p.transcript_path) } }
+  return { chatId, hook: { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), agentId: typeof p.agent_id === 'string' && p.agent_id.length <= 128 ? p.agent_id : undefined, url: s(p.url), transcriptPath: s(p.transcript_path) } }
 }
 
 export function mapHook(h: Hook): Next {
@@ -97,4 +97,51 @@ export function readTranscriptTitle(path: string, projectsDir: string): string |
       return titleFromTranscript(start > 0 ? t.slice(t.indexOf('\n') + 1) : t)
     } finally { closeSync(fd) }
   } catch { return undefined }
+}
+
+
+// ---- "Finished" = everything finished (decisions 2026-11-27)
+export const SETTLE_MS = 5_000
+export const RECHECK_MS = 3_000
+export const CAP_MS = 60 * 60_000 // shortcut: after 60 min of waiting the chat goes Finished anyway, tune if long builds hit it
+
+/** After a Stop: finish now, or keep waiting. `waiting` = an earlier check found work in flight. */
+export function settleStep(s: { busy: boolean; waiting: boolean; waitedMs: number; quietMs: number }): 'finish' | 'wait' {
+  if (s.waiting && s.waitedMs >= CAP_MS) return 'finish'
+  if (s.busy) return 'wait'
+  return !s.waiting || s.quietMs >= SETTLE_MS ? 'finish' : 'wait'
+}
+
+export interface PsRow { pid: number; ppid: number; command: string }
+export function parsePs(text: string): PsRow[] {
+  const rows: PsRow[] = []
+  for (const l of text.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)
+    if (m) rows.push({ pid: +m[1], ppid: +m[2], command: m[3] })
+  }
+  return rows
+}
+const SHELLS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash'])
+const isShell = (command: string) => SHELLS.has((command.split(/\s+/)[0].split('/').pop() ?? '').replace(/^-/, ''))
+
+/** Shell processes under `root` (not in `baseline`, not the app's own hook.sh), each with its subtree pids. */
+export function shellTrees(rows: PsRow[], root: number, baseline: ReadonlySet<number>): { pid: number; tree: number[] }[] {
+  const kids = new Map<number, PsRow[]>()
+  for (const r of rows) kids.set(r.ppid, [...(kids.get(r.ppid) ?? []), r])
+  const sub = (pid: number, seen = new Set<number>()): number[] => {
+    if (seen.has(pid)) return []
+    seen.add(pid)
+    return [pid, ...(kids.get(pid) ?? []).flatMap((k) => sub(k.pid, seen))]
+  }
+  const out: { pid: number; tree: number[] }[] = []
+  const walk = (pid: number, seen: Set<number>) => {
+    for (const k of kids.get(pid) ?? []) {
+      if (seen.has(k.pid)) continue
+      seen.add(k.pid)
+      if (isShell(k.command) && !k.command.includes('hook/hook.sh') && !baseline.has(k.pid)) out.push({ pid: k.pid, tree: sub(k.pid) })
+      walk(k.pid, seen)
+    }
+  }
+  walk(root, new Set())
+  return out
 }

@@ -147,6 +147,7 @@ export interface AgentControlApi {
   onTerminalExited(cb: (id: string) => void): Unsubscribe
   ptyScrollback(chatId: string): Promise<{ data: string; end: number }>
   ptyWrite(chatId: string, data: string): void
+  pathForFile(file: File): string
   ptyResize(chatId: string, cols: number, rows: number): void
   onPtyData(chatId: string, cb: (data: string, end: number) => void): Unsubscribe
   getAppState(): Promise<AppState>
