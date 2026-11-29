@@ -35,6 +35,19 @@ export interface Chat {
   statusSince: number          // when the current status/reason began
   startedAt: number
   exitCode?: number            // present only when status === 'exited'
+  running?: { text: string; since: number }   // latest-started in-flight non-background Bash command: text = description if non-empty, else command; since = epoch ms; absent when none
+}
+
+// A Bash command a chat ran (docs/api.md §2 Chats, §3). In memory only.
+export interface ChatCommand {
+  id: string                   // the hook's tool_use_id
+  command: string              // max 500 chars
+  description?: string         // max 200 chars; absent when empty
+  background: boolean          // run_in_background: no duration shown
+  startedAt: number            // epoch ms (main's clock when PreToolUse arrived)
+  endedAt?: number             // absent while running
+  ok?: boolean                 // undefined while running; false after PostToolUseFailure
+  output?: string              // max 4096 chars, the END kept; absent when none
 }
 
 export interface AppState {
@@ -142,6 +155,8 @@ export interface AgentControlApi {
   listChats(): Promise<Chat[]>
   setViewedChat(chatId: string | null): void
   onChatsChanged(cb: (chats: Chat[]) => void): Unsubscribe
+  chatCommands(chatId: string): Promise<ChatCommand[]>                 // oldest to newest, running included; unknown chat: []
+  onChatCommandsChanged(cb: (chatId: string) => void): Unsubscribe     // refetch chatCommands(chatId)
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
   openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's login shell (reused while alive); its id works with the pty* calls
   onTerminalExited(cb: (id: string) => void): Unsubscribe

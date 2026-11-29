@@ -166,6 +166,15 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .gname { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
 .gdir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
 .gchange .tstat { margin-left: auto; }
+.running { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.cmds { flex: none; border: 1px solid #24262D; border-radius: 8px; font-size: 13px; }
+.cmds .ghead { position: static; background: none; padding: 4px 0; }
+.cmdlist { max-height: 40vh; overflow-y: auto; padding-bottom: 6px; }
+.gchange.cmd { padding-left: 10px; }
+.cname { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.cmark { flex: none; width: 12px; text-align: center; font: 11px var(--mono); }
+.cmark.run { color: var(--working); } .cmark.ok { color: var(--git-add); } .cmark.bad { color: var(--git-del); }
+.cout { margin: 2px 10px 6px 28px; max-height: 200px; overflow: auto; white-space: pre-wrap; color: var(--muted); background: #14151A; border-color: #24262D; }
 .gcommit { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
 .gcommit .field { min-height: 0; padding: 6px 8px; resize: vertical; font-size: 12px; border-radius: 6px; }
 .gbtn { background: #2F6FEB; color: #fff; border: 0; width: 100%; }

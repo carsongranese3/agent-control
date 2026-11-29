@@ -1,8 +1,9 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { sep } from 'node:path'
-import type { Chat, NeedsReason } from '../shared/types'
+import type { Chat, ChatCommand, NeedsReason } from '../shared/types'
 
-export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string }
+export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
+  bash?: { id: string; command: string; description?: string; background: boolean; output?: string } }
 export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; message?: string } | null
 
 /** Not a Claude Code hook: sent by resources/bin/open when a chat opens a web URL (api.md §3). */
@@ -25,7 +26,63 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   const event = p.hook_event_name
   if (typeof event !== 'string' || !ALLOWED.has(event)) return null
   const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
-  return { chatId, hook: { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), agentId: typeof p.agent_id === 'string' && p.agent_id.length <= 128 ? p.agent_id : undefined, url: s(p.url), transcriptPath: s(p.transcript_path) } }
+  const hook: Hook = { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), agentId: typeof p.agent_id === 'string' && p.agent_id.length <= 128 ? p.agent_id : undefined, url: s(p.url), transcriptPath: s(p.transcript_path) }
+  if (p.tool_name === 'Bash') hook.bash = bashOf(p)
+  return { chatId, hook }
+}
+
+/** Bash fields of a Pre/Post hook (api.md §3 "Bash command tracking"); undefined = not trackable. */
+function bashOf(p: Record<string, unknown>): Hook['bash'] {
+  const id = p.tool_use_id, i = p.tool_input as Record<string, unknown> | null
+  if (typeof id !== 'string' || id.length > 128 || !i || typeof i !== 'object' || typeof i.command !== 'string') return undefined
+  const r = p.tool_response as Record<string, unknown> | string | null | undefined
+  let out = ''
+  if (typeof r === 'string') out = r.slice(-4096)
+  else if (r && typeof r === 'object') {
+    out = typeof r.stdout === 'string' ? r.stdout.slice(-4096) : ''
+    if (typeof r.stderr === 'string' && r.stderr) out += '\n' + r.stderr.slice(-4096)
+  }
+  const d = typeof i.description === 'string' ? i.description.slice(0, 200) : ''
+  return { id, command: i.command.slice(0, 500), description: d || undefined, background: i.run_in_background === true, output: out ? out.slice(-4096) : undefined }
+}
+
+const MAX_DONE = 100, MAX_RUNNING = 32
+/** Mutates a chat's command log (oldest first). Returns true if it changed. Pre adds, Post/PostFailure close; Stop/StopFailure/UserPromptSubmit drop the running ones. */
+export function applyTool(cmds: ChatCommand[], h: Hook, now: number): boolean {
+  const ev = h.event
+  if (ev === 'Stop' || ev === 'StopFailure' || ev === 'UserPromptSubmit') {
+    const keep = cmds.filter((c) => c.endedAt !== undefined)
+    if (keep.length === cmds.length) return false
+    cmds.splice(0, cmds.length, ...keep)
+    return true
+  }
+  const b = h.bash
+  if (!b) return false
+  const at = cmds.findIndex((c) => c.id === b.id)
+  if (ev === 'PreToolUse') {
+    if (at >= 0 || cmds.filter((c) => c.endedAt === undefined).length >= MAX_RUNNING) return false
+    cmds.push({ id: b.id, command: b.command, ...(b.description && { description: b.description }), background: b.background, startedAt: now })
+    return true
+  }
+  if (ev !== 'PostToolUse' && ev !== 'PostToolUseFailure') return false
+  const c = cmds[at]
+  if (!c || c.endedAt !== undefined) return false
+  c.endedAt = now
+  c.ok = ev === 'PostToolUse' || b.background
+  if (b.background) c.background = true
+  if (b.output) c.output = b.output
+  const done = cmds.filter((x) => x.endedAt !== undefined)
+  if (done.length > MAX_DONE) cmds.splice(cmds.indexOf(done[0]), 1)
+  return true
+}
+
+/** The latest-started in-flight non-background command, for Chat.running. */
+export function runningOf(cmds: ChatCommand[]): Chat['running'] {
+  for (let i = cmds.length - 1; i >= 0; i--) {
+    const c = cmds[i]
+    if (c.endedAt === undefined && !c.background) return { text: c.description || c.command, since: c.startedAt }
+  }
+  return undefined
 }
 
 export function mapHook(h: Hook): Next {

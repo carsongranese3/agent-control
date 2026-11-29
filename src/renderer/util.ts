@@ -18,14 +18,18 @@ export function statusLabel(c: Chat): string {
   return 'Waiting for input'
 }
 
-export function clock(c: Chat, now: number): string | null {
-  if (c.status !== 'working') return null // only Working shows a clock (v2 §4)
-  const s = Math.max(0, Math.floor((now - c.statusSince) / 1000))
+/** h:mm:ss or m:ss between two ms timestamps. */
+export function elapsed(from: number, to: number): string {
+  const s = Math.max(0, Math.floor((to - from) / 1000))
   const h = Math.floor(s / 3600)
-  const t = h
+  return h
     ? `${h}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
     : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-  return t
+}
+
+export function clock(c: Chat, now: number): string | null {
+  if (c.status !== 'working') return null // only Working shows a clock (v2 §4)
+  return elapsed(c.statusSince, now)
 }
 
 export function when(d: Decision | undefined): string {

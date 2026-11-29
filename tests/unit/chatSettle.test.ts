@@ -68,3 +68,22 @@ describe('ChatManager Stop settle', () => {
     expect(st().needsReason).toBe('finished')
   })
 })
+
+describe('ChatManager Bash running', () => {
+  it('fires onChange only when Chat.running changes; commands callback on every change', async () => {
+    let changes = 0; const cc: string[] = []
+    const m = new ChatManager({ onChange: () => { changes++ }, onCommandsChanged: (id: string) => cc.push(id), onData() {}, onNeedsYou() {}, onRemoved() {} }, async () => [])
+    m.start({ chat: chat(), file: 'x', args: [], cwd: '/', env: {} } as never)
+    const bash = (id: string, background = false) => ({ id, command: 'ls', description: 'list', background })
+    m.hook('c1', { event: 'UserPromptSubmit' }); const base = changes
+    m.hook('c1', { event: 'PreToolUse', bash: bash('a') })
+    expect(changes).toBe(base + 1); expect(m.list()[0].running).toMatchObject({ text: 'list' })
+    m.hook('c1', { event: 'PreToolUse', bash: bash('b', true) }) // background: running unchanged
+    expect(changes).toBe(base + 1); expect(cc).toHaveLength(2)
+    m.hook('c1', { event: 'PostToolUse', bash: bash('a') })
+    expect(changes).toBe(base + 2); expect(m.list()[0].running).toBeUndefined()
+    expect(m.commands('c1').map((c) => c.id)).toEqual(['a', 'b'])
+    m.hook('c1', { event: 'PreToolUse', bash: bash('c') }); m.hook('c1', { event: 'Stop' }); await vi.advanceTimersByTimeAsync(0)
+    expect(m.list()[0].running).toBeUndefined(); expect(m.commands('c1').map((c) => c.id)).toEqual(['a'])
+  })
+})

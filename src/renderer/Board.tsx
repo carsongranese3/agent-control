@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AppState, Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
-import { clock, isFinished, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
+import { clock, elapsed, isFinished, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
 
@@ -35,6 +35,7 @@ function Card({ chat, now, page, onOpen, onEnd, onDismiss }: { chat: Chat; now: 
         </span>
         <span className="title">{chat.title}</span>
         <span className="mono repo">{chat.repo}</span>
+        {chat.running && <span className="mono small running" title={chat.running.text} aria-label={`Running ${chat.running.text}`}>⏵ {chat.running.text} · {elapsed(chat.running.since, now)}</span>}
         {page && <span className="mono small" style={{ color: 'var(--needs)' }} title={page}>Page waiting</span>}
       </button>
       {chat.status === 'needs_you' && chat.message && <code className="msg">{chat.message}</code>}

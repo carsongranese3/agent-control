@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import type { Chat } from '../../src/shared/types'
-import { applyStatus, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
+import type { Chat, ChatCommand } from '../../src/shared/types'
+import { applyStatus, applyTool, runningOf, type Hook, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
 
 const ID = '123e4567-e89b-42d3-a456-426614174000'
 const chat = (o: Partial<Chat> = {}): Chat => ({ id: ID, root: 'default', repo: 'a', title: 't', status: 'working', statusSince: 1, startedAt: 1, ...o })
@@ -143,7 +143,7 @@ describe('ChatManager Stop with work in flight', () => {
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou: (c) => needs.push(c), onRemoved() {} }, async () => [])
     // bypass pty: register an entry directly
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, subs: new Set(), seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: new Set(), seq: 0, lastHook: 0 })
     m.hook('c', { event: 'SubagentStart', agentId: 'a' })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(10_000)
@@ -163,12 +163,51 @@ describe('ChatManager Stop with work in flight', () => {
     vi.useFakeTimers()
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou() {}, onRemoved() {} }, async () => [5])
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, subs: new Set(), seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: new Set(), seq: 0, lastHook: 0 })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(4_000)
     m.hook('c', { event: 'PreToolUse' })
     await vi.advanceTimersByTimeAsync(20_000)
     expect(m.get('c')?.status).toBe('working')
     vi.useRealTimers()
+  })
+})
+
+describe('Bash command tracking', () => {
+  const bash = (ev: string, o: Record<string, unknown> = {}) => parseWire(wire(ID, { hook_event_name: ev, tool_name: 'Bash', tool_use_id: 'u1', tool_input: { command: 'ls', description: 'list' }, ...o }))!.hook
+  it('parseWire keeps and clips Bash fields', () => {
+    expect(bash('PreToolUse').bash).toEqual({ id: 'u1', command: 'ls', description: 'list', background: false, output: undefined })
+    const b = bash('PostToolUse', { tool_input: { command: 'x'.repeat(600), description: 'd'.repeat(300), run_in_background: true }, tool_response: { stdout: 'o'.repeat(5000) + 'END', stderr: 'bad' } }).bash!
+    expect([b.command.length, b.description!.length, b.background]).toEqual([500, 200, true])
+    expect(b.output!.length).toBe(4096); expect(b.output!.endsWith('\nbad')).toBe(true)
+    expect(bash('PostToolUse', { tool_response: 'plain' }).bash!.output).toBe('plain')
+    expect(bash('PostToolUse', { tool_response: 7 }).bash!.output).toBeUndefined()
+  })
+  it('parseWire ignores bad shapes and other tools', () => {
+    expect(bash('PreToolUse', { tool_use_id: 'x'.repeat(129) }).bash).toBeUndefined()
+    expect(bash('PreToolUse', { tool_use_id: 5 }).bash).toBeUndefined()
+    expect(bash('PreToolUse', { tool_input: { command: 5 } }).bash).toBeUndefined()
+    expect(bash('PreToolUse', { tool_input: null }).bash).toBeUndefined()
+    expect(bash('PreToolUse', { tool_name: 'Read' }).bash).toBeUndefined()
+  })
+  const h = (event: string, id = 'u1', extra: object = {}): Hook => ({ event, bash: { id, command: 'c' + id, background: false, ...extra } })
+  it('applyTool: Pre/Post, failure, Post without Pre, background', () => {
+    const c: ChatCommand[] = []
+    expect(applyTool(c, h('PostToolUse'), 1)).toBe(false)
+    applyTool(c, h('PreToolUse'), 1); expect(runningOf(c)).toEqual({ text: 'cu1', since: 1 })
+    applyTool(c, h('PostToolUse', 'u1', { output: 'o' }), 2)
+    expect(c[0]).toMatchObject({ endedAt: 2, ok: true, output: 'o' }); expect(runningOf(c)).toBeUndefined()
+    applyTool(c, h('PreToolUse', 'u2'), 3); applyTool(c, h('PostToolUseFailure', 'u2'), 4); expect(c[1].ok).toBe(false)
+    applyTool(c, h('PreToolUse', 'u3', { background: true }), 5); expect(runningOf(c)).toBeUndefined()
+    applyTool(c, h('PostToolUse', 'u3', { background: true }), 6); expect(c[2]).toMatchObject({ ok: true, background: true })
+  })
+  it('applyTool caps and clears running', () => {
+    const c: ChatCommand[] = []
+    for (let i = 0; i < 40; i++) applyTool(c, h('PreToolUse', 'r' + i), i)
+    expect(c.length).toBe(32)
+    expect(applyTool(c, { event: 'Stop' }, 99)).toBe(true); expect(c.length).toBe(0)
+    for (let i = 0; i < 105; i++) { applyTool(c, h('PreToolUse', 'd' + i), i); applyTool(c, h('PostToolUse', 'd' + i), i) }
+    expect(c.length).toBe(100); expect(c[0].id).toBe('d5')
+    applyTool(c, h('PreToolUse', 'x'), 1); applyTool(c, { event: 'UserPromptSubmit' }, 2); expect(c.length).toBe(100)
   })
 })

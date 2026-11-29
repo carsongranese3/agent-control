@@ -32,6 +32,16 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
     fs.appendFileSync(p, JSON.stringify({ type: 'ai-title', aiTitle: t.slice(7), sessionId: 's' }) + '\n')
     fire('Stop', { transcript_path: p })
   }
+  // `:bash <ms> <command...>` fires PreToolUse (Bash, unique tool_use_id, description "stub <command>"), waits <ms>, then PostToolUse
+  // with tool_response {stdout: "ran <command>", stderr: ""}. `:bashfail <command...>` fires Pre then PostToolUseFailure at once.
+  else if (t.startsWith(':bash ') || t.startsWith(':bashfail ')) {
+    const fail = t.startsWith(':bashfail '); const rest = t.replace(/^\S+\s+/, '')
+    const ms = fail ? 0 : Number(rest.split(/\s+/)[0]); const command = fail ? rest : rest.replace(/^\S+\s*/, '')
+    const tool_use_id = 'stub-' + (global.bashSeq = (global.bashSeq || 0) + 1)
+    const base = { tool_name: 'Bash', tool_use_id, tool_input: { command, description: 'stub ' + command } }
+    fire('PreToolUse', base)
+    setTimeout(() => fail ? fire('PostToolUseFailure', base) : fire('PostToolUse', { ...base, tool_response: { stdout: 'ran ' + command, stderr: '' } }), ms)
+  }
   else if (t.startsWith(':exit')) process.exit(Number(t.split(/\s+/)[1] || 0))
   else console.log('echo: ' + line)
 })

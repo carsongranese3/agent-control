@@ -120,6 +120,8 @@ export interface AgentControlApi {
   listChats(): Promise<Chat[]>
   setViewedChat(chatId: string | null): void
   onChatsChanged(cb: (chats: Chat[]) => void): Unsubscribe
+  chatCommands(chatId: string): Promise<ChatCommand[]>
+  onChatCommandsChanged(cb: (chatId: string) => void): Unsubscribe
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
 
   // Terminal
@@ -201,6 +203,9 @@ export interface AgentControlApi {
 - `dismissChat(chatId)`: removes a chat only if `status === 'exited'`; otherwise no-op.
 - `listChats()`: snapshot of all chats ordered by `startedAt` ascending. Lanes and sorting by `statusSince` are the renderer's job.
 - `onChatsChanged(cb)`: full authoritative snapshot (same shape and order as `listChats`) on every add, remove, status change or exit. Renderer replaces its list. Subscribe first, then call `listChats()` once, to avoid a gap. Self-exit with code 0 removes the chat; non-zero leaves it `exited` (F6).
+- `Chat.running?: { text, since }` (2026-11-29): the most recently started in-flight non-background Bash command (several at once: the latest started). `text` = its `description` if non-empty, else its `command`; `since` = epoch ms. Absent when none. `chats:changed` fires for it only when it changes (a Pre/Post of a non-background command), not on every `onChatCommandsChanged`.
+- `chatCommands(chatId)`: `ChatCommand[]`, the chat's Bash commands oldest to newest, running ones included. Unknown chat or a non-UUID id: `[]`. A `ChatCommand` is `{ id, command, description?, background, startedAt, endedAt?, ok?, output? }`: `id` = the hook's `tool_use_id`; `ok` and `endedAt` are absent while running; `output` is absent when none. Pulled, not part of `Chat`, because `chats:changed` resends every chat.
+- `onChatCommandsChanged(cb)`: `cb(chatId)`, no other data, whenever that chat's command list changes; the renderer refetches with `chatCommands`. Subscribe first, then fetch.
 - `setViewedChat(chatId | null)`: the renderer tells main which chat's open-chat view is showing (null on the board). Main suppresses the needs-you notification only when that chat is viewed **and** the window is focused (Q4).
 - `onOpenChat(cb)`: main fired it from a notification or tray click, after showing and focusing the window. `chatId` is the chat to open, or `null` if it no longer exists (go to the board).
 
@@ -248,7 +253,9 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `ptyWrite` / `ptyResize` | `pty:write` / `pty:resize` | send |
 | `getAppState` / `getOpenAtLogin` / `setOpenAtLogin` | `app:state` / `app:getOpenAtLogin` / `app:setOpenAtLogin` | invoke |
 | `listGitHubRepos` / `cloneGitHubRepo` | `github:list` / `github:clone` | invoke |
+| `chatCommands` | `chats:commands` | invoke |
 | `onChatsChanged` | `chats:changed` | main -> renderer, payload `Chat[]` |
+| `onChatCommandsChanged` | `chats:commandsChanged` | main -> renderer, payload `string` (chat id) |
 | `onOpenChat` | `chats:open` | main -> renderer, payload `string \| null` |
 | `onPtyData` | `pty:data` | main -> renderer, payload `{ chatId, data, end }` |
 | `onAppStateChanged` | `app:stateChanged` | main -> renderer, payload `AppState` |
@@ -269,9 +276,14 @@ Handlers must validate the sender (the app's own window `webContents` only).
 
 **Socket**: one message per connection. The hook script connects, writes the message, ends the connection. Main reads until end and aborts and drops the connection if more than 1 MiB (1,048,576 bytes; PostToolUse payloads include tool output). Mode 0600 socket (`<userData>/ac.sock`) in the 0700 data dir; if that path is over 100 bytes, a short fallback under `os.tmpdir()` (spec §9).
 
-**Wire format**: line 1 is the chat id (from `AGENT_CONTROL_CHAT_ID`), then `\n`, then Claude Code's raw hook JSON exactly as received on stdin. Main parses only `hook_event_name`, `notification_type`, `message`, `tool_name`, `agent_id` and `transcript_path`. On `Stop`/`StopFailure`, for a chat started with no (or a blank) name, main reads `transcript_path` if its real path ends `.jsonl` and sits under `<claude dir>/projects/`, scans at most the file's last 1 MiB, and sets `title` to the last `custom-title` record's `customTitle`, else the last `ai-title` record's `aiTitle` (through the normal title rules), then sends `chats:changed`. Any error keeps the current title; a chat the user named is never retitled.
+**Wire format**: line 1 is the chat id (from `AGENT_CONTROL_CHAT_ID`), then `\n`, then Claude Code's raw hook JSON exactly as received on stdin. Main parses only `hook_event_name`, `notification_type`, `message`, `tool_name`, `agent_id` and `transcript_path`, plus, for `tool_name: "Bash"` only, the command fields below. On `Stop`/`StopFailure`, for a chat started with no (or a blank) name, main reads `transcript_path` if its real path ends `.jsonl` and sits under `<claude dir>/projects/`, scans at most the file's last 1 MiB, and sets `title` to the last `custom-title` record's `customTitle`, else the last `ai-title` record's `aiTitle` (through the normal title rules), then sends `chats:changed`. Any error keeps the current title; a chat the user named is never retitled.
 
 Main accepts only: a first line that is a UUID of a **live** chat, valid JSON object after it, and `hook_event_name` in `UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure | PermissionRequest | Notification | Stop | StopFailure | SubagentStart | SubagentStop | AgentControlOpenUrl`. `AgentControlOpenUrl` is not a status event: if `url` is a string of at most 4096 chars whose protocol is `http:`/`https:`, main sends `browser:open` `{ chatId, url }` to the renderer (§8); else it drops it. Else it drops the message silently and logs in main. `PermissionRequest` message = `Claude needs your permission to use ${tool_name}`; messages are truncated to 500 chars. Status mapping is spec §3 (an unlisted `notification_type` is accepted and ignored). `SubagentStart`/`SubagentStop` only add/remove `agent_id` (a string of at most 128 chars, else ignored; at most 256 tracked per chat) in the chat's running-subagent set; they never change status. **Finished means everything finished**: on `Stop`/`StopFailure`, if no subagent is running and the chat has no background shell, the chat goes `needs_you`/`finished` at once. Otherwise it stays `working`, main re-checks every 3 s, and it goes finished (one notification) once nothing is in flight and no hook has arrived for 5 s; any other hook (a resumed turn) cancels the wait. Background shell = a `zsh/bash/sh/fish/dash` process under the chat's `claude` pid (`/bin/ps -A -o pid=,ppid=,command=`), not present at the chat's first `UserPromptSubmit` (MCP servers), not the app's own `hook.sh`, and whose subtree has no listening TCP socket (`/usr/sbin/lsof`, a dev server). Safety cap: after 60 min of waiting it goes finished anyway.
+
+**Bash command tracking** (2026-11-29; `PreToolUse` / `PostToolUse` / `PostToolUseFailure` with `tool_name` `Bash`; no new hook events). Fields: `tool_use_id` (string of at most 128 chars, else the event is ignored for command tracking), `tool_input.command` (clipped to 500), `tool_input.description` (clipped to 200), `tool_input.run_in_background` (boolean), and `output` from `tool_response`: a string is used as is; an object gives `stdout` + (`stderr` ? `"\n"` + `stderr` : `""`); anything else, none. Output is clipped to 4096 chars keeping the **end** (the tail holds the errors).
+- Pre adds a running entry (`startedAt` = now). Post sets `endedAt`, `ok: true`, `output`; PostToolUseFailure sets `ok: false`. A Post with no matching Pre is ignored. A Post with `run_in_background: true` gives `ok: true`, `background: true` and no duration shown.
+- Caps per chat: 100 finished commands (oldest dropped) and 32 running (an extra Pre is ignored). Running entries are cleared on `Stop` / `StopFailure` / `UserPromptSubmit` / chat exit (a PostToolUse over the 1 MiB cap is dropped whole, so they would never close).
+- Commands and output can hold secrets: in memory only, never written to disk or logged; gone when the chat is dismissed or the app quits. Each change sends `chats:commandsChanged`; `chats:changed` only when `Chat.running` changes.
 
 **Hook script**: `resources/hook/hook.sh`, run as `/bin/sh <path>` (packaged: `Contents/Resources/resources/hook/hook.sh`, via electron-builder `extraResources`). It writes the chat id line, then stdin, to `/usr/bin/nc -U -w 1 "$AGENT_CONTROL_SOCKET"`. It prints nothing to stdout or stderr and always exits 0. With no chat id or no socket it just drains stdin. No Node or Electron starts per hook.
 

@@ -1,6 +1,8 @@
-import type { Chat } from '../shared/types'
+import { useEffect, useState } from 'react'
+import type { Chat, ChatCommand } from '../shared/types'
 import { Terminal } from './Terminal'
-import { statusLabel, vtName } from './util'
+import { Chevron } from './GitPanel'
+import { elapsed, statusLabel, useNow, vtName } from './util'
 
 interface Props {
   chat: Chat
@@ -21,6 +23,47 @@ export function BackButton({ label, onClick }: { label: string; onClick(): void 
   )
 }
 
+const api = window.agentControl
+
+function CommandRow({ c, now }: { c: ChatCommand; now: number }) {
+  const [open, setOpen] = useState(false)
+  const running = c.ok === undefined
+  const dur = c.background ? 'background' : elapsed(c.startedAt, c.endedAt ?? now)
+  return (
+    <li>
+      <button className="gchange cmd" aria-expanded={open} aria-label={c.command} title={c.command} onClick={() => setOpen(!open)}>
+        <span className={`cmark ${running ? 'run' : c.ok ? 'ok' : 'bad'}`} aria-hidden="true">{running ? '⏵' : c.ok ? '✓' : '✗'}</span>
+        <span className="cname">{c.description || c.command}</span>
+        {c.description && <span className="gdir mono">{c.command}</span>}
+        <span className="tstat">{dur}</span>
+      </button>
+      {open && <pre className="msg cout">{c.output || 'No output'}</pre>}
+    </li>
+  )
+}
+
+function Commands({ chatId }: { chatId: string }) {
+  const [list, setList] = useState<ChatCommand[]>([])
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    let live = true
+    const load = () => api.chatCommands(chatId).then((l) => live && setList(l)).catch(() => {})
+    setList([])
+    load()
+    const off = api.onChatCommandsChanged((id) => { if (id === chatId) load() })
+    return () => { live = false; off() }
+  }, [chatId])
+  const now = useNow() // shortcut: ticks while mounted, even when closed; fine for one 1s timer
+  return (
+    <section className="cmds" aria-label="Commands">
+      <h2 className="ghead"><button aria-expanded={open} onClick={() => setOpen(!open)}><Chevron open={open} />Commands<span className="gcount">{list.length}</span></button></h2>
+      {open && (list.length === 0
+        ? <p className="muted small gpad">No commands yet.</p>
+        : <ul className="gchanges cmdlist">{[...list].reverse().map((c) => <CommandRow key={c.id} c={c} now={now} />)}</ul>)}
+    </section>
+  )
+}
+
 export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl }: Props) {
   const exited = chat.status === 'exited'
   return (
@@ -34,6 +77,7 @@ export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl 
         <span className="pills"><span className="pill">{chat.repo}</span><span className="pill">{statusLabel(chat)}</span></span>
       </div>
       {exited && <p className="banner" role="status">This chat exited (code {chat.exitCode ?? '?'}).</p>}
+      <Commands chatId={chat.id} />
       <div className="chatbody">
         <Terminal chatId={chat.id} readOnly={exited} autoFocus={fresh} onOpenUrl={onOpenUrl} />
       </div>

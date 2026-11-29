@@ -93,6 +93,7 @@ const chats: ChatManager = new ChatManager({
     tray?.setTitle(n > 0 ? String(n) : '')
     T.trayTitle = n > 0 ? String(n) : ''
   },
+  onCommandsChanged: (chatId) => win?.webContents.send('chats:commandsChanged', chatId),
   onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
   onNeedsYou(chat) {
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return // Q4: user is looking at it
@@ -471,6 +472,7 @@ function registerIpc() {
   handle('chats:end', undefined, (id) => { if (isUuid(id)) chats.end(id) })
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
+  handle('chats:commands', [], (id) => (isUuid(id) ? chats.commands(id) : []))
   listen('chats:setViewed', (id) => { viewedChat = isUuid(id) ? id : null })
   handle('terminal:open', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo) => openTerminal(root, repo))
   handle('pty:scrollback', { data: '', end: 0 }, (id) => (isUuid(id) ? pty(id).scrollback(id) : { data: '', end: 0 }))
