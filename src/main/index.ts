@@ -157,7 +157,17 @@ function setState(patch: { claudeFound?: boolean; status?: AppState['status'] } 
   const j = JSON.stringify(s)
   if (j !== lastState) { lastState = j; win?.webContents.send('app:stateChanged', s) }
 }
-function recheckClaude() { setState({ claudeFound: !!findClaude(loginEnv.PATH) }) }
+const readLoginEnv = async () => withoutClaudeSession(TEST && process.env.AGENT_CONTROL_SHELL_ENV === 'inherit' ? (process.env as Record<string, string>) : await captureLoginEnv())
+let recapturing = false
+function recheckClaude() {
+  const found = !!findClaude(loginEnv.PATH)
+  setState({ claudeFound: found })
+  // The launch-time capture can fail (slow shell at login → bare launchd PATH); re-read it while claude is missing.
+  if (found || recapturing) return
+  recapturing = true
+  readLoginEnv().then((env) => { if (findClaude(env.PATH)) { loginEnv = env; setState({ claudeFound: true }) } })
+    .finally(() => { recapturing = false })
+}
 
 const makeTitle = (p: string) => {
   const one = p.replace(/\s+/g, ' ').trim()
@@ -501,7 +511,7 @@ app.whenReady().then(async () => {
   createWindow(hidden)
   createTray()
   powerMonitor.on('shutdown', () => { quitting = true })
-  loginEnv = withoutClaudeSession(TEST && process.env.AGENT_CONTROL_SHELL_ENV === 'inherit' ? (process.env as Record<string, string>) : await captureLoginEnv())
+  loginEnv = await readLoginEnv()
   envReady()
   recheckClaude()
   await setupStatus()

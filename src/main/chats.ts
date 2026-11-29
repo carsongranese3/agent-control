@@ -34,7 +34,8 @@ export class ChatManager {
     proc.onData((d) => {
       e.buf += d
       e.end += d.length
-      if (e.buf.length > MAX_SCROLLBACK) e.buf = e.buf.slice(e.buf.length - MAX_SCROLLBACK)
+      // Trim only after 12.5% overshoot: trimming on every chunk copied the whole 2M buffer per chunk and pinned main.
+      if (e.buf.length > MAX_SCROLLBACK + (MAX_SCROLLBACK >> 3)) e.buf = e.buf.slice(e.buf.length - MAX_SCROLLBACK)
       this.h.onData(o.chat.id, d, e.end)
     })
     proc.onExit(({ exitCode }) => {
