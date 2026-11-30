@@ -54,7 +54,7 @@ A personal macOS app that lives in the menu bar and runs Claude Code chats acros
 - Normalized data shapes: none (no external data). The shared types in `src/shared/types.ts` / `docs/api.md` §1 are the shapes
 - Decisions log: `docs/decisions.md`
 - Design reference, if a prototype was locked: `design/` (locked mockups, `.dc.html` from Claude Design) + `docs/design.md` (notes + canvas link)
-- Original notes: `prev-chat.txt`, `my-thoughts.txt`, `changes.txt` (the v2 request)
+- Original notes: `docs/notes/` (`prev-chat.txt`, `my-thoughts.txt`, `changes.txt`, the v2 request; historical)
 
 ## Commands
 - Install: `npm install`   <!-- its postinstall makes node-pty's spawn-helper executable -->

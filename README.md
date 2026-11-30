@@ -1,0 +1,114 @@
+# Agent Control — run Claude Code chats across every repo from one Mac app
+
+[![tests](https://github.com/carsongranese3/agent-control/actions/workflows/tests.yml/badge.svg)](https://github.com/carsongranese3/agent-control/actions/workflows/tests.yml)
+
+A menu-bar app for macOS that starts, watches and switches between Claude Code chats in all of your repos.
+Each chat is the real `claude` CLI running in an embedded terminal, so permissions, slash commands, skills,
+agents and your `~/.claude` settings all work unchanged. A board shows which chats need you, which are
+working and which have finished.
+
+![The board with test data: two chats in Needs you (one asking permission to use Bash), one Working, and the repo sidebar](docs/screenshots/board.png)
+
+![An open chat: file tree on the left, the chat's terminal and Commands list in the centre, the repo's sessions on the right](docs/screenshots/chat-view.png)
+
+*Screenshots come from the end-to-end test suite: stub repos and a fake `claude`, no real projects or chats.*
+
+## Features
+
+- **Chats board.** Every open chat in one of three lanes: **Needs you** (asking permission or waiting for
+  input), **Working** (with a clock that only runs while it works) and **Finished**. A macOS notification
+  fires when a chat needs you.
+- **One click to a new chat** in any repo, with an optional name. Unnamed chats pick up the same title
+  Claude Code's `/resume` shows.
+- **Project view.** File tree with a syntax-coloured preview and in-place editing, the README rendered
+  like GitHub, a Source control panel (changes, commit, push, graph), a login-shell Terminal tab and a
+  Browser tab.
+- **Command tracking.** Each card shows the Bash command its chat is running, and the chat view lists
+  every command with ✓/✗, duration and clipped output.
+- **Multiple repo roots.** `~/dev/GitHub` by default; add or remove others.
+- **Your Claude setup.** Browse `~/.claude` and its skills, agents (grouped by team) and plugins as cards.
+- **GitHub tab.** Your repos from the `gh` CLI, grouped by your GitHub Lists and marked local or not, with
+  a one-click clone that also adds the repo to GitHub Desktop.
+- Lives in the menu bar: closing the window hides it, and it can open at login.
+
+## Engineering notes
+
+**The real CLI, not a custom chat UI.** Rebuilding Claude Code's chat on the Agent SDK would mean
+re-implementing permission prompts, slash commands, skills and settings, and falling behind every
+release. Running `claude` itself in a pty (node-pty + xterm.js) keeps all of that and picks up updates
+for free. Electron won over Tauri for the same reason: node-pty and xterm.js are Node libraries, while
+Tauri would have needed a Rust pty layer and a bridge.
+
+**Status from hooks, without touching `~/.claude`.** Each chat is started with
+`claude --settings <app-owned file>`, which merges the app's hooks with the user's own (checked by hand
+against the real CLI). The hook runs on every tool call, so it has to cost about nothing. It is a
+`/bin/sh` script that pipes the chat id plus Claude Code's raw hook JSON to the app's Unix socket with
+`nc -U`, rather than a Node process. The socket caps each message at 1 MiB, because tool output rides
+along.
+
+**"Finished" means everything finished.** Claude Code fires `Stop` when the main turn ends, even while
+subagents or background shells are still running. The app counts subagents from
+`SubagentStart`/`SubagentStop` hooks and finds background shells under the chat's `claude` process (only
+ones started after the chat's first prompt, so MCP servers don't count). It holds the chat in Working
+until both are done.
+
+**A locked-down renderer.** The window runs with context isolation, no Node and the sandbox on. It sends
+root ids, never paths. The main process resolves every path with `realpath` and confines it to a
+configured root, rejecting `..`, absolute paths, NUL bytes and symlink escapes. `claude`, `git` and `gh`
+always run with an args array, never through a shell. Tracked commands and their output may contain
+secrets, so they live in memory only and are never written to disk or logged.
+
+## Quick start
+
+macOS on Apple Silicon, Node 24, and the `claude` CLI on your `PATH` (`gh` too, for the GitHub tab).
+
+```sh
+npm install
+npm run dev
+```
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Runs the app in development |
+| `npm test` | Vitest unit tests |
+| `npm run test:e2e` | Builds the app and runs the Playwright end-to-end tests against a stub `claude` and `gh`, with a temp data dir |
+| `npm run typecheck` | TypeScript check |
+| `npm run dist` | Builds `release/mac-arm64/Agent Control.app` (unsigned). Copy it to `/Applications` |
+
+## Project layout
+
+```
+src/main/       Electron main: window, tray, IPC, pty manager, hook socket, status machine, repos, git, gh
+src/preload/    the typed bridge (only the functions in docs/api.md)
+src/renderer/   React UI: board, sidebar, project view, file tree and preview, terminals, GitHub tab
+src/shared/     contract types shared by main and renderer
+resources/      the hook script, the `open` shim for chats, tray icons
+tests/          vitest unit tests; Playwright e2e tests with stub `claude` and `gh`
+specs/          product specs (v1, v2, GitHub tab)
+docs/           IPC contract, design notes, decisions log, original notes
+design/         the Claude Design prototype the UI was built from
+```
+
+- [`docs/api.md`](docs/api.md): the IPC contract between main and renderer.
+- [`docs/decisions.md`](docs/decisions.md): why things are the way they are.
+
+## How this was built
+
+I designed the product and made the calls: run the real `claude` CLI instead of building a chat UI on
+the SDK, Electron with xterm.js and node-pty, status from Claude Code hooks, and every feature after v1
+(multiple roots, the project view, chat titles, drag-and-drop, command tracking). My original notes are
+in [`docs/notes/`](docs/notes/), and the decisions with their reasoning are in
+[`docs/decisions.md`](docs/decisions.md).
+
+The code was written with Claude Code, using a team of specialist agents (requirements, backend,
+frontend, QA and a security auditor) coordinated through [`CLAUDE.md`](CLAUDE.md). The UI started as a
+prototype in Claude Design, saved in `design/`.
+
+## Known limits
+
+- macOS on Apple Silicon only, and the app is unsigned, so macOS will warn the first time you open it.
+- Built for one user and one machine. Chats don't come back after the app restarts.
+
+## License
+
+[MIT](LICENSE)

@@ -33,7 +33,6 @@ test('running line on the board card during :bash, gone after; Commands panel li
   await panel.getByRole('button', { name: 'echo <b>x</b>', exact: true }).click()
   await expect(panel.locator('pre').nth(0)).toHaveText('ran echo <b>x</b>')
   await expect(panel.locator('pre b')).toHaveCount(0)
-  await h.page.screenshot({ path: '/private/tmp/claude-501/-Users-carsongranese-dev-GitHub-agent-control/b32776ce-2604-4a5c-aebf-77e5d7db5e04/scratchpad/cmds.png' })
 })
 
 test('Stop clears a running command', async () => {
