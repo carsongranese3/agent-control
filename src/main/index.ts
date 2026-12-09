@@ -12,6 +12,7 @@ import { createGit } from './git'
 import { createGitHub } from './github'
 import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
+import { isLocalDev } from './localDev'
 import { startSocket } from './socket'
 import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
 
@@ -489,8 +490,9 @@ app.whenReady().then(async () => {
   store = new RootStore(join(app.getPath('userData'), 'roots.json'), real(REPOS_ROOT))
   registerIpc()
   const web = session.fromPartition(BROWSER_PARTITION)
-  web.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
-  web.setPermissionCheckHandler(() => false)
+  // Only folder access (File System Access API) for the user's own localhost apps; everything else stays denied.
+  web.setPermissionRequestHandler((_wc, perm, cb, details) => cb(perm === 'fileSystem' && isLocalDev(details.requestingUrl)))
+  web.setPermissionCheckHandler((_wc, perm, origin) => perm === 'fileSystem' && isLocalDev(origin))
   web.on('will-download', (_e, item) => item.cancel())
   web.protocol.handle('agent-file', async (req) => {
     const u = new URL(req.url)
