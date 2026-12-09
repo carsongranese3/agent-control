@@ -6,7 +6,7 @@ import { Browser, type OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
 import { Chevron, GitPanel, useGit } from './GitPanel'
 import { GhMarkdown, Preview } from './Preview'
-import { clock, go, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
+import { clock, go, isNeeds, runCommand, sameProject, statusLabel, useNow, vtName } from './util'
 
 const api = window.agentControl
 type CentreTab = 'project' | 'chats' | 'terminal' | 'browser'
@@ -33,7 +33,7 @@ interface Props {
   onNewChat(root: string, repo: string, name?: string): Promise<boolean>
 }
 
-function Sessions({ root, repo, chat, chats, blockedReason, onOpenChat, onNewChat, onNew }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'onOpenChat' | 'onNewChat'> & { blockedReason: string | null; onNew(): void }) {
+function Sessions({ root, repo, chat, chats, blockedReason, run, onOpenChat, onNewChat, onNew, onRun }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'onOpenChat' | 'onNewChat'> & { blockedReason: string | null; run: string | null | undefined; onNew(): void; onRun(): void }) {
   const now = useNow()
   const [text, setText] = useState('')
   const mine = chats.filter((c) => sameProject(c, root, repo))
@@ -71,6 +71,11 @@ function Sessions({ root, repo, chat, chats, blockedReason, onOpenChat, onNewCha
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} />
         <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason} title={blockedReason ?? undefined}>New chat</button>
       </form>
+      <div className="runrepo">
+        <button className="btn ghost" aria-label={`Run ${repo}`} disabled={!run} onClick={onRun}>Run this repo</button>
+        {run ? <code className="mono muted small" title={run}>{run}</code>
+          : run === null && <span className="muted small">Couldn't tell how to run this repo.</span>}
+      </div>
     </aside>
   )
 }
@@ -98,6 +103,20 @@ export function Workspace(p: Props) {
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
   const openFile = (f: string) => go(() => setPreview(f), null)
+  const [run, setRun] = useState<string | null | undefined>(undefined) // undefined = loading, null = no start command found
+  const [pendingRun, setPendingRun] = useState<string | null>(null)
+  const runRepo = () => {
+    if (!run) return
+    setPreview(null); setTab('terminal')
+    if (term === 'exited' || (term && 'error' in term)) setTerm(null) // start a fresh shell
+    setPendingRun(run)
+  }
+  // Typed once the project shell exists; the pty buffers it until the shell reads.
+  useEffect(() => {
+    if (!pendingRun) return
+    if (termId) { api.ptyWrite(termId, pendingRun + '\r'); setPendingRun(null) }
+    else if (term && typeof term === 'object' && 'error' in term) setPendingRun(null) // the shell failed: don't run it later by surprise
+  }, [termId, term, pendingRun])
   const openInBrowser = (url: string) => { setPreview(null); setTab('browser'); setOpenUrl((o) => ({ url, n: (o?.n ?? 0) + 1 })) }
   useEffect(() => { if (p.browserUrl) openInBrowser(p.browserUrl.url) }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -106,6 +125,9 @@ export function Workspace(p: Props) {
     let live = true
     const text = (f: string) => api.readFile(root, repo, f).then((r) => r.state === 'text' ? { path: f, text: r.text } : null, () => null)
     text('README.md').then((t) => t ?? text('CLAUDE.md')).then((t) => live && setReadme(t))
+    const names = api.listDir(root, repo, '').then((d) => d.state === 'ok' ? d.entries.map((e) => e.name) : [], () => [])
+    Promise.all([names, text('CLAUDE.md'), text('package.json')])
+      .then(([n, md, pkg]) => live && setRun(runCommand(n, md?.text ?? null, pkg?.text ?? null)))
     return () => { live = false }
   }, [root, repo, p.projects])
 
@@ -170,6 +192,7 @@ export function Workspace(p: Props) {
       </div>
 
       <Sessions root={root} repo={repo} chat={chat} chats={p.chats} blockedReason={blockedReason}
+        run={p.project ? run : null} onRun={runRepo}
         onOpenChat={p.onOpenChat} onNewChat={p.onNewChat} onNew={() => setPreview(null)} />
     </div>
   )

@@ -81,3 +81,25 @@ export function repoPath(dir: string, target: string): string | null {
   }
   return out.length ? out.join('/') : null
 }
+
+// The shell command that starts a repo, from its top-level file names and its CLAUDE.md / package.json text (null = no such file).
+// Order: the brief's `- Run dev: \`…\`` line, a package.json dev/start script, then Cargo, Go, Django. null = can't tell.
+export function runCommand(names: string[], claudeMd: string | null, pkgJson: string | null): string | null {
+  const brief = claudeMd?.match(/^[ \t]*[-*][ \t]*Run dev:[ \t]*`([^`\n]+)`/m)?.[1].trim()
+  // Printable ASCII only, so the command shown is exactly what gets typed (no bidi, zero-width or homoglyph tricks);
+  // `<command>` is an unfilled template placeholder.
+  if (brief && /^[\x20-\x7E]+$/.test(brief) && !/^<.*>$/.test(brief)) return brief
+  const has = (n: string) => names.includes(n)
+  if (pkgJson !== null) {
+    let scripts: Record<string, unknown> = {}
+    try { scripts = JSON.parse(pkgJson)?.scripts ?? {} } catch { /* broken package.json: fall through */ }
+    const script = ['dev', 'start'].find((s) => typeof scripts[s] === 'string')
+    const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lock') || has('bun.lockb') ? 'bun' : 'npm'
+    // node_modules is hidden from listDir, so the shell checks for it.
+    if (script) return `[ -d node_modules ] || ${pm} install && ${pm} run ${script}`
+  }
+  if (has('Cargo.toml')) return 'cargo run'
+  if (has('go.mod')) return 'go run .'
+  if (has('manage.py')) return 'python3 manage.py runserver'
+  return null
+}

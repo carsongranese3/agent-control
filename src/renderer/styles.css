@@ -235,6 +235,8 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .stitle { flex: 1 1 60%; }
 .newchat { display: flex; flex-direction: column; gap: 8px; }
 .newchat .prompt { flex: none; min-height: 0; max-height: 160px; padding: 8px 12px; }
+.runrepo { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.runrepo code { overflow-wrap: anywhere; }
 .preview { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .ppath { font-size: 12px; overflow-wrap: anywhere; }
 .code { margin: 0; padding: 14px 16px; background: var(--term); border: 1px solid #24262D; border-radius: 12px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
