@@ -23,6 +23,10 @@ working and which have finished.
 - **Project view.** File tree with a syntax-coloured preview and in-place editing, the README rendered
   like GitHub, a Source control panel (changes, commit, push, graph), a login-shell Terminal tab and a
   Browser tab.
+- **Claude can use the Browser tab.** Chats started in the app get browser tools (open, read, screenshot,
+  console, click, type, keys, run JS) for their project's Browser tab, served by the app over a local MCP
+  server, and a short system prompt telling them they run inside Agent Control. Each project's Browser
+  stays alive in the background, so the tools work while you look at something else.
 - **Command tracking.** Each card shows the Bash command its chat is running, and the chat view lists
   every command with ✓/✗, duration and clipped output.
 - **Multiple repo roots.** `~/dev/GitHub` by default; add or remove others.
@@ -96,7 +100,7 @@ design/         the Claude Design prototype the UI was built from
 
 I designed the product and made the calls: run the real `claude` CLI instead of building a chat UI on
 the SDK, Electron with xterm.js and node-pty, status from Claude Code hooks, and every feature after v1
-(multiple roots, the project view, chat titles, drag-and-drop, command tracking). My original notes are
+(multiple roots, the project view, chat titles, drag-and-drop, command tracking, browser tools for chats). My original notes are
 in [`docs/notes/`](docs/notes/), and the decisions with their reasoning are in
 [`docs/decisions.md`](docs/decisions.md).
 

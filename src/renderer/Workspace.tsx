@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Chat, Project, Root } from '../shared/types'
 import { BackButton, ChatView } from './ChatView'
 import { Terminal } from './Terminal'
-import { Browser, type OpenUrl } from './Browser'
+import type { OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
 import { Chevron, GitPanel, useGit } from './GitPanel'
 import { GhMarkdown, Preview } from './Preview'
@@ -27,6 +27,8 @@ interface Props {
   backLabel: string
   initialPreview?: string        // file shown in the Preview pane on open
   browserUrl?: OpenUrl | null    // a page one of this project's chats opened (api.md §3)
+  browserSlot: React.RefObject<HTMLDivElement | null>  // where the App-level Browser is laid over (hidden unless the Browser tab shows)
+  onBrowserOpen(url: string): void
   onBack(): void
   onEnd(): void
   onOpenChat(id: string): void
@@ -99,7 +101,6 @@ export function Workspace(p: Props) {
   const termId = term && typeof term === 'object' && 'id' in term ? term.id : null
   useEffect(() => api.onTerminalExited((id) => { if (id === termId) setTerm('exited') }), [termId])
   const [filesOpen, setFilesOpen] = useState(false)
-  const [openUrl, setOpenUrl] = useState<OpenUrl | null>(null)
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
   const openFile = (f: string) => go(() => setPreview(f), null)
@@ -117,7 +118,7 @@ export function Workspace(p: Props) {
     if (termId) { api.ptyWrite(termId, pendingRun + '\r'); setPendingRun(null) }
     else if (term && typeof term === 'object' && 'error' in term) setPendingRun(null) // the shell failed: don't run it later by surprise
   }, [termId, term, pendingRun])
-  const openInBrowser = (url: string) => { setPreview(null); setTab('browser'); setOpenUrl((o) => ({ url, n: (o?.n ?? 0) + 1 })) }
+  const openInBrowser = (url: string) => { setPreview(null); setTab('browser'); p.onBrowserOpen(url) }
   useEffect(() => { if (p.browserUrl) openInBrowser(p.browserUrl.url) }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refetch whenever the project list refreshes (mount + window focus).
@@ -166,7 +167,7 @@ export function Workspace(p: Props) {
           ))}
         </div>
         {preview && <Preview root={root} repo={repo} path={preview} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
-        <div hidden={tab !== 'browser' || !!preview} className="centre-body"><Browser open={openUrl} /></div>
+        <div ref={p.browserSlot} hidden={tab !== 'browser' || !!preview} className="centre-body" />
         <div hidden={tab !== 'terminal' || !!preview} className="centre-body">
           {termId ? <Terminal key={termId} chatId={termId} readOnly={false} autoFocus label={`Terminal in ${repo}`} onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
             : term === 'exited' ? <p className="muted note">The shell exited. <button className="btn ghost" onClick={() => setTerm(null)}>New terminal</button></p>

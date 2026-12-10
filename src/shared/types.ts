@@ -133,6 +133,11 @@ export interface GitHubCloneResult {
   desktopMessage?: string      // present only when desktop === 'failed'
 }
 
+// docs/api.md §9: browser tools for chats (root = Root.id, repo = project name; ids, never paths)
+export type BrowserTabRef = { root: string; repo: string; tabId: number }
+export type BrowserActive = BrowserTabRef
+export type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number }
+
 // docs/api.md §2: the shape of window.agentControl
 export interface AgentControlApi {
   refresh(): Promise<{ projects: Project[]; appState: AppState }>
@@ -173,4 +178,8 @@ export interface AgentControlApi {
   cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
   onBrowserOpen(cb: (m: { chatId: string; url: string }) => void): Unsubscribe  // a chat ran `open <http(s) url>`
   onBrowserEscape(cb: () => void): Unsubscribe                           // Esc pressed inside the Browser webview
+  onBrowserEnsure(cb: (m: BrowserEnsure) => void): Unsubscribe           // §9: a chat's browser tool needs this project's Browser (mount hidden, open url)
+  browserRegister(m: BrowserTabRef & { webContentsId: number }): void    // §9: a tab's webview attached
+  browserUnregister(m: BrowserTabRef): void                              // §9: tab closed
+  browserActive(m: BrowserActive): void                                  // §9: the project's selected tab
 }

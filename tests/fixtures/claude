@@ -19,6 +19,7 @@ const cmds = {
   ':idle': () => fire('Notification', { notification_type: 'idle_prompt' }),
   ':stop': () => fire('Stop')
 }
+console.log('MCP_ARGS ' + JSON.stringify(argv))
 console.log('stub claude ready')
 require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const t = line.trim()
@@ -41,6 +42,17 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
     const base = { tool_name: 'Bash', tool_use_id, tool_input: { command, description: 'stub ' + command } }
     fire('PreToolUse', base)
     setTimeout(() => fail ? fire('PostToolUseFailure', base) : fire('PostToolUse', { ...base, tool_response: { stdout: 'ran ' + command, stderr: '' } }), ms)
+  }
+  // `:mcp <tool> <json-args>` (api.md §4): POST tools/call to the server named in the --mcp-config file; prints MCP_RESULT <json>.
+  // An image result prints a marker instead of its base64.
+  else if (t.startsWith(':mcp ')) {
+    const [, tool, ...rest] = t.split(/\s+/)
+    const c = JSON.parse(fs.readFileSync(argv[argv.indexOf('--mcp-config') + 1], 'utf8')).mcpServers['agent-control']
+    fetch(c.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...c.headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: JSON.parse(rest.join(' ') || '{}') } }) })
+      .then((r) => r.json())
+      .then((j) => { for (const x of (j.result && j.result.content) || []) if (x.type === 'image') { x.data = `<${x.mimeType} base64 ${x.data.length} chars>` }; console.log('MCP_RESULT ' + JSON.stringify(j)) })
+      .catch((e) => console.log('MCP_RESULT ' + JSON.stringify({ fetchError: String(e) })))
   }
   else if (t.startsWith(':exit')) process.exit(Number(t.split(/\s+/)[1] || 0))
   else console.log('echo: ' + line)

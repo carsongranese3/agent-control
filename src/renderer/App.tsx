@@ -6,7 +6,7 @@ import { Board } from './Board'
 import { GitHub } from './GitHub'
 import { Entry } from './Entry'
 import { go } from './util'
-import type { OpenUrl } from './Browser'
+import { BrowserLayer, type BrowserRef, type EnsureReq, type OpenUrl } from './Browser'
 
 const api = window.agentControl
 // The three-pane view; `prev` is where Back goes (null = the tab's board/grid).
@@ -47,6 +47,12 @@ export default function App() {
   const [selRoot, setSelRoot] = useState('default')
   const [pages, setPages] = useState<Record<string, string>>({}) // chat id -> page it opened, not yet shown
   const [wsUrl, setWsUrl] = useState<(OpenUrl & { key: string }) | null>(null)
+  // One Browser per project, created on first use and kept until quit (api.md §9).
+  const [browsers, setBrowsers] = useState<BrowserRef[]>([])
+  const [opens, setOpens] = useState<Record<string, OpenUrl>>({})
+  const [ensures, setEnsures] = useState<Record<string, EnsureReq>>({})
+  const slot = useRef<HTMLDivElement | null>(null)
+  const addBrowser = (root: string, repo: string) => setBrowsers((b) => b.some((x) => x.key === `${root}/${repo}`) ? b : [...b, { key: `${root}/${repo}`, root, repo }])
   const chatsRef = useRef(chats)
   chatsRef.current = chats
 
@@ -160,6 +166,14 @@ export default function App() {
   const wsRoot = view?.kind === 'project' ? view.root : current?.root
   const wsRepo = view?.kind === 'project' ? view.repo : current?.repo
 
+  useEffect(() => { if (wsRoot !== undefined && wsRepo !== undefined) addBrowser(wsRoot, wsRepo) }, [wsRoot, wsRepo]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => api.onBrowserEnsure((m) => {
+    const key = `${m.root}/${m.repo}`
+    addBrowser(m.root, m.repo)
+    setEnsures((e) => ({ ...e, [key]: { ...m, n: (e[key]?.n ?? 0) + 1 } }))
+  }), [])
+  const openUrl = (url: string) => wsKey && setOpens((o) => ({ ...o, [wsKey]: { url, n: (o[wsKey]?.n ?? 0) + 1 } }))
+
   // A page a chat opened shows in its project's Browser tab once that project is on screen; until then the card says Page waiting.
   const wsKey = wsRoot !== undefined && wsRepo !== undefined ? `${wsRoot}/${wsRepo}` : null
   useEffect(() => {
@@ -222,7 +236,7 @@ export default function App() {
           <Workspace
             key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current}
             fresh={view.kind === 'chat' && view.fresh} vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined}
-            browserUrl={wsUrl?.key === wsKey ? wsUrl : null}
+            browserUrl={wsUrl?.key === wsKey ? wsUrl : null} browserSlot={slot} onBrowserOpen={openUrl}
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
@@ -240,6 +254,7 @@ export default function App() {
           list={tab === 'github' ? team : null} onList={(l) => go(() => setTeam(l), 'board-h1')}
           onOpenProject={(repo, vt) => openProject('default', repo, vt)} onCloned={load} />
       </main>
+      <BrowserLayer browsers={browsers} activeKey={wsKey} slot={slot} opens={opens} ensures={ensures} />
     </div>
   )
 }

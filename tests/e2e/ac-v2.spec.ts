@@ -125,7 +125,7 @@ test('V2-AC14/15/22 new chat from Sessions, switch sessions, Back stack', async 
   await sessions(h).getByRole('textbox', { name: 'Chat name' }).press('Enter')
   await expect.poll(() => stubLog(h).length).toBe(1)
   expect(stubLog(h)[0].cwd).toBe(`${h.reposRoot}/alpha`)
-  expect(stubLog(h)[0].argv).toHaveLength(2)
+  expect(stubLog(h)[0].argv).toHaveLength(6)
   await expect(h.page.locator('.xterm-helper-textarea')).toBeFocused()
   await expect(sessions(h).getByRole('button', { name: 'Open fix it' })).toHaveAttribute('aria-current', 'true')
   await h.page.getByRole('button', { name: /^alpha/ }).click() // Back -> project view

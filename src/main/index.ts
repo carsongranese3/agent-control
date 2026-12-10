@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, session, shell, Tray, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, session, shell, Tray, webContents, type IpcMainInvokeEvent } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -13,6 +13,7 @@ import { createGitHub } from './github'
 import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
+import { createCaller, Registry, startMcp, SYSTEM_PROMPT, watchConsole, type McpServer } from './mcp'
 import { startSocket } from './socket'
 import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
 
@@ -53,6 +54,9 @@ let settingsFile = ''
 let socketPath = ''
 let viewedChat: string | null = null
 let quitting = false
+let mcp: McpServer | null = null // api.md §9; null = MCP off
+let mcpDir = ''
+const registry = new Registry()
 
 // ---- test-only surface (api.md §4)
 const T = {
@@ -97,6 +101,7 @@ const chats: ChatManager = new ChatManager({
   onCommandsChanged: (chatId) => win?.webContents.send('chats:commandsChanged', chatId),
   onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
   onNeedsYou(chat) {
+    if (chat.status === 'exited') dropMcp(chat.id)
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return // Q4: user is looking at it
     const title = chat.status === 'exited' ? `${chat.repo} chat exited` : `${chat.repo} needs you`
     const body = `${label(chat)}: ${chat.title}`
@@ -112,6 +117,7 @@ const chats: ChatManager = new ChatManager({
     n.show()
   },
   onRemoved(chatId) {
+    dropMcp(chatId)
     if (TEST) T.notifications.filter((n) => n.chatId === chatId).forEach((n) => (n.withdrawn = true))
     live.get(chatId)?.close()
     live.delete(chatId)
@@ -205,14 +211,31 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   // Args array only, never a shell string. The chat name stays in the app; nothing is sent to claude.
   const args = status.on ? ['--settings', settingsFile] : []
   const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
+  // api.md §9: the chat's own bearer token in a 0600 config file, so its claude can drive this project's Browser.
+  if (status.on && mcp) {
+    const file = join(mcpDir, `${id}.json`)
+    const token = mcp.addChat(id)
+    try {
+      writeFileSync(file, JSON.stringify({ mcpServers: { 'agent-control': { type: 'http', url: `http://127.0.0.1:${mcp.port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }), { mode: 0o600 })
+      chmodSync(file, 0o600)
+      args.push('--mcp-config', file, '--append-system-prompt', SYSTEM_PROMPT)
+      env.AGENT_CONTROL = '1'
+    } catch (e) { console.error('[mcp] chat starts without browser tools:', (e as Error).message); dropMcp(id) }
+  }
   // api.md §3: our `open` shim first on PATH (and as $BROWSER) sends the chat's web URLs to its Browser tab.
   if (status.on) Object.assign(env, { PATH: `${shimDir}:${loginEnv.PATH ?? ''}`, BROWSER: join(shimDir, 'open') })
   try {
     chats.start({ autoTitle: chat.title === 'New chat', chat, file: claude, args, cwd: r.path, env })
   } catch (e) {
+    dropMcp(id)
     return err('SPAWN_FAILED', String((e as Error).message))
   }
   return { ok: true, value: chats.get(id) ? { ...chats.get(id)! } : chat }
+}
+
+function dropMcp(chatId: string) {
+  mcp?.removeChat(chatId)
+  if (mcpDir) try { unlinkSync(join(mcpDir, `${chatId}.json`)) } catch { /* none */ }
 }
 
 // ---- hooks settings + socket
@@ -241,6 +264,18 @@ async function setupStatus() {
     },
       TEST && process.env.AGENT_CONTROL_FORCE_SOCKET_FAIL === '1')
     socketPath = s.path
+    // api.md §9: stale per-chat configs from a previous run go; the server is optional (chats just start without browser tools).
+    mcpDir = join(dir, 'mcp')
+    rmSync(mcpDir, { recursive: true, force: true })
+    mkdirSync(mcpDir, { mode: 0o700 })
+    chmodSync(mcpDir, 0o700)
+    mcp = await startMcp({
+      version: app.getVersion(),
+      call: createCaller({
+        registry, ensure: (m) => win?.webContents.send('browser:ensure', m),
+        chatRef: (id) => { const c = chats.get(id); return c && c.status !== 'exited' ? { root: c.root, repo: c.repo } : undefined }
+      })
+    }).catch((e) => { console.error('[mcp] off:', (e as Error).message); return null })
     const entry = [{ hooks: [{ type: 'command', command: `/bin/sh '${hookSh}'`, timeout: 5 }] }]
     settingsFile = join(dir, 'hooks-settings.json')
     writeFileSync(settingsFile, JSON.stringify({ hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, entry])) }, null, 2), { mode: 0o600 })
@@ -279,6 +314,7 @@ function createWindow(hidden: boolean) {
   win.webContents.on('did-attach-webview', (_e, guest) => {
     // Esc typed inside the page never reaches the renderer; forward it so it can leave full screen (the page still gets it).
     guest.on('before-input-event', (_ev, i) => { if (i.type === 'keyDown' && i.key === 'Escape') win?.webContents.send('browser:escape') })
+    watchConsole(guest)
     lockDown(guest, true)
   })
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win?.hide() } })
@@ -360,7 +396,7 @@ app.on('before-quit', (e) => {
   if (TEST) { T.quitDialog.shown.push(message); finish(T.quitDialog.answer === 'quit'); return }
   dialog.showMessageBox({ type: 'question', message, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 }).then((r) => finish(r.response === 0))
 })
-app.on('will-quit', () => { chats.killAll(); shells.killAll(); void gh.cancelAll(true) })
+app.on('will-quit', () => { mcp?.close(); if (mcpDir) try { rmSync(mcpDir, { recursive: true, force: true }) } catch { /* best effort */ } chats.killAll(); shells.killAll(); void gh.cancelAll(true) })
 app.on('activate', showWindow)
 
 // ---- IPC (sender must be our own window)
@@ -479,6 +515,17 @@ function registerIpc() {
   handle('pty:scrollback', { data: '', end: 0 }, (id) => (isUuid(id) ? pty(id).scrollback(id) : { data: '', end: 0 }))
   listen('pty:write', (id, data) => { if (isUuid(id) && typeof data === 'string') pty(id).write(id, data) })
   listen('pty:resize', (id, c, r) => { if (isUuid(id)) pty(id).resize(id, c, r) })
+  // api.md §9: the renderer reports its Browser tabs; main drives the guests. Every id is validated, the guest must be ours.
+  const tabRef = (m: any): m is { root: string; repo: string; tabId: number } =>
+    !!m && typeof m === 'object' && Number.isInteger(m.tabId) && m.tabId >= 1 && m.tabId <= 1e9 && resolveIn(m.root, m.repo).ok
+  listen('browser:register', (m) => {
+    if (!tabRef(m) || !Number.isInteger((m as any).webContentsId)) return
+    const wc = webContents.fromId((m as any).webContentsId)
+    if (!wc || wc.isDestroyed() || wc.getType() !== 'webview' || wc.hostWebContents !== win?.webContents) return
+    registry.register(m.root, m.repo, m.tabId, wc)
+  })
+  listen('browser:unregister', (m) => { if (tabRef(m)) registry.unregister(m.root, m.repo, m.tabId) })
+  listen('browser:active', (m) => { if (tabRef(m)) registry.setActive(m.root, m.repo, m.tabId) })
   handle('github:list', { state: 'error', message: 'Invalid sender' }, () => gh.list())
   handle('github:clone', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => gh.clone(id))
   handle('app:state', appState(), () => appState())

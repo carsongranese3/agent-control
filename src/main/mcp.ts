@@ -1,0 +1,381 @@
+// api.md §9: the MCP server that lets a chat's Claude drive its own project's Browser tab. node:http, no SDK.
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
+import type { WebContents } from 'electron'
+import type { BrowserEnsure } from '../shared/types'
+
+export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
+export interface ToolResult { content: Content[]; isError?: boolean }
+const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] })
+const fail = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }], isError: true })
+
+export const SYSTEM_PROMPT = 'This chat runs inside Agent Control, a Mac app with a built-in Browser tab for this project. Use the agent-control browser tools (browser_open, browser_read, browser_screenshot, browser_click, ...) to view web pages and localhost apps, in preference to Chrome, Playwright or other browser tools. A URL run with the open command also opens in that tab.'
+
+// ---- tool definitions (JSON Schema doubles as the argument validator)
+type Prop = { type: 'string' | 'integer' | 'boolean'; maxLength?: number; minimum?: number; maximum?: number; description: string }
+const S = (description: string, maxLength: number): Prop => ({ type: 'string', maxLength, description })
+const B = (description: string): Prop => ({ type: 'boolean', description })
+const tabId: Prop = { type: 'integer', minimum: 1, maximum: 1e9, description: "Tab id from browser_tabs; default: the project's active tab" }
+const target = { ref: S('Element ref from the last browser_read, e.g. e3', 100), selector: S('CSS selector (the first match is used); give ref or selector, not both', 1000) }
+const tool = (name: string, description: string, properties: Record<string, Prop>, required: string[] = [], withTab = true) => ({
+  name, description,
+  inputSchema: { type: 'object', properties: withTab ? { ...properties, tabId } : properties, required, additionalProperties: false }
+})
+export const TOOLS = [
+  tool('browser_open', "Open an http(s) URL in this project's Browser tab (the active tab, or a new one).", { url: S('http or https URL', 4096), newTab: B('Open in a new tab') }, ['url']),
+  tool('browser_tabs', "List this project's Browser tabs.", {}, [], false),
+  tool('browser_read', 'Read the page: URL, title, visible text and clickable elements with refs.', {}),
+  tool('browser_screenshot', 'Screenshot of the visible viewport (PNG).', {}),
+  tool('browser_console', 'Console messages the page logged.', { clear: B('Empty the buffer after reading') }),
+  tool('browser_click', 'Click an element with real mouse events.', target),
+  tool('browser_type', 'Type text into an input (its content is replaced).', { ...target, text: S('Text to type', 100000), submit: B('Press Enter afterwards') }, ['text']),
+  tool('browser_press_key', 'Press a key, e.g. Enter, Escape, Tab, ArrowDown, a, Control+a.', { key: S('DOM key name, optionally with modifiers', 100) }, ['key']),
+  tool('browser_eval', "Run JavaScript in the page (an expression or statements; the last value is returned as JSON).", { script: S('JavaScript', 100000) }, ['script'])
+]
+
+/** Why `args` breaks the tool's schema, or null. Main-side check; a violation is -32602. */
+export function validateArgs(name: string, args: Record<string, unknown>): string | null {
+  const t = TOOLS.find((x) => x.name === name)
+  if (!t) return `Unknown tool ${name}`
+  const props = t.inputSchema.properties as Record<string, Prop>
+  for (const k of t.inputSchema.required) if (args[k] === undefined) return `Missing ${k}`
+  for (const [k, v] of Object.entries(args)) {
+    const p = props[k]
+    if (!p) return `Unknown argument ${k}`
+    if (p.type === 'string' ? typeof v !== 'string' || (p.maxLength !== undefined && v.length > p.maxLength)
+      : p.type === 'boolean' ? typeof v !== 'boolean'
+        : !Number.isInteger(v) || (v as number) < p.minimum! || (v as number) > p.maximum!) return `Invalid ${k}`
+  }
+  if ((name === 'browser_click' || name === 'browser_type') && (args.ref === undefined) === (args.selector === undefined)) return 'Give exactly one of ref or selector'
+  return null
+}
+
+/** A page-controlled script result: must be a string of at most 1,000,000 chars before it is parsed. */
+export function parsePage(res: unknown): any {
+  if (typeof res !== 'string' || res.length > 1_000_000) throw new Error('The page returned an invalid or oversized result.')
+  return JSON.parse(res)
+}
+const str = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '')
+/** browser_read's text from a page-controlled object: every field type-checked, at most 200 elements. */
+export function formatRead(r: any): string {
+  if (!r || typeof r.text !== 'string' || !Array.isArray(r.elements)) throw new Error('The page returned an invalid result.')
+  const t = r.text.length > 20000 ? r.text.slice(0, 20000) + ' [truncated]' : r.text
+  const els = r.elements.slice(0, 200).map((e: any, i: number) =>
+    `[${/^e\d{1,3}$/.test(e?.ref) ? e.ref : 'e' + (i + 1)}] ${str(e?.tag, 20)} ${str(e?.type, 30)} "${str(e?.label, 100)}" ${str(e?.extra, 100)}`.trimEnd())
+  return `URL: ${str(r.url, 4096)}\nTitle: ${str(r.title, 1000)}\nText:\n${t}\nElements:\n${els.join('\n')}`
+}
+export const cap = (s: string, n = 20000) => (s.length > n ? s.slice(0, n) + '\n[truncated]' : s)
+
+// ---- request checks
+const MAX_BODY = 256 * 1024
+/** Chat id whose token equals the bearer token in `auth`, compared in constant time against every chat. */
+export function matchToken(auth: string | undefined, tokens: Iterable<[string, string]>): string | null {
+  const m = /^Bearer ([0-9a-f]{64})$/.exec(auth ?? '')
+  if (!m) return null
+  const given = Buffer.from(m[1])
+  let hit: string | null = null
+  for (const [chatId, tok] of tokens) {
+    const t = Buffer.from(tok)
+    if (t.length === given.length && timingSafeEqual(t, given)) hit = chatId // no early exit
+  }
+  return hit
+}
+/** HTTP status for a request that must not be served, or the chat it authenticates as. */
+export function checkRequest(method: string | undefined, url: string | undefined, headers: IncomingHttpHeaders, port: number, tokens: Iterable<[string, string]>): { status: number } | { chatId: string } {
+  if (url !== '/mcp') return { status: 404 }
+  if (method !== 'POST') return { status: 405 }
+  if (headers.origin !== undefined || headers.host !== `127.0.0.1:${port}`) return { status: 403 }
+  const chatId = matchToken(headers.authorization, tokens)
+  return chatId ? { chatId } : { status: 401 }
+}
+
+// ---- JSON-RPC dispatch
+const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
+type Rpc = { status: 200; json: unknown } | { status: 202 }
+const rpcErr = (id: unknown, code: number, message: string): Rpc => ({ status: 200, json: { jsonrpc: '2.0', id: id ?? null, error: { code, message } } })
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export async function handleRpc(body: string, version: string, call: (name: string, args: Record<string, unknown>) => Promise<ToolResult>): Promise<Rpc> {
+  let msg: unknown
+  try { msg = JSON.parse(body) } catch { return rpcErr(null, -32700, 'Parse error') }
+  if (!isObj(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return rpcErr(isObj(msg) ? msg.id : null, -32600, 'Invalid request')
+  if (!('id' in msg)) return { status: 202 } // notifications/*: nothing to answer
+  const { id, method, params } = msg
+  const ok = (result: unknown): Rpc => ({ status: 200, json: { jsonrpc: '2.0', id, result } })
+  if (method === 'initialize') {
+    const asked = isObj(params) ? params.protocolVersion : undefined
+    return ok({ protocolVersion: VERSIONS.includes(asked as string) ? asked : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'agent-control', version } })
+  }
+  if (method === 'ping') return ok({})
+  if (method === 'tools/list') return ok({ tools: TOOLS })
+  if (method === 'tools/call') {
+    if (!isObj(params) || typeof params.name !== 'string' || !TOOLS.some((t) => t.name === params.name)) return rpcErr(id, -32602, 'Unknown tool')
+    const args = params.arguments ?? {}
+    if (!isObj(args)) return rpcErr(id, -32602, 'arguments must be an object')
+    const bad = validateArgs(params.name, args)
+    if (bad) return rpcErr(id, -32602, bad)
+    return ok(await call(params.name, args))
+  }
+  return rpcErr(id, -32601, 'Method not found')
+}
+
+// ---- the HTTP server
+export interface McpServer { port: number; close(): void; addChat(chatId: string): string; removeChat(chatId: string): void }
+export function startMcp(o: { version: string; call(chatId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> }): Promise<McpServer> {
+  const tokens = new Map<string, string>() // chatId -> token
+  const server: Server = createServer((req, res) => {
+    const verdict = checkRequest(req.method, req.url, req.headers, (server.address() as { port: number }).port, tokens)
+    if ('status' in verdict) { res.writeHead(verdict.status, verdict.status === 405 ? { Allow: 'POST' } : {}); return void res.end() }
+    const chunks: Buffer[] = []
+    let size = 0
+    req.on('data', (c: Buffer) => {
+      size += c.length
+      if (size > MAX_BODY) { chunks.length = 0; res.writeHead(413, { Connection: 'close' }); res.end(() => req.socket.destroy()); return void req.removeAllListeners('data') }
+      chunks.push(c)
+    })
+    req.on('end', async () => {
+      if (size > MAX_BODY) return
+      const r = await handleRpc(Buffer.concat(chunks).toString('utf8'), o.version, (n, a) => o.call(verdict.chatId, n, a))
+      if (r.status === 202) { res.writeHead(202); return void res.end() }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(r.json))
+    })
+  })
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve({
+      port: (server.address() as { port: number }).port,
+      close: () => server.close(),
+      addChat: (id) => { const t = randomBytes(32).toString('hex'); tokens.set(id, t); return t },
+      removeChat: (id) => void tokens.delete(id)
+    }))
+  })
+}
+
+// ---- Browser registry and the tools (main drives the guests; the renderer only reports and mounts)
+const MAX_TABS = 32
+type Project = { active: number | null; tabs: Map<number, WebContents> }
+const consoles = new Map<number, string[]>() // guest webContents id -> last 200 messages
+const LEVEL: Record<string, string> = { info: 'log', debug: 'log', warning: 'warning', error: 'error' }
+
+/** Buffer a guest's console from the moment it attaches (before it registers). */
+export function watchConsole(wc: WebContents) {
+  wc.setBackgroundThrottling(false) // off-screen Browsers (api.md §9) keep timers, rAF and paints running
+  const buf: string[] = []
+  consoles.set(wc.id, buf)
+  const id = wc.id
+  wc.on('console-message', (e) => {
+    const d = e as unknown as { level: string; message: string }
+    buf.push(`[${LEVEL[d.level] ?? 'log'}] ${String(d.message).slice(0, 1000)}`)
+    if (buf.length > 200) buf.shift()
+  })
+  wc.once('destroyed', () => consoles.delete(id))
+}
+
+const watched = new WeakSet<WebContents>()
+const key = (root: string, repo: string) => `${root}/${repo}`
+export class Registry {
+  private projects = new Map<string, Project>()
+  private waiters = new Set<() => void>()
+  private proj = (k: string) => { let p = this.projects.get(k); if (!p) this.projects.set(k, (p = { active: null, tabs: new Map() })); return p }
+  get(root: string, repo: string): Project | undefined { return this.projects.get(key(root, repo)) }
+
+  /** Caller has validated sender, ids and the guest (§9). False when over the per-project cap. */
+  register(root: string, repo: string, tabId: number, wc: WebContents): boolean {
+    const p = this.proj(key(root, repo))
+    if (!p.tabs.has(tabId) && p.tabs.size >= MAX_TABS) return false
+    p.tabs.set(tabId, wc)
+    if (!watched.has(wc)) { watched.add(wc); wc.once('destroyed', () => this.unregister(root, repo, tabId, wc)) } // shortcut: bound to the first tab id a guest registers under
+    this.waiters.forEach((w) => w())
+    return true
+  }
+  unregister(root: string, repo: string, tabId: number, wc?: WebContents) {
+    const p = this.projects.get(key(root, repo))
+    if (!p || (wc && p.tabs.get(tabId) !== wc)) return // a replaced guest's late 'destroyed' must not drop the new one
+    p.tabs.delete(tabId)
+    if (p.active === tabId) p.active = null
+  }
+  setActive(root: string, repo: string, tabId: number) { this.proj(key(root, repo)).active = tabId }
+
+  /** Resolves when `ready()` holds (checked on each registration) or after `ms`. */
+  async until(ready: () => boolean, ms: number): Promise<boolean> {
+    if (ready()) return true
+    return new Promise((resolve) => {
+      const done = (v: boolean) => { clearTimeout(t); this.waiters.delete(w); resolve(v) }
+      const w = () => { if (ready()) done(true) }
+      const t = setTimeout(() => done(false), ms)
+      this.waiters.add(w)
+    })
+  }
+}
+
+const sleepUntilEvent = (wc: WebContents, ev: 'did-stop-loading' | 'did-start-loading', ms: number) =>
+  new Promise<void>((resolve) => {
+    const t = setTimeout(done, ms)
+    function done() { clearTimeout(t); wc.removeListener(ev as 'did-stop-loading', done); resolve() }
+    wc.once(ev as 'did-stop-loading', done)
+  })
+
+// Page-side helpers. Each script returns a JSON string, so results survive executeJavaScript unchanged.
+const FIND = (a: { ref?: string; selector?: string }) => `
+  const A = ${JSON.stringify(a)};
+  let el;
+  if (A.ref !== undefined) { el = (window.__acRefs || {})[A.ref]; if (!el || !el.isConnected) return JSON.stringify({ error: 'Unknown ref ' + A.ref + '. Call browser_read again.' }) }
+  else { try { el = document.querySelector(A.selector) } catch (e) { return JSON.stringify({ error: 'No element matches ' + A.selector + '.' }) } if (!el) return JSON.stringify({ error: 'No element matches ' + A.selector + '.' }) }`
+const READ = `(() => {
+  const sel = 'a[href],button,input,select,textarea,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[onclick],[contenteditable]';
+  const refs = {}; const out = [];
+  for (const el of document.querySelectorAll(sel)) {
+    if (out.length >= 200) break;
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    if (r.width <= 0 || r.height <= 0 || cs.visibility === 'hidden' || cs.display === 'none') continue;
+    const ref = 'e' + (out.length + 1); refs[ref] = el;
+    const tag = el.tagName.toLowerCase();
+    const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.alt || '').replace(/\\s+/g, ' ').trim().slice(0, 100);
+    out.push({ ref, tag, type: el.getAttribute('type') || el.getAttribute('role') || '', label, extra: String(el.getAttribute('href') || (el.value !== undefined ? el.value : '') || '').slice(0, 100) });
+  }
+  window.__acRefs = refs;
+  return JSON.stringify({ url: location.href, title: document.title, text: (document.body ? document.body.innerText : '').slice(0, 20001), elements: out });
+})()`
+
+export interface ToolDeps {
+  registry: Registry
+  ensure(m: BrowserEnsure): void              // main -> renderer browser:ensure
+  chatRef(chatId: string): { root: string; repo: string } | undefined
+}
+
+/** Runs one tool for a chat. Never throws; failures are isError results. */
+export function createCaller(d: ToolDeps) {
+  const run = async (chatId: string, name: string, a: Record<string, any>): Promise<ToolResult> => {
+    const ref = d.chatRef(chatId)
+    if (!ref) return fail('Browser unavailable: this chat has ended')
+    const { root, repo } = ref
+    const ensure = (m: Partial<BrowserEnsure> = {}) => d.ensure({ root, repo, ...m })
+
+    if (name === 'browser_open') {
+      const u = a.url as string
+      if (u.length > 4096 || !/^https?:$/.test(urlProtocol(u))) return fail('Only http(s) URLs can be opened.')
+      const before = d.registry.get(root, repo)
+      const seen = new Set(before?.tabs.keys())
+      if (a.tabId !== undefined && !seen.has(a.tabId)) return fail(`No such tab ${a.tabId}.`)
+      const existing = a.tabId !== undefined || (!a.newTab && seen.size > 0)
+      ensure({ url: u, newTab: a.newTab, tabId: a.tabId })
+      let id: number | undefined
+      const pick = () => {
+        const p = d.registry.get(root, repo)
+        if (existing) id = a.tabId ?? p?.active ?? [...(p?.tabs.keys() ?? [])].pop()
+        else id = [...(p?.tabs.keys() ?? [])].find((t) => !seen.has(t))
+        return id !== undefined && !!p?.tabs.get(id)
+      }
+      const wc0 = existing && pick() ? d.registry.get(root, repo)!.tabs.get(id!)! : null
+      if (wc0) await sleepUntilEvent(wc0, 'did-start-loading', 3000) // the renderer navigates after the ensure round trip
+      else if (!(await d.registry.until(pick, 15000))) return fail('Browser unavailable: the Browser did not open a tab within 15s')
+      const wc = d.registry.get(root, repo)!.tabs.get(id!)
+      if (!wc || wc.isDestroyed()) return fail(`Tab ${id} is not ready.`)
+      if (wc.isLoading()) await sleepUntilEvent(wc, 'did-stop-loading', 10000)
+      return text(`Opened tab ${id}: ${wc.getURL()} (${wc.getTitle()})`)
+    }
+
+    // every other tool needs a registered tab
+    if (!d.registry.get(root, repo)?.tabs.size) {
+      ensure()
+      if (!(await d.registry.until(() => !!d.registry.get(root, repo)?.tabs.size, 15000))) return fail('Browser unavailable: the Browser did not open within 15s')
+    }
+    const p = d.registry.get(root, repo)!
+    if (name === 'browser_tabs') {
+      return text([...p.tabs].map(([id, wc]) => `${id}\t${id === p.active ? '*' : ''}\t${wc.isDestroyed() ? '' : wc.getURL()}\t${wc.isDestroyed() ? '' : wc.getTitle()}`).join('\n') || 'No tabs.')
+    }
+    const id = a.tabId ?? p.active ?? [...p.tabs.keys()].pop()!
+    const wc = p.tabs.get(id)
+    if (!wc) return fail(`No such tab ${id}.`)
+    if (wc.isDestroyed()) return fail(`Tab ${id} is not ready.`)
+    const js = async (code: string) => parsePage(await wc.executeJavaScript(code, false))
+
+    switch (name) {
+      case 'browser_read': {
+        return text(formatRead(await js(READ)))
+      }
+      case 'browser_screenshot': {
+        // A guest that never painted fails with UnknownVizError until its first frame lands: retry briefly.
+        let img = await wc.capturePage().catch(async () => { await new Promise((r) => setTimeout(r, 500)); return wc.capturePage() }).catch(async () => { await new Promise((r) => setTimeout(r, 1500)); return wc.capturePage() })
+        if (img.getSize().width > 1280) img = img.resize({ width: 1280 })
+        return { content: [{ type: 'image', data: img.toPNG().toString('base64'), mimeType: 'image/png' }] }
+      }
+      case 'browser_console': {
+        const buf = consoles.get(wc.id) ?? []
+        const out = buf.join('\n') || 'No console messages.'
+        if (a.clear) buf.length = 0
+        return text(out)
+      }
+      case 'browser_click': {
+        const r = await js(`(() => {${FIND(a)}
+          el.scrollIntoView({ block: 'center', inline: 'center' });
+          const b = el.getBoundingClientRect();
+          return JSON.stringify({ x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) });
+        })()`)
+        if (typeof r.error === 'string') return fail(r.error.slice(0, 1000))
+        if (!Number.isFinite(r.x) || !Number.isFinite(r.y)) return fail('The page returned an invalid result.')
+        wc.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y })
+        wc.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 })
+        wc.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 })
+        return text(`Clicked ${a.ref ?? a.selector}`)
+      }
+      case 'browser_type': {
+        const r = await js(`(() => {${FIND(a)}
+          el.scrollIntoView({ block: 'center' }); el.focus();
+          if (typeof el.select === 'function') el.select();
+          else { const s = getSelection(), g = document.createRange(); g.selectNodeContents(el); s.removeAllRanges(); s.addRange(g) }
+          return JSON.stringify({});
+        })()`)
+        if (typeof r.error === 'string') return fail(r.error.slice(0, 1000))
+        await wc.insertText(a.text)
+        if (a.submit) pressKey(wc, 'Enter')
+        return text(`Typed into ${a.ref ?? a.selector}`)
+      }
+      case 'browser_press_key': {
+        const bad = pressKey(wc, a.key)
+        return bad ? fail(bad) : text(`Pressed ${a.key}`)
+      }
+      case 'browser_eval': {
+        // shortcut: a page whose CSP forbids eval fails here with the page's EvalError; upgrade to a debugger-protocol Runtime.evaluate if that matters
+        const r = await js(`(async () => { try { const v = await (0, eval)(${JSON.stringify(a.script)}); return JSON.stringify({ v: v === undefined ? 'undefined' : (JSON.stringify(v) ?? 'undefined').slice(0, 20001) }) } catch (e) { return JSON.stringify({ error: String(e && e.stack ? e.message : e) }) } })()`)
+        return typeof r.error === 'string' ? fail(r.error.slice(0, 1000)) : typeof r.v === 'string' ? text(cap(r.v)) : fail('The page returned an invalid result.')
+      }
+    }
+    return fail(`Unknown tool ${name}`)
+  }
+
+  const inflight = new Map<string, number>()
+  return async (chatId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> => {
+    const n = inflight.get(chatId) ?? 0
+    if (n >= 4) return fail('Too many browser tool calls at once.')
+    inflight.set(chatId, n + 1)
+    let timer: NodeJS.Timeout
+    const timeout = new Promise<ToolResult>((r) => { timer = setTimeout(() => r(fail('Timed out after 30s')), 30000) })
+    try { return await Promise.race([run(chatId, name, args), timeout]) }
+    catch (e) { return fail(String((e as Error).message ?? e).slice(0, 500)) }
+    finally { clearTimeout(timer!); const m = (inflight.get(chatId) ?? 1) - 1; if (m > 0) inflight.set(chatId, m); else inflight.delete(chatId) }
+  }
+}
+
+const urlProtocol = (u: string) => { try { return new URL(u).protocol } catch { return '' } }
+
+const KEY_NAMES: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space', Esc: 'Escape' }
+const MODS: Record<string, string> = { control: 'control', ctrl: 'control', shift: 'shift', alt: 'alt', option: 'alt', meta: 'meta', cmd: 'meta', command: 'meta' }
+/** Real key events to a guest; returns an error text, or null when sent. */
+export function pressKey(wc: WebContents, spec: string): string | null {
+  const parts = spec.length > 1 ? spec.split('+') : [spec]
+  let k = parts.pop()!
+  if (k === '' && parts.length) k = '+'
+  const modifiers: string[] = []
+  for (const m of parts) { const x = MODS[m.toLowerCase()]; if (!x) return `Unknown modifier ${m}`; modifiers.push(x) }
+  const keyCode = KEY_NAMES[k] ?? k
+  const printable = keyCode.length === 1 && !modifiers.includes('control') && !modifiers.includes('meta')
+  try {
+    wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers: modifiers as never })
+    if (printable) wc.sendInputEvent({ type: 'char', keyCode, modifiers: modifiers as never })
+    else if (keyCode === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r' })
+    wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers: modifiers as never })
+  } catch { return `Unknown key ${spec}` }
+  return null
+}

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import type { BrowserEnsure } from '../shared/types'
 
 interface BTab { id: number; src: string | null; url: string; title: string }
 
-interface WebviewEl extends HTMLElement { loadURL(u: string): Promise<void>; goBack(): void; goForward(): void; reload(): void }
+interface WebviewEl extends HTMLElement { getWebContentsId(): number; loadURL(u: string): Promise<void>; goBack(): void; goForward(): void; reload(): void }
 export interface OpenUrl { url: string; n: number }   // n makes a repeat of the same url a new request
+export type EnsureReq = BrowserEnsure & { n: number }  // api.md §9 ensure; n makes a repeat a new request
+export interface BrowserRef { key: string; root: string; repo: string }
 
 /** "localhost:3000" -> http://localhost:3000, "example.com" -> https://example.com; other schemes are refused. */
 export function normalizeUrl(raw: string): string | null {
@@ -18,26 +21,40 @@ const host = (u: string) => { try { return new URL(u).host } catch { return '' }
 const tabName = (t: BTab) => t.title || host(t.url) || 'New tab'
 
 /** One tab's page. Stays mounted (hidden) while another tab is active, so its page keeps running. */
-function Page({ tab, active, reg, onNav, onTitle }: { tab: BTab; active: boolean; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
+function Page({ root, repo, tab, active, reg, onNav, onTitle }: { root: string; repo: string; tab: BTab; active: boolean; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
   const el = useRef<WebviewEl>(null)
+  const activeRef = useRef(active)
+  activeRef.current = active
   useEffect(() => {
     const w = el.current!
     reg(tab.id, w)
+    // api.md §9: report the guest once it is attached (again if its webContents id changes).
+    let sent = -1
+    const ready = () => {
+      try {
+        const id = w.getWebContentsId()
+        if (id === sent) return
+        sent = id
+        window.agentControl.browserRegister({ root, repo, tabId: tab.id, webContentsId: id })
+        if (activeRef.current) window.agentControl.browserActive({ root, repo, tabId: tab.id })
+      } catch { /* not attached yet */ }
+    }
+    w.addEventListener('dom-ready', ready)
     const nav = (e: Event) => onNav(tab.id, (e as Event & { url: string }).url)
     const title = (e: Event) => onTitle(tab.id, (e as Event & { title: string }).title)
     w.addEventListener('did-navigate', nav)
     w.addEventListener('did-navigate-in-page', nav)
     w.addEventListener('page-title-updated', title)
-    return () => { reg(tab.id, null); w.removeEventListener('did-navigate', nav); w.removeEventListener('did-navigate-in-page', nav); w.removeEventListener('page-title-updated', title) }
+    return () => { reg(tab.id, null); w.removeEventListener('dom-ready', ready); window.agentControl.browserUnregister({ root, repo, tabId: tab.id }); w.removeEventListener('did-navigate', nav); w.removeEventListener('did-navigate-in-page', nav); w.removeEventListener('page-title-updated', title) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   return <webview ref={el as React.Ref<HTMLElement>} className="bview" hidden={!active} src={tab.src!} partition="persist:browser" />
 }
 
-export function Browser({ open }: { open: OpenUrl | null }) {
+export function Browser({ root, repo, open, ensure }: { root: string; repo: string; open: OpenUrl | null; ensure: EnsureReq | null }) {
   const views = useRef(new Map<number, WebviewEl>())
-  const nextId = useRef(1)
-  const [tabs, setTabs] = useState<BTab[]>([{ id: 0, src: null, url: '', title: '' }])
-  const [activeId, setActiveId] = useState(0)
+  const nextId = useRef(2)
+  const [tabs, setTabs] = useState<BTab[]>([{ id: 1, src: null, url: '', title: '' }])
+  const [activeId, setActiveId] = useState(1)
   const [text, setText] = useState('')
   const [full, setFull] = useState(false)
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0]
@@ -84,6 +101,25 @@ export function Browser({ open }: { open: OpenUrl | null }) {
     else add(open.url)
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // api.md §9 ensure: open a url in a given / new / the active tab, or just make sure a tab with a page exists. Never switches the view.
+  useEffect(() => {
+    if (!ensure) return
+    const { url, newTab, tabId } = ensure
+    const nav = (t: BTab, u: string) => {
+      select(t.id); setText(u)
+      if (!t.src) patch(t.id, { src: u, url: u })
+      else views.current.get(t.id)?.loadURL(u).catch(() => {})
+    }
+    if (!url) { if (!tabs.some((t) => t.src)) patch(active.id, { src: 'about:blank' }); return }
+    const target = tabs.find((t) => t.id === tabId)
+    if (target) nav(target, url)
+    else if (newTab && tabs.some((t) => t.src)) add(url)
+    else nav(active, url)
+  }, [ensure]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // api.md §9: tell main which tab is selected (Page also sends it right after its first register).
+  useEffect(() => { if (active.src) window.agentControl.browserActive({ root, repo, tabId: active.id }) }, [active.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className={full ? 'browser full' : 'browser'}>
       <div className="btabs" role="tablist" aria-label="Browser tabs">
@@ -106,10 +142,47 @@ export function Browser({ open }: { open: OpenUrl | null }) {
           title={full ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setFull((f) => !f)}>{full ? '⤡' : '⤢'}</button>
       </form>
       {tabs.map((t) => t.src && (
-        <Page key={t.id} tab={t} active={t.id === active.id} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
+        <Page key={t.id} root={root} repo={repo} tab={t} active={t.id === active.id} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
           onNav={(id, url) => { patch(id, { url }); if (id === activeRef.current) setText(url) }} onTitle={(id, title) => patch(id, { title })} />
       ))}
       {!active.src && <p className="muted note">Enter a URL</p>}
     </div>
+  )
+}
+
+/**
+ * Every project's Browser, kept mounted for the app session (webviews must never be remounted or reparented: that reloads the page).
+ * The on-screen project's Browser is laid over the Workspace's Browser slot; the others sit off-viewport, never display:none (api.md §9).
+ * shortcut: the slot rect is polled every frame (cheap, no layout-change event covers every move), upgrade if profiling shows cost.
+ */
+export function BrowserLayer({ browsers, activeKey, slot, opens, ensures }: { browsers: BrowserRef[]; activeKey: string | null; slot: React.RefObject<HTMLElement | null>; opens: Record<string, OpenUrl>; ensures: Record<string, EnsureReq> }) {
+  const layers = useRef(new Map<string, HTMLDivElement>())
+  const last = useRef('')
+  useEffect(() => {
+    let raf = 0
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const el = slot.current
+      const r = el && el.isConnected && !el.hidden ? el.getBoundingClientRect() : null
+      const sig = `${activeKey}|${r && `${r.left},${r.top},${r.width},${r.height}`}|${layers.current.size}`
+      if (sig === last.current) return
+      last.current = sig
+      layers.current.forEach((d, key) => {
+        if (r && key === activeKey) Object.assign(d.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` })
+        else { d.style.left = d.style.top = ''; d.toggleAttribute('data-parked', true); d.inert = true; return }
+        d.removeAttribute('data-parked'); d.inert = false
+      })
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [activeKey, slot])
+  return (
+    <>
+      {browsers.map((b) => (
+        <div key={b.key} className="blayer" data-parked="" ref={(d) => { d ? layers.current.set(b.key, d) : layers.current.delete(b.key) }}>
+          <Browser root={b.root} repo={b.repo} open={opens[b.key] ?? null} ensure={ensures[b.key] ?? null} />
+        </div>
+      ))}
+    </>
   )
 }

@@ -90,8 +90,9 @@ test('editor: caret, highlight, image, git panel, commit, browser tab', async ()
 
   // browser tab (no network)
   await h.page.getByRole('tab', { name: 'Browser' }).click()
-  await expect(h.page.getByText('Enter a URL')).toBeVisible()
-  await expect(h.page.getByRole('button', { name: 'Back' })).toBeVisible()
+  const onScreen = h.page.locator('.blayer:not([data-parked])') // earlier projects' Browsers stay alive off-screen
+  await expect(onScreen.getByText('Enter a URL')).toBeVisible()
+  await expect(onScreen.getByRole('button', { name: 'Back' })).toBeVisible()
   await h.page.getByRole('tab', { name: 'Project' }).click()
   await expect(h.page.locator('#project-h1')).toBeVisible()
 })

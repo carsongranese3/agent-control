@@ -53,6 +53,10 @@ const api: AgentControlApi = {
   listGitHubRepos: () => ipcRenderer.invoke('github:list'),
   cloneGitHubRepo: (id: string) => ipcRenderer.invoke('github:clone', id),
   onBrowserEscape: (cb) => on('browser:escape', cb),
-  onBrowserOpen: (cb) => on('browser:open', cb)
+  onBrowserOpen: (cb) => on('browser:open', cb),
+  onBrowserEnsure: (cb) => on('browser:ensure', cb),
+  browserRegister: (m) => ipcRenderer.send('browser:register', m),
+  browserUnregister: (m) => ipcRenderer.send('browser:unregister', m),
+  browserActive: (m) => ipcRenderer.send('browser:active', m)
 }
 contextBridge.exposeInMainWorld('agentControl', api)

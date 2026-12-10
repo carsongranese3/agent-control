@@ -262,6 +262,8 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `onTerminalExited` | `terminal:exited` | main -> renderer, payload `string` (shell id) |
 | `onBrowserOpen` | `browser:open` | main -> renderer, payload `{ chatId, url }` |
 | `onBrowserEscape` | `browser:escape` | main -> renderer, no payload |
+| `onBrowserEnsure` | `browser:ensure` | main -> renderer, payload `BrowserEnsure` (§9) |
+| `browserRegister` / `browserUnregister` / `browserActive` | `browser:register` / `browser:unregister` / `browser:active` | send (§9) |
 
 Handlers must validate the sender (the app's own window `webContents` only).
 
@@ -273,6 +275,8 @@ Handlers must validate the sender (the app's own window `webContents` only).
 - `AGENT_CONTROL_CHAT_ID`: the chat's UUID.
 - `AGENT_CONTROL_SOCKET`: absolute path of the Unix socket.
 - When status is on: `PATH` = `<userData>/bin:` + the login PATH, and `BROWSER` = `<userData>/bin/open`. That `open` is a copy of `resources/bin/open` (rewritten at each launch, 0700): with exactly one argument that is an `http://`/`https://` URL with no `"` or `\`, it sends line 1 = the chat id, then `{"hook_event_name":"AgentControlOpenUrl","url":"<url>"}` to the socket and exits 0; otherwise, or if that fails, it `exec`s `/usr/bin/open "$@"`.
+
+- When status is on and the MCP server is up (§9): `AGENT_CONTROL=1`.
 
 **Socket**: one message per connection. The hook script connects, writes the message, ends the connection. Main reads until end and aborts and drops the connection if more than 1 MiB (1,048,576 bytes; PostToolUse payloads include tool output). Mode 0600 socket (`<userData>/ac.sock`) in the 0700 data dir; if that path is over 100 bytes, a short fallback under `os.tmpdir()` (spec §9).
 
@@ -313,6 +317,7 @@ Environment overrides read by main (ignored unless `NODE_ENV=test`, except where
 | `AGENT_CONTROL_SHELL_ENV=inherit` | skip the login-shell capture, use `process.env` (so the test PATH with the stub `claude` is used). `claude` is looked up on the cached PATH on every `refresh()`. |
 | `AGENT_CONTROL_FORCE_SOCKET_FAIL=1` | the socket bind fails on both the data-dir path and the tmp fallback (AC27) |
 | `AGENT_CONTROL_GH` | absolute path of the `gh` to run (the stub `tests/fixtures/gh-bin/gh`). Under `NODE_ENV=test` main uses only this and never looks `gh` up on PATH; unset or empty = `gh_missing`. Stub env (`GH_STUB_*`) is spec `specs/github.md` §9, plus `GH_STUB_MODE_FILE` (optional: a file whose contents override `GH_STUB_MODE`, so a test can change the mode after launch) |
+| (stub `claude`, §9) | a prompt line `:mcp <tool> <json-args>` makes `tests/fixtures/claude` read the file after `--mcp-config` in its argv, POST `tools/call` to that server with `fetch` (URL and `Authorization` header from the file) and print `MCP_RESULT <json of the JSON-RPC response>`; it also prints `MCP_ARGS <argv json>` at startup |
 | `--user-data-dir=<dir>` (Chromium flag) | `app.getPath('userData')`: socket, settings file |
 
 Main sets `globalThis.__agentControlTest` (only under `NODE_ENV=test`), used inside `electronApp.evaluate`:
@@ -347,7 +352,7 @@ interface AgentControlTest {
 
 ## 6. Implementation notes for backend
 
-- **Spawn**: `node-pty.spawn(claudePath, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: realRepoPath, env })`. `args` = `['--settings', settingsFile]`; empty when status is off. Never use a shell string. `env` = cached login env + `TERM=xterm-256color` + the two `AGENT_CONTROL_*` vars.
+- **Spawn**: `node-pty.spawn(claudePath, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: realRepoPath, env })`. `args` = `['--settings', settingsFile]`, plus the §9 MCP flags when the MCP server is up; empty when status is off. Never use a shell string. `env` = cached login env + `TERM=xterm-256color` + the two `AGENT_CONTROL_*` vars.
 - **Login-shell env**: once at launch, `execFile($SHELL, ['-ilc', <fixed command>])` (interactive + login, so `~/.zshrc` PATH applies; 10s timeout, no user input). The command prints `env -0` between unique start/end markers; only text between the markers is parsed (rc files may print noise). On failure or timeout fall back to `process.env` and log it. `claude` is found by scanning the cached `PATH`.
 - **Packaging**: `node-pty` needs `electron-rebuild` / `install-app-deps` and `asarUnpack` so its `spawn-helper` stays executable. `resources/` (hook.sh, tray icons) goes in `extraResources`.
 - **V2 (done, passed)**: run `claude --settings <app file>` in a pty in a scratch dir; confirm the app's hooks fire and the user's own hooks still load (`/hooks`). Hook spawn cost is one Electron-as-node launch per tool call; check it is not visibly slow. If it is, record it in `docs/decisions.md`.
@@ -420,9 +425,77 @@ Then it runs `gh repo clone <nameWithOwner> <absolute target>` (args array, `det
 **Browser webview**: the main `BrowserWindow` has `webviewTag: true`; the renderer uses `<webview src partition="persist:browser">` with no preload.
 - `will-attach-webview` deletes every `webPreferences` key and sets only `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `partition:'persist:browser'`; removes `allowpopups`; and cancels the attach unless `params.src` is `about:blank` or `http:`/`https:`/`agent-file:`.
 - Each guest: a real popup (`window.open` with disposition `new-window`, i.e. with features, as sign-in buttons do) of an http(s) URL opens as a **modal sheet on the app window** (`parent: win, modal: true`, 520x680), keeping `opener` so OAuth can hand its result back; it has the guest's hardened prefs and partition, the same navigation rules, Esc closes it, and its own `window.open` loads in place. Other http(s) `window.open`/`target=_blank` load in the same guest; every other scheme is denied. The guest gets `allowpopups` from main (2026-11-25) so these reach the handler. `will-navigate`, `will-redirect` and main-frame `will-frame-navigate` allow `http:`/`https:`, and `agent-file:` only when the guest's current URL is already `agent-file:`. Subframes may load any scheme Chromium allows (`about:srcdoc`, `blob:`, `data:`, used by artifact viewers and editors) except `agent-file:` from a non-`agent-file:` page (2026-11-25; gating them left such pages white).
-- The `persist:browser` session denies every permission request and check, and cancels every download.
+- The `persist:browser` session denies every permission request and check except `fileSystem` from an http(s) `localhost`/`127.0.0.1`/`[::1]` page (`isLocalDev`, `src/main/localDev.ts`, 2026-12-01), and cancels every download.
 - `agent-file:` is registered privileged (standard, secure, fetch) before ready and handled **only** on `session.fromPartition('persist:browser')`, never the default session, so the app's own renderer cannot load it. The handler serves a confined regular file via `net.fetch(file://)` with `Content-Security-Policy: connect-src 'self'`, `Cross-Origin-Resource-Policy: same-origin` and `X-Content-Type-Options: nosniff`; anything else is 404.
 - The main window's own `will-navigate` and `setWindowOpenHandler` deny are unchanged.
 - `onBrowserOpen(cb)` (event `browser:open`, payload `{ chatId, url }`, from §3's `open` shim). The renderer keeps it as that chat's waiting page. When the project view of that chat's project is on screen (now or later), the newest waiting page for its chats opens in its Browser tab (tab switched, preview closed) and the waiting pages are cleared; until then the chat's board card shows **Page waiting**. An ended chat's waiting page is dropped.
 - **Terminal links**: plain-text http(s) URLs (`@xterm/addon-web-links`) and OSC 8 links in a chat's terminal open, on click, in that project's Browser tab; anything not `http(s)://` is ignored.
 - `onBrowserEscape(cb)` (event `browser:escape`, no payload): main forwards an Escape keyDown from any guest's `before-input-event` (not consumed, the page still gets it). The renderer uses it to leave **full screen**: the toolbar's Full screen button makes the Browser fill the app window (`.browser.full`, fixed over everything); Esc, from the page or the app, or the button again (Exit full screen) restores it, and that Esc does not also go Back.
+
+## 9. Browser tools for chats (2026-12-09)
+
+Each chat's Claude can drive **its own project's** Browser tab through an MCP server hosted in main (`src/main/mcp.ts`, `node:http`, no SDK). Types: `BrowserEnsure`, `BrowserTabRef`, `BrowserActive` in `src/shared/types.ts`.
+
+### Server
+- Started in `setupStatus` next to the socket: `http.createServer` on `127.0.0.1`, port 0; one endpoint `POST /mcp`. If it cannot listen, MCP is off: chats start without the MCP flags and `AGENT_CONTROL` (status is unaffected). Any other path: 404; `GET`/`DELETE /mcp`: 405 (no SSE, no sessions).
+- Streamable HTTP, JSON-RPC 2.0, one JSON object per request (a batch array is `-32600`), reply `200 application/json`. Methods: `initialize` (result `protocolVersion` = the client's if one of `2025-06-18`, `2025-03-26`, `2024-11-05`, else `2025-06-18`; `capabilities: { tools: {} }`; `serverInfo: { name: 'agent-control', version: app version }`), `notifications/*` (no `id`; reply `202`, empty body), `ping` (`{}`), `tools/list`, `tools/call`. Else `-32601`; bad params `-32602`; bad JSON `-32700`.
+- **Auth**: per-chat token = 32 random bytes, hex, created at `startChat`, dropped when the chat exits or is dismissed. `Authorization: Bearer <token>` compared with `crypto.timingSafeEqual` (length checked first) against every live chat's token; the chat, and so its root and repo, comes **only** from the match. Missing or unknown: HTTP 401, empty body. A request with an `Origin` header, or a `Host` other than `127.0.0.1:<port>`: 403. Body over 256 KiB: 413, connection destroyed. Tokens are never logged.
+- **Config file** `<userData>/mcp/<chatId>.json` (dir 0700, file 0600, written before the pty spawns, deleted when the chat exits or is dismissed, and the dir emptied at launch):
+```json
+{ "mcpServers": { "agent-control": { "type": "http", "url": "http://127.0.0.1:<port>/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+### Spawn (extends §6; only when status is on and the server is up)
+`args` = `['--settings', settingsFile, '--mcp-config', <config file>, '--append-system-prompt', SYSTEM_PROMPT]` (`--settings` stays first and its two args unchanged; e2e asserts the full array). Env adds `AGENT_CONTROL=1`. `SYSTEM_PROMPT`, exactly:
+
+`This chat runs inside Agent Control, a Mac app with a built-in Browser tab for this project. Use the agent-control browser tools (browser_open, browser_read, browser_screenshot, browser_click, ...) to view web pages and localhost apps, in preference to Chrome, Playwright or other browser tools. A URL run with the open command also opens in that tab.`
+
+### Tools
+`tools/list` returns these 9, each `{ name, description, inputSchema }` (JSON Schema, `additionalProperties: false`). Every tool except `browser_tabs` takes optional `tabId` (integer; default: the project's active tab). Success = `{ content: [...] }`; failure = `{ content: [{ type: 'text', text: <error> }], isError: true }` (protocol errors only for malformed calls). Text results are plain text.
+
+| Tool | Input (`*` required) | Result |
+|---|---|---|
+| `browser_open` | `url`*, `newTab?: boolean`, `tabId?` | `Opened tab <tabId>: <url> (<title>)` |
+| `browser_tabs` | none | one line per tab: `<tabId>\t<active ? '*' : ''>\t<url>\t<title>`; `No tabs.` if none |
+| `browser_read` | `tabId?` | page URL, title, then `Text:` the visible text (`innerText`, 20,000 chars max, then `[truncated]`), then `Elements:` up to 200 interactive elements (`a[href]`, `button`, `input`, `select`, `textarea`, `[role=button\|link\|checkbox\|tab\|menuitem]`, `[onclick]`, `[contenteditable]`, visible only) as `[<ref>] <tag> <type/role> "<label>" <href or value, 100 chars max>`; refs are `e1`, `e2`, ... |
+| `browser_screenshot` | `tabId?` | one `{ type: 'image', data: <base64 PNG>, mimeType: 'image/png' }` of the visible viewport, downscaled to at most 1280 px wide |
+| `browser_console` | `tabId?`, `clear?: boolean` | buffered messages oldest first as `[<level>] <text>` (`log`, `info`, `warning`, `error`); `No console messages.` if none; `clear` empties the buffer after reading |
+| `browser_click` | `ref?` or `selector?` (exactly one), `tabId?` | `Clicked <ref or selector>` |
+| `browser_type` | `ref?` or `selector?` (exactly one), `text`*, `submit?: boolean`, `tabId?` | `Typed into <target>`; `submit` then sends Enter |
+| `browser_press_key` | `key`* (DOM key name: `Enter`, `Escape`, `Tab`, `ArrowDown`, `a`, `Control+a`, ...), `tabId?` | `Pressed <key>` |
+| `browser_eval` | `script`* (an expression or statements, run in the page's main world, awaited if it returns a promise), `tabId?` | the result as `JSON.stringify` (`undefined` prints `undefined`), 20,000 chars max then `[truncated]` |
+
+Rules:
+- **Refs** come from the last `browser_read` of that tab (main holds the elements in a page-side array); a navigation or a new `browser_read` invalidates them. A stale or unknown ref: `Unknown ref <ref>. Call browser_read again.` A selector matching nothing: `No element matches <selector>.` (the first match is used). Click scrolls the element into view and sends real mouse events (`sendInputEvent`) at its centre; type focuses the element, selects its content, and sends the text as real input.
+- **Console**: main buffers each guest's console from the moment it attaches, before it registers (`watchConsole`, called in `did-attach-webview`), keeping the last 200 messages per tab, each cut to 1,000 chars, dropped with the tab. Background throttling is off for guests.
+- **Caps and timeouts**: each tool call is limited to 30 s (`Timed out after 30s`); `selector`, `ref`, `key`, `url` are strings (`selector` at most 1,000 chars, `url` 4,096, `text` and `script` 100,000); `eval` result and `read` text cap as above.
+- **URLs** (`browser_open`): `http:`/`https:` only, at most 4,096 chars, same rule as `AgentControlOpenUrl` (§3); anything else, `agent-file:` included: `Only http(s) URLs can be opened.` A chat cannot read local files through the Browser.
+- Tool errors: `No such tab <tabId>.`; `Browser unavailable: <reason>` (project gone, or the Browser did not register within 15 s); `Tab <tabId> is not ready.` (guest not attached or destroyed); `Page is loading.` is never returned (tools just act on the current document).
+
+### Renderer registry (main drives the guests; the renderer only reports and mounts)
+Main keeps `Map<"<rootId>/<repo>", { active: tabId | null, tabs: Map<tabId, webContents> }>`. A tool resolves the chat's root and repo (the same ids `startChat` validated), then the tab. No tab registered for a tool call = `ensure` below.
+
+| Channel | Direction | Payload |
+|---|---|---|
+| `browser:register` | send | `BrowserTabRef & { webContentsId: number }` |
+| `browser:unregister` | send | `BrowserTabRef` |
+| `browser:active` | send | `BrowserActive` (`{ root, repo, tabId }`) |
+| `browser:ensure` | main -> renderer | `BrowserEnsure` |
+
+```ts
+type BrowserTabRef = { root: string; repo: string; tabId: number }   // root = Root.id, repo = project name (ids, never paths)
+type BrowserActive = BrowserTabRef
+type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number }
+```
+- **register**: sent by the renderer once a tab's `<webview>` is attached (`dom-ready`, `getWebContentsId()`), and again if the guest is replaced. **unregister**: tab closed or its webview removed. **active**: the project's selected tab changed (also sent right after the first register). Main validates the sender (`own(e)`), `root`/`repo` as §5 (bad: ignored), `tabId` a positive integer at most 1e9, `webContentsId` an integer, at most 32 tabs per project; then `webContents.fromId(id)` must exist, `getType() === 'webview'` and `hostWebContents === win.webContents`, else ignored. A registered `webContents` that is destroyed is unregistered by main. Main never trusts a renderer-sent url or title: it reads `getURL()` / `getTitle()` itself.
+- **ensure** (main -> renderer): the renderer, for `root/repo`, creates that project's Browser if none exists this session (mounted hidden, see below), then: with `url`, opens it in tab `tabId` if given and present, else in a new tab if `newTab` or the Browser has no usable tab, else in the active tab; without `url`, only makes sure the Browser has at least one tab. It must not switch the visible view, open the preview or touch the Page waiting pages. It registers every attached tab as above. Main sends `ensure` when a tool needs a project with no registered tab, and always for `browser_open` (so navigation, new tabs and tab creation have one path, in the renderer). After sending, main waits up to 15 s for the expected registration (any tab, or for `newTab` a tab id it had not seen), then for that guest's `did-stop-loading` up to 10 more s, and answers with the tab's current `getURL()` / `getTitle()` whether or not it finished loading. A registration timeout is an `isError` (`Browser unavailable: the Browser did not open a tab within 15s`). For an already-registered tab, main first waits up to 3 s for `did-start-loading`.
+- **Unknown `tabId`**: every tool, `browser_open` included, answers `No such tab <id>.` for a `tabId` the project has not registered (2026-12-09).
+- **Limits per chat**: at most 4 tool calls in flight; a fifth answers `Too many browser tool calls at once.` Page script results must be a string of at most 1,000,000 chars before `JSON.parse`, and `browser_read` results are type-checked and cut to 200 elements, else `isError`. Scripts run with `userGesture` false. `<userData>/mcp/` is removed at quit and at launch.
+- **Permissions**: the `persist:browser` partition is shared by every project and keeps the user's sign-ins. Keep `mcp__agent-control__browser_eval` and `browser_open` out of `permissions.allow` so each call prompts (decisions 2026-12-09).
+- **Relation to §8**: `open <url>` and terminal links keep the `browser:open` and Page waiting flow unchanged. `browser_open` does not use it: it shows no Page waiting card and does not switch the user's view; the page just loads in that project's Browser.
+
+### Browsers stay alive off-screen (decisions 2026-12-09)
+The renderer keeps one Browser (all its tabs' `<webview>`s) per project opened this app session, in an App-level layer, never remounting or reparenting a webview. A project's Browser not on screen (and an inactive tab's webview) stays rendered but parked **inside** the viewport under the app: `left: 0; top: 0; z-index: -1; opacity: 0; pointer-events: none`, at its last size or 1280x800 if never shown, never `display: none` or `visibility: hidden`. Parking off-viewport (`left: -10000px`) was tried and dropped (2026-12-09): `capturePage()` hangs there, even with `invalidate()`, `setBackgroundThrottling(false)` or CDP. A guest that has never painted fails its first capture (`UnknownVizError`); `browser_screenshot` retries. `tests/e2e/ac-browser-tools.spec.ts` covers screenshot and click on a parked Browser. Full-screen (`.browser.full`) and the on-screen Browser behave as in §8.
+
+### Validation additions to §5
+The MCP endpoint takes no `root`, `repo` or path from the request: all come from the token. Tool arguments are checked against the schemas above in main; a violation is `-32602`. No tool reads or writes files, repo contents, git or `~/.claude`.
