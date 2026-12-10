@@ -22,7 +22,8 @@ working and which have finished.
   Claude Code's `/resume` shows.
 - **Project view.** File tree with a syntax-coloured preview and in-place editing, the README rendered
   like GitHub, a Source control panel (changes, commit, push, graph), a login-shell Terminal tab and a
-  Browser tab.
+  Browser tab. **Run this repo** types the repo's start command into its Terminal, and a chat's
+  `open <url>` lands in the Browser tab.
 - **Claude can use the Browser tab.** Chats started in the app get browser tools (open, read, screenshot,
   console, click, type, keys, run JS) for their project's Browser tab, served by the app over a local MCP
   server, and a short system prompt telling them they run inside Agent Control. Each project's Browser
@@ -62,6 +63,13 @@ configured root, rejecting `..`, absolute paths, NUL bytes and symlink escapes. 
 always run with an args array, never through a shell. Tracked commands and their output may contain
 secrets, so they live in memory only and are never written to disk or logged.
 
+**Browser tools without a debug port.** Giving Claude the app's Browser through Chromium's remote
+debugging port would let any local process drive the whole app window. Instead the main process serves
+a small MCP server (JSON-RPC over `node:http`, no SDK) on `127.0.0.1`, with one bearer token per chat
+in a 0600 file passed by `--mcp-config`. The token alone picks the chat, and so the project whose tabs it
+may touch. Requests with an `Origin` header or the wrong `Host` are refused, so a page open in the
+Browser tab can't call it.
+
 ## Quick start
 
 macOS on Apple Silicon, Node 24, and the `claude` CLI on your `PATH` (`gh` too, for the GitHub tab).
@@ -82,7 +90,8 @@ npm run dev
 ## Project layout
 
 ```
-src/main/       Electron main: window, tray, IPC, pty manager, hook socket, status machine, repos, git, gh
+src/main/       Electron main: window, tray, IPC, pty manager, hook socket, status machine, repos, git, gh,
+                browser-tools MCP server
 src/preload/    the typed bridge (only the functions in docs/api.md)
 src/renderer/   React UI: board, sidebar, project view, file tree and preview, terminals, GitHub tab
 src/shared/     contract types shared by main and renderer
@@ -100,9 +109,9 @@ design/         the Claude Design prototype the UI was built from
 
 I designed the product and made the calls: run the real `claude` CLI instead of building a chat UI on
 the SDK, Electron with xterm.js and node-pty, status from Claude Code hooks, and every feature after v1
-(multiple roots, the project view, chat titles, drag-and-drop, command tracking, browser tools for chats). My original notes are
-in [`docs/notes/`](docs/notes/), and the decisions with their reasoning are in
-[`docs/decisions.md`](docs/decisions.md).
+(multiple roots, the project view, chat titles, drag-and-drop, command tracking, browser tools for
+chats). My original notes are in [`docs/notes/`](docs/notes/), and the decisions with their reasoning
+are in [`docs/decisions.md`](docs/decisions.md).
 
 The code was written with Claude Code, using a team of specialist agents (requirements, backend,
 frontend, QA and a security auditor) coordinated through [`CLAUDE.md`](CLAUDE.md). The UI started as a
@@ -112,6 +121,8 @@ prototype in Claude Design, saved in `design/`.
 
 - macOS on Apple Silicon only, and the app is unsigned, so macOS will warn the first time you open it.
 - Built for one user and one machine. Chats don't come back after the app restarts.
+- The Browser tab keeps your sign-ins and is shared by every project, so leave the browser tools'
+  open and run-JS calls on Claude Code's permission prompt rather than always-allow.
 
 ## License
 
