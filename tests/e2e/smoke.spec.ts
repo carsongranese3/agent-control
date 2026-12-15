@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { launch, stubLog, type Harness } from './helpers'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { launch, launchWith, stubLog, type Harness } from './helpers'
 
 let h: Harness
 test.beforeEach(async () => { h = await launch() })
@@ -55,4 +57,20 @@ test('a :perm hook flips status through the real hook.sh and socket', async () =
   expect(t.trayTitle).toBe('1')
   const sb = await h.page.evaluate((i) => window.agentControl.ptyScrollback(i), id)
   expect(sb.data).toContain('stub claude ready')
+})
+
+test.describe('Chats use Chrome', () => {
+  test.beforeEach(async () => {
+    await h.app.evaluate(() => { (globalThis as any).__agentControlTest.quitDialog.answer = 'quit' })
+    await h.app.close().catch(() => {})
+    h = await launchWith({ setup: (f) => { mkdirSync(f.userData, { recursive: true }); writeFileSync(join(f.userData, 'roots.json'), JSON.stringify({ roots: [], entries: {}, chrome: true })) } })
+  })
+  test('new chats get --chrome and the Chrome system prompt', async () => {
+    await startChat('web')
+    await expect.poll(() => stubLog(h).length).toBe(1)
+    const { argv } = stubLog(h)[0]
+    expect(argv[2]).toBe('--chrome')
+    expect(argv[argv.indexOf('--append-system-prompt') + 1]).toContain('Claude in Chrome')
+    expect(argv).toContain('--mcp-config') // in-app browser tools stay available
+  })
 })

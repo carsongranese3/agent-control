@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFile
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkNewRoot, loadEntries, loadRoots, RootStore } from '../../src/main/roots'
+import { checkNewRoot, loadChrome, loadEntries, loadRoots, RootStore } from '../../src/main/roots'
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'ac-roots-')))
 const U1 = '11111111-1111-4111-8111-111111111111'
@@ -92,5 +92,25 @@ describe('entry folders', () => {
     writeFileSync(f, JSON.stringify({ roots: [], entries: { claude: '/c', skills: 'rel', agents: 5, evil: '/x', __proto__: '/p' } }))
     expect(loadEntries(f)).toEqual({ claude: '/c' })
     expect(loadEntries(join(tmp(), 'none.json'))).toEqual({})
+  })
+})
+
+describe('Chats use Chrome', () => {
+  it('defaults off, persists with roots and entries, survives other writes; write failure applies nothing', () => {
+    const dir = tmp(), def = tmp(), a = tmp(), file = join(dir, 'roots.json')
+    const s = new RootStore(file, def)
+    expect(s.chrome).toBe(false)
+    s.setChrome(true)
+    s.add(a)
+    expect(JSON.parse(readFileSync(file, 'utf8')).chrome).toBe(true)
+    expect(new RootStore(file, def).chrome).toBe(true)
+    expect(new RootStore(file, def).list()).toHaveLength(2)
+    s.setChrome(false)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).not.toHaveProperty('chrome')
+    writeFileSync(file, '{"chrome":"yes"}')
+    expect(loadChrome(file)).toBe(false)
+    const bad = new RootStore(join(def, 'no-such-dir', 'roots.json'), def)
+    expect(() => bad.setChrome(true)).toThrow()
+    expect(bad.chrome).toBe(false)
   })
 })

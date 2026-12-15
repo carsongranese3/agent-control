@@ -13,7 +13,7 @@ import { createGitHub } from './github'
 import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
-import { createCaller, Registry, startMcp, SYSTEM_PROMPT, watchConsole, type McpServer } from './mcp'
+import { createCaller, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, watchConsole, type McpServer } from './mcp'
 import { startSocket } from './socket'
 import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
 
@@ -210,6 +210,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   }
   // Args array only, never a shell string. The chat name stays in the app; nothing is sent to claude.
   const args = status.on ? ['--settings', settingsFile] : []
+  if (store.chrome) args.push('--chrome') // tray: Chats use Chrome (the user's real Chrome and its sign-ins)
   const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
   // api.md §9: the chat's own bearer token in a 0600 config file, so its claude can drive this project's Browser.
   if (status.on && mcp) {
@@ -218,7 +219,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
     try {
       writeFileSync(file, JSON.stringify({ mcpServers: { 'agent-control': { type: 'http', url: `http://127.0.0.1:${mcp.port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }), { mode: 0o600 })
       chmodSync(file, 0o600)
-      args.push('--mcp-config', file, '--append-system-prompt', SYSTEM_PROMPT)
+      args.push('--mcp-config', file, '--append-system-prompt', store.chrome ? SYSTEM_PROMPT_CHROME : SYSTEM_PROMPT)
       env.AGENT_CONTROL = '1'
     } catch (e) { console.error('[mcp] chat starts without browser tools:', (e as Error).message); dropMcp(id) }
   }
@@ -378,6 +379,8 @@ function createTray() {
   tray.on('right-click', () => tray?.popUpContextMenu(Menu.buildFromTemplate([
     { label: 'Show Agent Control', click: showWindow },
     { label: 'Open at login', type: 'checkbox', checked: getOpenAtLogin(), click: (i) => setOpenAtLogin(i.checked) },
+    { label: 'Chats use Chrome', toolTip: 'New chats start with Claude in Chrome (your real Chrome and its sign-ins) instead of the in-app Browser', type: 'checkbox', checked: store.chrome,
+      click: (i) => { try { store.setChrome(i.checked) } catch (e) { console.error('[roots] could not save Chats use Chrome:', (e as Error).message) } } },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() }
   ])))

@@ -54,9 +54,14 @@ export function loadRoots(file: string): Stored[] {
   }
 }
 
-function saveRoots(file: string, roots: Stored[], entries: Entries) {
+/** Whether new chats start with Claude in Chrome (`"chrome": true` in roots.json). */
+export function loadChrome(file: string): boolean {
+  try { return JSON.parse(readFileSync(file, 'utf8'))?.chrome === true } catch { return false }
+}
+
+function saveRoots(file: string, roots: Stored[], entries: Entries, chrome: boolean) {
   const tmp = join(dirname(file), `.roots.${process.pid}.tmp`)
-  writeFileSync(tmp, JSON.stringify({ roots, entries }, null, 2), { mode: 0o600 })
+  writeFileSync(tmp, JSON.stringify({ roots, entries, ...(chrome ? { chrome } : {}) }, null, 2), { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, file)
 }
@@ -64,7 +69,12 @@ function saveRoots(file: string, roots: Stored[], entries: Entries) {
 export class RootStore {
   private extras: Stored[]
   private entries: Entries
-  constructor(private file: string, private defaultPath: string) { this.extras = loadRoots(file); this.entries = loadEntries(file) }
+  private chromeOn: boolean
+  constructor(private file: string, private defaultPath: string) { this.extras = loadRoots(file); this.entries = loadEntries(file); this.chromeOn = loadChrome(file) }
+
+  get chrome() { return this.chromeOn }
+  /** Throws if roots.json can't be written (nothing applied). */
+  setChrome(on: boolean) { saveRoots(this.file, this.extras, this.entries, on); this.chromeOn = on }
 
   /** The chosen folder for a rail entry, or undefined for its default. */
   entry(id: EntryId): string | undefined { return this.entries[id] }
@@ -72,7 +82,7 @@ export class RootStore {
   setEntry(id: EntryId, path: string | null) {
     const next = { ...this.entries }
     if (path === null) delete next[id]; else next[id] = path
-    saveRoots(this.file, this.extras, next)
+    saveRoots(this.file, this.extras, next, this.chromeOn)
     this.entries = next
   }
 
@@ -88,7 +98,7 @@ export class RootStore {
     const dup = this.list().find((r) => r.path === real)
     if (dup) return { root: dup, added: false }
     const next = [...this.extras, { id: randomUUID(), path: real }]
-    saveRoots(this.file, next, this.entries)
+    saveRoots(this.file, next, this.entries, this.chromeOn)
     this.extras = next
     return { root: this.toRoot(next[next.length - 1], false), added: true }
   }
@@ -96,7 +106,7 @@ export class RootStore {
   remove(id: unknown): boolean {
     if (!this.extras.some((r) => r.id === id)) return false
     const next = this.extras.filter((r) => r.id !== id)
-    saveRoots(this.file, next, this.entries)
+    saveRoots(this.file, next, this.entries, this.chromeOn)
     this.extras = next
     return true
   }
