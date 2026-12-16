@@ -8,12 +8,13 @@ export interface OpenUrl { url: string; n: number }   // n makes a repeat of the
 export type EnsureReq = BrowserEnsure & { n: number }  // api.md §9 ensure; n makes a repeat a new request
 export interface BrowserRef { key: string; root: string; repo: string }
 
-/** "localhost:3000" -> http://localhost:3000, "example.com" -> https://example.com; other schemes are refused. */
+/** "localhost:3000" -> http://localhost:3000, "example.com" -> https://example.com, anything else (spaces, no dot) -> a Google search; other schemes are refused. */
 export function normalizeUrl(raw: string): string | null {
   const s = raw.trim()
   if (!s) return null
   if (/^(https?|agent-file):\/\//i.test(s)) return s
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return null
+  if (/\s/.test(s) || !/^(localhost|127\.0\.0\.1)(:|\/|$)|\./i.test(s)) return `https://www.google.com/search?q=${encodeURIComponent(s)}`
   return (/^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(s) ? 'http://' : 'https://') + s
 }
 
@@ -135,7 +136,7 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
         <button type="button" className="btn ghost" aria-label="Back" disabled={!active.src} onClick={() => wv()?.goBack()}>‹</button>
         <button type="button" className="btn ghost" aria-label="Forward" disabled={!active.src} onClick={() => wv()?.goForward()}>›</button>
         <button type="button" className="btn ghost" aria-label="Reload" disabled={!active.src} onClick={() => wv()?.reload()}>↻</button>
-        <input className="field burl" aria-label="Address" placeholder="localhost:3000 or example.com" autoComplete="off" spellCheck={false}
+        <input className="field burl" aria-label="Address" placeholder="Search Google or type a URL" autoComplete="off" spellCheck={false}
           value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } }} />
         <button type="button" className="btn ghost" aria-label={full ? 'Exit full screen' : 'Full screen'} aria-pressed={full}
