@@ -77,19 +77,23 @@ describe('listEntryItems plugins', () => {
       'gone@m': [{ scope: 'user', installPath: join(d, 'cache/gone') }],
     })
     expect(listEntryItems('plugins', d)).toEqual([
-      { name: 'a@m', description: 'Plugin A', file: 'cache/a/1/.claude-plugin/plugin.json', group: null },
-      { name: 'gone@m', description: null, file: null, group: null },
-      { name: 'link@m', description: null, file: null, group: null },
-      { name: 'out@m', description: null, file: null, group: null },
+      { name: 'a', description: 'Plugin A', file: 'cache/a/1/.claude-plugin/plugin.json', group: null },
+      { name: 'gone', description: null, file: null, group: null },
+      { name: 'link', description: null, file: null, group: null },
+      { name: 'out', description: null, file: null, group: null },
     ])
   })
   it('gives file null for relative or non-string installPath, and cleans the name', () => {
     reg({ 'rel@m': [{ scope: 'user', installPath: 'cache/a/1' }], 'num@m': [{ installPath: 5 }], 'a\nb@m': [{ scope: 'user' }] })
     expect(listEntryItems('plugins', d)).toEqual([
-      { name: 'a b@m', description: null, file: null, group: null },
-      { name: 'num@m', description: null, file: null, group: null },
-      { name: 'rel@m', description: null, file: null, group: null },
+      { name: 'a b', description: null, file: null, group: null },
+      { name: 'num', description: null, file: null, group: null },
+      { name: 'rel', description: null, file: null, group: null },
     ])
+  })
+  it('drops only the last @marketplace; a key with no name before it stays whole', () => {
+    reg({ plain: [{ scope: 'user' }], '@scope/p@m': [{ scope: 'user' }], '@m': [{ scope: 'user' }] })
+    expect(listEntryItems('plugins', d).map((i) => i.name)).toEqual(['@m', '@scope/p', 'plain'])
   })
   it('returns [] for corrupt or missing json', () => {
     put(join(d, 'installed_plugins.json'), '{nope')

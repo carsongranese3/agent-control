@@ -98,7 +98,7 @@ test('Skills, Agents and Plugins open their ~/.claude folder; other names refuse
       writeFileSync(join(c, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'x@m': [{ scope: 'user', installPath: join(c, 'plugins', 'cache', 'x', '1.0') }] } }))
     }
   })
-  for (const [name, card, desc, file] of [['Skills', 'feature', 'Add a feature', 'feature'], ['Agents', 'qa', 'Verifies the build', 'qa.md'], ['Plugins', 'x@m', 'An example plugin', 'installed_plugins.json']]) {
+  for (const [name, card, desc, file] of [['Skills', 'feature', 'Add a feature', 'feature'], ['Agents', 'qa', 'Verifies the build', 'qa.md'], ['Plugins', 'x', 'An example plugin', 'installed_plugins.json']]) {
     const id = name.toLowerCase()
     await rail().getByRole('button', { name: `Open ${name}` }).click()
     await expect(h.page.locator('#board-h1')).toHaveText(name)

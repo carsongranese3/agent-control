@@ -199,7 +199,8 @@ function pluginItems(folder: string): EntryItem[] {
         if (c.ok) { file = p; const d = JSON.parse(head(c.real)).description; description = typeof d === 'string' ? clean(d) : null }
       }
     } catch { /* missing path or bad plugin.json: card without a preview */ }
-    out.push({ name: clean(name) ?? name.slice(0, 300), description, file, group: null })
+    const plain = name.replace(/@[^@]*$/, '') || name // the card shows the plugin, not its @marketplace
+    out.push({ name: clean(plain) ?? plain.slice(0, 300), description, file, group: null })
   }
   return out.sort(byName).slice(0, MAX_ITEMS)
 }
