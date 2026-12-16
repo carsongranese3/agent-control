@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DEVICES, type BrowserEnsure, type DeviceId } from '../shared/types'
 
-interface BTab { id: number; src: string | null; url: string; title: string }
+interface BTab { id: number; src: string | null; url: string; title: string; dev: Dev }  // dev: this tab's own device (§9 Devices)
 
 interface WebviewEl extends HTMLElement { getWebContentsId(): number; loadURL(u: string): Promise<void>; goBack(): void; goForward(): void; reload(): void }
 export interface OpenUrl { url: string; n: number }   // n makes a repeat of the same url a new request
@@ -24,10 +24,14 @@ const host = (u: string) => { try { return new URL(u).host } catch { return '' }
 const tabName = (t: BTab) => t.title || host(t.url) || 'New tab'
 
 /** One tab's page. Stays mounted (hidden) while another tab is active, so its page keeps running. */
-function Page({ root, repo, tab, active, dev, style, reg, onNav, onTitle }: { root: string; repo: string; tab: BTab; active: boolean; dev: React.RefObject<Dev>; style?: React.CSSProperties; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
+function Page({ root, repo, tab, active, style, reg, onNav, onTitle }: { root: string; repo: string; tab: BTab; active: boolean; style?: React.CSSProperties; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
   const el = useRef<WebviewEl>(null)
   const activeRef = useRef(active)
   activeRef.current = active
+  const devRef = useRef(tab.dev)
+  devRef.current = tab.dev
+  const attached = useRef(false)
+  const emulateNow = () => window.agentControl.browserEmulate({ root, repo, tabId: tab.id, device: devRef.current?.id ?? null, landscape: devRef.current?.landscape ?? false })
   useEffect(() => {
     const w = el.current!
     reg(tab.id, w)
@@ -40,8 +44,8 @@ function Page({ root, repo, tab, active, dev, style, reg, onNav, onTitle }: { ro
         sent = id
         window.agentControl.browserRegister({ root, repo, tabId: tab.id, webContentsId: id })
         if (activeRef.current) window.agentControl.browserActive({ root, repo, tabId: tab.id })
-        const d = dev.current // §9 Devices: a tab opened (or re-attached) while a device is picked gets it too
-        if (d) window.agentControl.browserEmulate({ root, repo, tabId: tab.id, device: d.id, landscape: d.landscape })
+        attached.current = true
+        if (devRef.current) emulateNow() // §9 Devices: a tab opened (or re-attached) with a device gets it once its guest exists
       } catch { /* not attached yet */ }
     }
     w.addEventListener('dom-ready', ready)
@@ -52,19 +56,18 @@ function Page({ root, repo, tab, active, dev, style, reg, onNav, onTitle }: { ro
     w.addEventListener('page-title-updated', title)
     return () => { reg(tab.id, null); w.removeEventListener('dom-ready', ready); window.agentControl.browserUnregister({ root, repo, tabId: tab.id }); w.removeEventListener('did-navigate', nav); w.removeEventListener('did-navigate-in-page', nav); w.removeEventListener('page-title-updated', title) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // §9 Devices: this tab's device changed (picker, Rotate or browser_open); a not-yet-attached tab gets it from ready()
+  useEffect(() => { if (attached.current) emulateNow() }, [tab.dev?.id, tab.dev?.landscape]) // eslint-disable-line react-hooks/exhaustive-deps
   return <webview ref={el as React.Ref<HTMLElement>} className="bview" hidden={!active} style={active ? style : undefined} src={tab.src!} partition="persist:browser" />
 }
 
 export function Browser({ root, repo, open, ensure }: { root: string; repo: string; open: OpenUrl | null; ensure: EnsureReq | null }) {
   const views = useRef(new Map<number, WebviewEl>())
   const nextId = useRef(2)
-  const [tabs, setTabs] = useState<BTab[]>([{ id: 1, src: null, url: '', title: '' }])
+  const [tabs, setTabs] = useState<BTab[]>([{ id: 1, src: null, url: '', title: '', dev: null }])
   const [activeId, setActiveId] = useState(1)
   const [text, setText] = useState('')
   const [full, setFull] = useState(false)
-  const [dev, setDev] = useState<Dev>(null)
-  const devRef = useRef<Dev>(null)
-  devRef.current = dev
   const stage = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState({ w: 0, h: 0 })
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0]
@@ -84,18 +87,15 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
 
   useEffect(() => setText(active.url), [active.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // §9 Devices: the frame is the device's CSS size, scaled down to fit the pane; main emulates the device in every open tab.
+  // §9 Devices: the frame is the device's CSS size, scaled down to fit the pane; main emulates each tab's own device (Page).
   useEffect(() => {
     const el = stage.current!
     const ro = new ResizeObserver(() => setRoom({ w: el.clientWidth, h: el.clientHeight }))
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-  const first = useRef(true)
-  useEffect(() => {
-    if (first.current) { first.current = false; return }
-    for (const t of tabs) if (t.src) window.agentControl.browserEmulate({ root, repo, tabId: t.id, device: dev?.id ?? null, landscape: dev?.landscape ?? false })
-  }, [dev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const dev = active.dev
+  const setDev = (d: Dev) => patch(active.id, { dev: d })
   let frame: React.CSSProperties | undefined
   if (dev) {
     const d = DEVICES[dev.id]
@@ -105,16 +105,16 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
   }
 
   const select = (id: number) => setActiveId(id)
-  const add = (url?: string) => {
+  const add = (url?: string, dev: Dev = null) => {
     const id = nextId.current++
-    setTabs((ts) => [...ts, { id, src: url ?? null, url: url ?? '', title: '' }])
+    setTabs((ts) => [...ts, { id, src: url ?? null, url: url ?? '', title: '', dev }])
     setActiveId(id)
     if (url) setText(url)
   }
   const close = (id: number) => {
     const i = tabs.findIndex((t) => t.id === id)
     const rest = tabs.filter((t) => t.id !== id)
-    if (!rest.length) { const n = nextId.current++; setTabs([{ id: n, src: null, url: '', title: '' }]); setActiveId(n); return }
+    if (!rest.length) { const n = nextId.current++; setTabs([{ id: n, src: null, url: '', title: '', dev: null }]); setActiveId(n); return }
     setTabs(rest)
     if (id === active.id) setActiveId(rest[Math.min(i, rest.length - 1)].id)
   }
@@ -134,16 +134,20 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
   // api.md §9 ensure: open a url in a given / new / the active tab, or just make sure a tab with a page exists. Never switches the view.
   useEffect(() => {
     if (!ensure) return
-    const { url, newTab, tabId } = ensure
+    const { url, newTab, tabId, device, landscape } = ensure
+    // browser_open's device (validated in main): 'desktop', a DEVICES key, or absent = keep; landscape alone rotates a device tab
+    const want = (cur: Dev): Dev => device === undefined ? (cur && landscape !== undefined ? { ...cur, landscape } : cur)
+      : device === 'desktop' ? null : { id: device, landscape: !!landscape }
     const nav = (t: BTab, u: string) => {
       select(t.id); setText(u)
+      patch(t.id, { dev: want(t.dev) })
       if (!t.src) patch(t.id, { src: u, url: u })
       else views.current.get(t.id)?.loadURL(u).catch(() => {})
     }
     if (!url) { if (!tabs.some((t) => t.src)) patch(active.id, { src: 'about:blank' }); return }
     const target = tabs.find((t) => t.id === tabId)
     if (target) nav(target, url)
-    else if (newTab && tabs.some((t) => t.src)) add(url)
+    else if (newTab && tabs.some((t) => t.src)) add(url, want(null))
     else nav(active, url)
   }, [ensure]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -173,13 +177,13 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
           {DEVICE_IDS.map((id) => <option key={id} value={id}>{DEVICES[id].name}</option>)}
         </select>
         <button type="button" className="btn ghost" aria-label="Rotate" aria-pressed={!!dev?.landscape} title="Rotate (portrait / landscape)" disabled={!dev}
-          onClick={() => setDev((d) => d && { ...d, landscape: !d.landscape })}>⟲</button>
+          onClick={() => dev && setDev({ ...dev, landscape: !dev.landscape })}>⟲</button>
         <button type="button" className="btn ghost" aria-label={full ? 'Exit full screen' : 'Full screen'} aria-pressed={full}
           title={full ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setFull((f) => !f)}>{full ? '⤡' : '⤢'}</button>
       </form>
       <div ref={stage} className={dev ? 'bstage dev' : 'bstage'}>
       {tabs.map((t) => t.src && (
-        <Page key={t.id} root={root} repo={repo} tab={t} active={t.id === active.id} dev={devRef} style={frame} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
+        <Page key={t.id} root={root} repo={repo} tab={t} active={t.id === active.id} style={frame} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
           onNav={(id, url) => { patch(id, { url }); if (id === activeRef.current) setText(url) }} onTitle={(id, title) => patch(id, { title })} />
       ))}
       {!active.src && <p className="muted note">Enter a URL</p>}

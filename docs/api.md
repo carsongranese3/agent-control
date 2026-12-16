@@ -458,8 +458,8 @@ Each chat's Claude can drive **its own project's** Browser tab through an MCP se
 
 | Tool | Input (`*` required) | Result |
 |---|---|---|
-| `browser_open` | `url`*, `newTab?: boolean`, `tabId?` | `Opened tab <tabId>: <url> (<title>)` |
-| `browser_tabs` | none | one line per tab: `<tabId>\t<active ? '*' : ''>\t<url>\t<title>`; `No tabs.` if none |
+| `browser_open` | `url`*, `newTab?: boolean`, `tabId?`, `device?: 'desktop' \| <DEVICES key>` (enum), `landscape?: boolean` | `Opened tab <tabId>: <url> (<title>)`, plus ` as <device name>[, landscape]` when the tab emulates a device |
+| `browser_tabs` | none | one line per tab: `<tabId>\t<active ? '*' : ''>\t<url>\t<title>\t<device key or desktop>[ landscape]`; `No tabs.` if none |
 | `browser_read` | `tabId?` | page URL, title, then `Text:` the visible text (`innerText`, 20,000 chars max, then `[truncated]`), then `Elements:` up to 200 interactive elements (`a[href]`, `button`, `input`, `select`, `textarea`, `[role=button\|link\|checkbox\|tab\|menuitem]`, `[onclick]`, `[contenteditable]`, visible only) as `[<ref>] <tag> <type/role> "<label>" <href or value, 100 chars max>`; refs are `e1`, `e2`, ... |
 | `browser_screenshot` | `tabId?` | one `{ type: 'image', data: <base64 PNG>, mimeType: 'image/png' }` of the visible viewport, downscaled to at most 1280 px wide |
 | `browser_console` | `tabId?`, `clear?: boolean` | buffered messages oldest first as `[<level>] <text>` (`log`, `info`, `warning`, `error`); `No console messages.` if none; `clear` empties the buffer after reading |
@@ -489,7 +489,7 @@ Main keeps `Map<"<rootId>/<repo>", { active: tabId | null, tabs: Map<tabId, webC
 ```ts
 type BrowserTabRef = { root: string; repo: string; tabId: number }   // root = Root.id, repo = project name (ids, never paths)
 type BrowserActive = BrowserTabRef
-type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number }
+type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number; device?: DeviceId | 'desktop'; landscape?: boolean }
 ```
 - **register**: sent by the renderer once a tab's `<webview>` is attached (`dom-ready`, `getWebContentsId()`), and again if the guest is replaced. **unregister**: tab closed or its webview removed. **active**: the project's selected tab changed (also sent right after the first register). Main validates the sender (`own(e)`), `root`/`repo` as §5 (bad: ignored), `tabId` a positive integer at most 1e9, `webContentsId` an integer, at most 32 tabs per project; then `webContents.fromId(id)` must exist, `getType() === 'webview'` and `hostWebContents === win.webContents`, else ignored. A registered `webContents` that is destroyed is unregistered by main. Main never trusts a renderer-sent url or title: it reads `getURL()` / `getTitle()` itself.
 - **ensure** (main -> renderer): the renderer, for `root/repo`, creates that project's Browser if none exists this session (mounted hidden, see below), then: with `url`, opens it in tab `tabId` if given and present, else in a new tab if `newTab` or the Browser has no usable tab, else in the active tab; without `url`, only makes sure the Browser has at least one tab. It must not switch the visible view, open the preview or touch the Page waiting pages. It registers every attached tab as above. Main sends `ensure` when a tool needs a project with no registered tab, and always for `browser_open` (so navigation, new tabs and tab creation have one path, in the renderer). After sending, main waits up to 15 s for the expected registration (any tab, or for `newTab` a tab id it had not seen), then for that guest's `did-stop-loading` up to 10 more s, and answers with the tab's current `getURL()` / `getTitle()` whether or not it finished loading. A registration timeout is an `isError` (`Browser unavailable: the Browser did not open a tab within 15s`). For an already-registered tab, main first waits up to 3 s for `did-start-loading`.
@@ -501,10 +501,20 @@ type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolea
 ### Browsers stay alive off-screen (decisions 2026-12-09)
 The renderer keeps one Browser (all its tabs' `<webview>`s) per project opened this app session, in an App-level layer, never remounting or reparenting a webview. A project's Browser not on screen (and an inactive tab's webview) stays rendered but parked **inside** the viewport under the app: `left: 0; top: 0; z-index: -1; opacity: 0; pointer-events: none`, at its last size or 1280x800 if never shown, never `display: none` or `visibility: hidden`. Parking off-viewport (`left: -10000px`) was tried and dropped (2026-12-09): `capturePage()` hangs there, even with `invalidate()`, `setBackgroundThrottling(false)` or CDP. A guest that has never painted fails its first capture (`UnknownVizError`); `browser_screenshot` retries. `tests/e2e/ac-browser-tools.spec.ts` covers screenshot and click on a parked Browser. Full-screen (`.browser.full`) and the on-screen Browser behave as in §8.
 
-### Devices (2026-12-15)
-The Browser toolbar has a **Device** picker (Desktop, then `DEVICES` in `src/shared/types.ts`: iPhone 15, iPhone SE, iPad Air, iPad mini, Pixel 8; portrait CSS px, DPR, UA, platform) and a **Rotate** button (disabled on Desktop). The choice is per project Browser and covers all its tabs; it isn't persisted.
-- Renderer: the active webview gets the device's CSS size (landscape swaps it) and a `transform: scale()` that fits it in `.bstage`, minus 24px. It sends `browser:emulate` for every tab with a page when the choice changes, and from `Page`'s register step for a tab that attaches while a device is picked.
-- Main (`src/main/devices.ts`): validates `tabRef`, `device` (a `DEVICES` key or `null`) and `landscape` (boolean), then takes the guest from the §9 registry. For a device it attaches `wc.debugger` (`1.3`) and sends `Emulation.setDeviceMetricsOverride` (`mobile: true`, dpr, orientation), `setTouchEmulationEnabled` (5 points) and `setUserAgentOverride` (ua, platform). It reloads only when the device changes, not on rotate. For `null` (Desktop) it detaches, which clears every override, and reloads if a device was on. Requests for one tab run in order. A failed step detaches the debugger and logs the error.
+### Devices (2026-12-15; per tab and Claude-controlled 2026-12-16)
+Every Browser tab has its **own** device (`BTab.dev`: `{ id: DeviceId, landscape }` or `null` = Desktop). The toolbar's **Device** picker (Desktop, then `DEVICES` in `src/shared/types.ts`: iPhone 15, iPhone SE, iPad Air, iPad mini, Pixel 8; portrait CSS px, DPR, UA, platform) and **Rotate** (disabled on Desktop) show and change only the active tab; switching tabs switches the picker. New tabs start on Desktop unless `browser_open` names a device. Not persisted.
+- Renderer: the active webview gets its device's CSS size (landscape swaps it) and a `transform: scale()` that fits `.bstage` minus 24px. Each `Page` sends `browser:emulate` for its own tab when its `dev` changes, and once from its register step if it has a device by then.
+- **Claude** (`browser_open`'s `device` / `landscape`, validated against the tool's enum in main):
+  - `ensure` carries them. The renderer sets the target tab's `dev`: `desktop` is `null`, a key is `{ id, landscape: !!landscape }`, and absent keeps the tab's device (a `landscape` alone rotates a device tab).
+  - For an **existing** tab, main first applies the device itself (`emulate`, awaited), then sends `ensure`. This way the device switch's reload can't cancel the navigation.
+  - After loading, main polls (≤5 s) until `deviceOf(tab)` matches, then awaits `settled(tab)`, which includes the switch's reload. If it still doesn't match: `Tab <id> opened but the device could not be set.`
+  - `browser_tabs` shows each tab's device.
+- Main (`src/main/devices.ts`): validates `tabRef`, `device` (a `DEVICES` key or `null`) and `landscape` (boolean), then takes the guest from the §9 registry.
+  - **Device on:** attach `wc.debugger` (`1.3`), then send `Emulation.setDeviceMetricsOverride` (`mobile: true`, dpr, orientation), `setTouchEmulationEnabled` (5 points) and `setUserAgentOverride` (ua, platform).
+  - **Desktop (`null`):** detach, which clears every override.
+  - **Reloads:** only when the device changes (not on rotate); each waits for `did-stop-loading` (≤10 s).
+  - **Order:** requests for one tab run in order; a failed step detaches and logs.
+  - **State:** `deviceOf(wc)` is the tab's current `{ id, landscape }`.
 - Not used: `Emulation.setEmitTouchEventsForMouse`. On a webview guest it turned the whole app window's mouse input into touches, and host clicks hung. So pages see a touch device (`maxTouchPoints` 5, touch APIs), but a mouse click stays a click.
 - Chromium only: this emulates layout, viewport, DPR, UA and touch support. It is not Safari/WebKit.
 

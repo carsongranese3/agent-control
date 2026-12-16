@@ -54,7 +54,7 @@ test('browser tools: open, tabs, read, eval, click, console, type, screenshot; a
   expect(opened.text).toMatch(new RegExp(`^Opened tab \\d+: ${base}/one \\(t\\)$`))
   const tabId = Number(/tab (\d+)/.exec(opened.text)![1])
 
-  expect((await mcp('browser_tabs')).text).toBe(`${tabId}\t*\t${base}/one\tt`)
+  expect((await mcp('browser_tabs')).text).toBe(`${tabId}\t*\t${base}/one\tt\tdesktop`)
   const read = await mcp('browser_read')
   expect(read.text).toContain('Hello')
   expect(read.text).toMatch(/\[e1\] button\s+"Go"/)

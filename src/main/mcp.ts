@@ -2,7 +2,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { WebContents } from 'electron'
-import type { BrowserEnsure } from '../shared/types'
+import { DEVICES, type BrowserEnsure } from '../shared/types'
+import { deviceOf, emulate, settled } from './devices'
 
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface ToolResult { content: Content[]; isError?: boolean }
@@ -14,7 +15,7 @@ export const SYSTEM_PROMPT = 'This chat runs inside Agent Control, a Mac app wit
 export const SYSTEM_PROMPT_CHROME = 'This chat runs inside Agent Control, a Mac app. The user chose Claude in Chrome for this chat: use the Chrome browser tools for web pages and localhost apps. The agent-control browser tools (browser_open, browser_read, ...) drive the app\'s own Browser tab for this project; use them only when the user asks for that tab. A URL run with the open command opens in that tab.'
 
 // ---- tool definitions (JSON Schema doubles as the argument validator)
-type Prop = { type: 'string' | 'integer' | 'boolean'; maxLength?: number; minimum?: number; maximum?: number; description: string }
+type Prop = { type: 'string' | 'integer' | 'boolean'; enum?: string[]; maxLength?: number; minimum?: number; maximum?: number; description: string }
 const S = (description: string, maxLength: number): Prop => ({ type: 'string', maxLength, description })
 const B = (description: string): Prop => ({ type: 'boolean', description })
 const tabId: Prop = { type: 'integer', minimum: 1, maximum: 1e9, description: "Tab id from browser_tabs; default: the project's active tab" }
@@ -24,7 +25,11 @@ const tool = (name: string, description: string, properties: Record<string, Prop
   inputSchema: { type: 'object', properties: withTab ? { ...properties, tabId } : properties, required, additionalProperties: false }
 })
 export const TOOLS = [
-  tool('browser_open', "Open an http(s) URL in this project's Browser tab (the active tab, or a new one).", { url: S('http or https URL', 4096), newTab: B('Open in a new tab') }, ['url']),
+  tool('browser_open', "Open an http(s) URL in this project's Browser tab (the active tab, or a new one), optionally as a phone or tablet. Each tab keeps its own device.", {
+    url: S('http or https URL', 4096), newTab: B('Open in a new tab'),
+    device: { type: 'string', enum: ['desktop', ...Object.keys(DEVICES)], description: `Emulate a device in that tab: desktop, or ${Object.entries(DEVICES).map(([k, d]) => `${k} (${d.name}, ${d.w}x${d.h})`).join(', ')}. Default: keep the tab's current device (a new tab is desktop).` },
+    landscape: B('With device: landscape orientation (default portrait)')
+  }, ['url']),
   tool('browser_tabs', "List this project's Browser tabs.", {}, [], false),
   tool('browser_read', 'Read the page: URL, title, visible text and clickable elements with refs.', {}),
   tool('browser_screenshot', 'Screenshot of the visible viewport (PNG).', {}),
@@ -44,7 +49,7 @@ export function validateArgs(name: string, args: Record<string, unknown>): strin
   for (const [k, v] of Object.entries(args)) {
     const p = props[k]
     if (!p) return `Unknown argument ${k}`
-    if (p.type === 'string' ? typeof v !== 'string' || (p.maxLength !== undefined && v.length > p.maxLength)
+    if (p.type === 'string' ? typeof v !== 'string' || (p.maxLength !== undefined && v.length > p.maxLength) || (p.enum !== undefined && !p.enum.includes(v))
       : p.type === 'boolean' ? typeof v !== 'boolean'
         : !Number.isInteger(v) || (v as number) < p.minimum! || (v as number) > p.maximum!) return `Invalid ${k}`
   }
@@ -211,6 +216,8 @@ export class Registry {
   }
 }
 
+const devLabel = (wc: WebContents) => { const c = deviceOf(wc); return c ? ` as ${DEVICES[c.id].name}${c.landscape ? ', landscape' : ''}` : '' }
+
 const sleepUntilEvent = (wc: WebContents, ev: 'did-stop-loading' | 'did-start-loading', ms: number) =>
   new Promise<void>((resolve) => {
     const t = setTimeout(done, ms)
@@ -261,7 +268,14 @@ export function createCaller(d: ToolDeps) {
       const seen = new Set(before?.tabs.keys())
       if (a.tabId !== undefined && !seen.has(a.tabId)) return fail(`No such tab ${a.tabId}.`)
       const existing = a.tabId !== undefined || (!a.newTab && seen.size > 0)
-      ensure({ url: u, newTab: a.newTab, tabId: a.tabId })
+      if (existing && (a.device !== undefined || a.landscape !== undefined)) {
+        // an existing tab switches device before it navigates, so the switch's reload can't cancel the new page
+        const t = before?.tabs.get(a.tabId ?? before.active ?? [...seen].pop()!)
+        const cur = t && !t.isDestroyed() ? deviceOf(t) : undefined
+        const dev = a.device === 'desktop' ? null : a.device ?? cur?.id ?? null
+        if (t && !t.isDestroyed()) await emulate(t, dev, dev ? (a.landscape ?? (a.device === undefined ? cur?.landscape : false) ?? false) : false).catch(() => {})
+      }
+      ensure({ url: u, newTab: a.newTab, tabId: a.tabId, device: a.device, landscape: a.landscape })
       let id: number | undefined
       const pick = () => {
         const p = d.registry.get(root, repo)
@@ -275,7 +289,15 @@ export function createCaller(d: ToolDeps) {
       const wc = d.registry.get(root, repo)!.tabs.get(id!)
       if (!wc || wc.isDestroyed()) return fail(`Tab ${id} is not ready.`)
       if (wc.isLoading()) await sleepUntilEvent(wc, 'did-stop-loading', 10000)
-      return text(`Opened tab ${id}: ${wc.getURL()} (${wc.getTitle()})`)
+      if (a.device !== undefined || a.landscape !== undefined) {
+        // the renderer asks main to emulate after the ensure round trip; wait for that, then for its reload
+        const want = a.device === 'desktop' ? undefined : a.device ?? deviceOf(wc)?.id
+        const ok = () => { const c = deviceOf(wc); return c?.id === want && (!c || a.landscape === undefined || c.landscape === a.landscape) }
+        for (let i = 0; i < 50 && !ok() && !wc.isDestroyed(); i++) await new Promise((r) => setTimeout(r, 100))
+        await settled(wc)
+        if (!ok()) return fail(`Tab ${id} opened but the device could not be set.`)
+      }
+      return text(`Opened tab ${id}: ${wc.getURL()} (${wc.getTitle()})${devLabel(wc)}`)
     }
 
     // every other tool needs a registered tab
@@ -285,7 +307,7 @@ export function createCaller(d: ToolDeps) {
     }
     const p = d.registry.get(root, repo)!
     if (name === 'browser_tabs') {
-      return text([...p.tabs].map(([id, wc]) => `${id}\t${id === p.active ? '*' : ''}\t${wc.isDestroyed() ? '' : wc.getURL()}\t${wc.isDestroyed() ? '' : wc.getTitle()}`).join('\n') || 'No tabs.')
+      return text([...p.tabs].map(([id, wc]) => `${id}\t${id === p.active ? '*' : ''}\t${wc.isDestroyed() ? '' : wc.getURL()}\t${wc.isDestroyed() ? '' : wc.getTitle()}\t${deviceOf(wc)?.id ?? 'desktop'}${deviceOf(wc)?.landscape ? ' landscape' : ''}`).join('\n') || 'No tabs.')
     }
     const id = a.tabId ?? p.active ?? [...p.tabs.keys()].pop()!
     const wc = p.tabs.get(id)

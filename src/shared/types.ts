@@ -136,7 +136,8 @@ export interface GitHubCloneResult {
 // docs/api.md §9: browser tools for chats (root = Root.id, repo = project name; ids, never paths)
 export type BrowserTabRef = { root: string; repo: string; tabId: number }
 export type BrowserActive = BrowserTabRef
-export type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number }
+// device: 'desktop' or a DEVICES key (browser_open; main validates it); absent = leave the tab's device alone
+export type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number; device?: DeviceId | 'desktop'; landscape?: boolean }
 
 // docs/api.md §9 Devices: the Browser tab's device picker. Portrait CSS px; main emulates them over the DevTools protocol.
 export interface Device { name: string; w: number; h: number; dpr: number; ua: string; platform: string }
