@@ -53,6 +53,7 @@ export default function App() {
   const [browsers, setBrowsers] = useState<BrowserRef[]>([])
   const [opens, setOpens] = useState<Record<string, OpenUrl>>({})
   const [ensures, setEnsures] = useState<Record<string, EnsureReq>>({})
+  const [reveal, setReveal] = useState<string | null>(null) // project key whose Browser tab should come on screen (Settings: Show browsers)
   const slot = useRef<HTMLDivElement | null>(null)
   const addBrowser = (root: string, repo: string) => setBrowsers((b) => b.some((x) => x.key === `${root}/${repo}`) ? b : [...b, { key: `${root}/${repo}`, root, repo }])
   const chatsRef = useRef(chats)
@@ -71,7 +72,11 @@ export default function App() {
     const offs = [
       api.onChatsChanged(setChats),
       api.onAppStateChanged(setAppState),
-      api.onBrowserOpen(({ chatId, url }) => setPages((p) => ({ ...p, [chatId]: url }))),
+      api.onBrowserOpen(({ chatId, url, show }) => {
+        setPages((p) => ({ ...p, [chatId]: url }))
+        const c = chatsRef.current.find((x) => x.id === chatId)
+        if (show && c) showBrowser(c.root, c.repo)
+      }),
       api.onOpenChat((id) =>
         id && chatsRef.current.some((c) => c.id === id)
           ? go(() => setView({ kind: 'chat', chatId: id, fresh: false, prev: null }), 'chat-h1')
@@ -156,6 +161,17 @@ export default function App() {
   const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, fresh: false, prev: null }), 'chat-h1')
   const openFromWs = (chatId: string) =>
     go(() => setView({ kind: 'chat', chatId, fresh: false, prev: view?.kind === 'chat' ? view.prev : view }), 'chat-h1')
+  // Settings: Show browsers Claude opens. Brings that project on screen (unless it already is) and its Browser tab up.
+  const showBrowser = (root: string, repo: string) => {
+    if (document.querySelector('[data-unsaved]')) return // never unmount or close a preview with unsaved edits
+    const key = `${root}/${repo}`
+    go(() => setView((v) => {
+      const c = v?.kind === 'chat' ? chatsRef.current.find((x) => x.id === v.chatId) : undefined
+      const cur = v?.kind === 'project' ? `${v.root}/${v.repo}` : c ? `${c.root}/${c.repo}` : null
+      return cur === key ? v : { kind: 'project', root, repo, prev: null }
+    }), null)
+    setReveal(key)
+  }
   const openProject = (root: string, repo: string, vt?: string, file?: string) =>
     go(() => setView({ kind: 'project', root, repo, vt, file, prev: null }), 'project-h1')
 
@@ -173,6 +189,7 @@ export default function App() {
     const key = `${m.root}/${m.repo}`
     addBrowser(m.root, m.repo)
     setEnsures((e) => ({ ...e, [key]: { ...m, n: (e[key]?.n ?? 0) + 1 } }))
+    if (m.show) showBrowser(m.root, m.repo)
   }), [])
   const openUrl = (url: string) => wsKey && setOpens((o) => ({ ...o, [wsKey]: { url, n: (o[wsKey]?.n ?? 0) + 1 } }))
 
@@ -241,6 +258,7 @@ export default function App() {
             key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current}
             fresh={view.kind === 'chat' && view.fresh} vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined}
             browserUrl={wsUrl?.key === wsKey ? wsUrl : null} browserSlot={slot} onBrowserOpen={openUrl}
+            revealBrowser={reveal === wsKey} onRevealed={() => setReveal(null)}
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}

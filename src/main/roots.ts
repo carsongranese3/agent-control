@@ -54,14 +54,15 @@ export function loadRoots(file: string): Stored[] {
   }
 }
 
-/** Whether new chats start with Claude in Chrome (`"chrome": true` in roots.json). */
-export function loadChrome(file: string): boolean {
-  try { return JSON.parse(readFileSync(file, 'utf8'))?.chrome === true } catch { return false }
+/** The Settings flags in roots.json: `"chrome": true` = Chats use Chrome, `"showBrowser": true` = Show browsers Claude opens. Anything but `true` is off. */
+export type Flags = { chrome: boolean; showBrowser: boolean }
+export function loadFlags(file: string): Flags {
+  try { const j = JSON.parse(readFileSync(file, 'utf8')); return { chrome: j?.chrome === true, showBrowser: j?.showBrowser === true } } catch { return { chrome: false, showBrowser: false } }
 }
 
-function saveRoots(file: string, roots: Stored[], entries: Entries, chrome: boolean) {
+function saveRoots(file: string, roots: Stored[], entries: Entries, f: Flags) {
   const tmp = join(dirname(file), `.roots.${process.pid}.tmp`)
-  writeFileSync(tmp, JSON.stringify({ roots, entries, ...(chrome ? { chrome } : {}) }, null, 2), { mode: 0o600 })
+  writeFileSync(tmp, JSON.stringify({ roots, entries, ...(f.chrome ? { chrome: true } : {}), ...(f.showBrowser ? { showBrowser: true } : {}) }, null, 2), { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, file)
 }
@@ -69,12 +70,13 @@ function saveRoots(file: string, roots: Stored[], entries: Entries, chrome: bool
 export class RootStore {
   private extras: Stored[]
   private entries: Entries
-  private chromeOn: boolean
-  constructor(private file: string, private defaultPath: string) { this.extras = loadRoots(file); this.entries = loadEntries(file); this.chromeOn = loadChrome(file) }
+  private flags: Flags
+  constructor(private file: string, private defaultPath: string) { this.extras = loadRoots(file); this.entries = loadEntries(file); this.flags = loadFlags(file) }
 
-  get chrome() { return this.chromeOn }
+  get chrome() { return this.flags.chrome }
+  get showBrowser() { return this.flags.showBrowser }
   /** Throws if roots.json can't be written (nothing applied). */
-  setChrome(on: boolean) { saveRoots(this.file, this.extras, this.entries, on); this.chromeOn = on }
+  setFlag(k: keyof Flags, on: boolean) { const f = { ...this.flags, [k]: on }; saveRoots(this.file, this.extras, this.entries, f); this.flags = f }
 
   /** The chosen folder for a rail entry, or undefined for its default. */
   entry(id: EntryId): string | undefined { return this.entries[id] }
@@ -82,7 +84,7 @@ export class RootStore {
   setEntry(id: EntryId, path: string | null) {
     const next = { ...this.entries }
     if (path === null) delete next[id]; else next[id] = path
-    saveRoots(this.file, this.extras, next, this.chromeOn)
+    saveRoots(this.file, this.extras, next, this.flags)
     this.entries = next
   }
 
@@ -98,7 +100,7 @@ export class RootStore {
     const dup = this.list().find((r) => r.path === real)
     if (dup) return { root: dup, added: false }
     const next = [...this.extras, { id: randomUUID(), path: real }]
-    saveRoots(this.file, next, this.entries, this.chromeOn)
+    saveRoots(this.file, next, this.entries, this.flags)
     this.extras = next
     return { root: this.toRoot(next[next.length - 1], false), added: true }
   }
@@ -106,7 +108,7 @@ export class RootStore {
   remove(id: unknown): boolean {
     if (!this.extras.some((r) => r.id === id)) return false
     const next = this.extras.filter((r) => r.id !== id)
-    saveRoots(this.file, next, this.entries, this.chromeOn)
+    saveRoots(this.file, next, this.entries, this.flags)
     this.extras = next
     return true
   }

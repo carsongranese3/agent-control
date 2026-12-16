@@ -14,7 +14,7 @@ import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFi
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { emulate, isDeviceId } from './devices'
-import { createCaller, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, watchConsole, type McpServer } from './mcp'
+import { createCaller, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, showBrowserPrompt, watchConsole, type McpServer } from './mcp'
 import { startSocket } from './socket'
 import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
 
@@ -213,7 +213,9 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   const args = status.on ? ['--settings', settingsFile] : []
   if (store.chrome) args.push('--chrome') // Settings: Chats use Chrome (the user's real Chrome and its sign-ins)
   const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
-  env.PLAYWRIGHT_MCP_HEADLESS = 'true' // the Playwright plugin (mostly used by subagents) tests in a hidden browser, never a Chrome window
+  // Settings: Show browsers Claude opens. Off: the Playwright plugin (mostly used by subagents) tests in a hidden browser. Agents read the flag.
+  env.AGENT_CONTROL_SHOW_BROWSER = store.showBrowser ? '1' : '0'
+  env.PLAYWRIGHT_MCP_HEADLESS = store.showBrowser ? 'false' : 'true'
   // api.md §9: the chat's own bearer token in a 0600 config file, so its claude can drive this project's Browser.
   if (status.on && mcp) {
     const file = join(mcpDir, `${id}.json`)
@@ -221,7 +223,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
     try {
       writeFileSync(file, JSON.stringify({ mcpServers: { 'agent-control': { type: 'http', url: `http://127.0.0.1:${mcp.port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }), { mode: 0o600 })
       chmodSync(file, 0o600)
-      args.push('--mcp-config', file, '--append-system-prompt', store.chrome ? SYSTEM_PROMPT_CHROME : SYSTEM_PROMPT)
+      args.push('--mcp-config', file, '--append-system-prompt', (store.chrome ? SYSTEM_PROMPT_CHROME : SYSTEM_PROMPT) + showBrowserPrompt(store.showBrowser))
       env.AGENT_CONTROL = '1'
     } catch (e) { console.error('[mcp] chat starts without browser tools:', (e as Error).message); dropMcp(id) }
   }
@@ -246,7 +248,7 @@ let shimDir = ''
 function openFromChat(chatId: string, url: unknown) {
   const ok = typeof url === 'string' && url.length <= 4096 && (urlProto(url) === 'http:' || urlProto(url) === 'https:')
   if (!ok || !chats.get(chatId)) return console.error('[socket] dropped: bad open-url message')
-  win?.webContents.send('browser:open', { chatId, url })
+  win?.webContents.send('browser:open', { chatId, url, show: store.showBrowser })
 }
 async function setupStatus() {
   const hookSh = join(RES, 'hook', 'hook.sh')
@@ -275,7 +277,7 @@ async function setupStatus() {
     mcp = await startMcp({
       version: app.getVersion(),
       call: createCaller({
-        registry, ensure: (m) => win?.webContents.send('browser:ensure', m),
+        registry, ensure: (m) => win?.webContents.send('browser:ensure', m.url ? { ...m, show: store.showBrowser } : m),
         chatRef: (id) => { const c = chats.get(id); return c && c.status !== 'exited' ? { root: c.root, repo: c.repo } : undefined }
       })
     }).catch((e) => { console.error('[mcp] off:', (e as Error).message); return null })
@@ -542,8 +544,13 @@ function registerIpc() {
   handle('app:setOpenAtLogin', false, (v) => (typeof v === 'boolean' ? setOpenAtLogin(v) : getOpenAtLogin()))
   handle('app:getChrome', false, () => store.chrome)
   handle('app:setChrome', false, (v) => {
-    if (typeof v === 'boolean') try { store.setChrome(v) } catch (e) { console.error('[roots] could not save Chats use Chrome:', (e as Error).message) }
+    if (typeof v === 'boolean') try { store.setFlag('chrome', v) } catch (e) { console.error('[roots] could not save Chats use Chrome:', (e as Error).message) }
     return store.chrome
+  })
+  handle('app:getShowBrowser', false, () => store.showBrowser)
+  handle('app:setShowBrowser', false, (v) => {
+    if (typeof v === 'boolean') try { store.setFlag('showBrowser', v) } catch (e) { console.error('[roots] could not save Show browsers:', (e as Error).message) }
+    return store.showBrowser
   })
 }
 

@@ -52,7 +52,7 @@ export async function launchWith(o: LaunchOpts = {}): Promise<Harness> {
   return { app, page, ...f }
 }
 
-export const stubLog = (h: Harness): Array<{ argv: string[]; cwd: string; chatId: string; pid: number; headless?: string }> => {
+export const stubLog = (h: Harness): Array<{ argv: string[]; cwd: string; chatId: string; pid: number; headless?: string; show?: string }> => {
   try { return readFileSync(h.log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) } catch { return [] }
 }
 

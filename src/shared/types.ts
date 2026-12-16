@@ -137,7 +137,7 @@ export interface GitHubCloneResult {
 export type BrowserTabRef = { root: string; repo: string; tabId: number }
 export type BrowserActive = BrowserTabRef
 // device: 'desktop' or a DEVICES key (browser_open; main validates it); absent = leave the tab's device alone
-export type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number; device?: DeviceId | 'desktop'; landscape?: boolean }
+export type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number; device?: DeviceId | 'desktop'; landscape?: boolean; show?: boolean }  // show (main → renderer, only with url): Settings Show browsers is on, so bring that Browser on screen
 
 // docs/api.md §9 Devices: the Browser tab's device picker. Portrait CSS px; main emulates them over the DevTools protocol.
 export interface Device { name: string; w: number; h: number; dpr: number; ua: string; platform: string }
@@ -190,9 +190,11 @@ export interface AgentControlApi {
   setOpenAtLogin(value: boolean): Promise<boolean>
   getChrome(): Promise<boolean>                    // Settings: Chats use Chrome (roots.json `chrome`)
   setChrome(value: boolean): Promise<boolean>      // resolves to the saved value (unchanged if the save failed)
+  getShowBrowser(): Promise<boolean>               // Settings: Show browsers Claude opens (roots.json `showBrowser`)
+  setShowBrowser(value: boolean): Promise<boolean> // resolves to the saved value (unchanged if the save failed)
   listGitHubRepos(): Promise<GitHubList>                               // never rejects
   cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
-  onBrowserOpen(cb: (m: { chatId: string; url: string }) => void): Unsubscribe  // a chat ran `open <http(s) url>`
+  onBrowserOpen(cb: (m: { chatId: string; url: string; show: boolean }) => void): Unsubscribe  // a chat ran `open <http(s) url>`
   onBrowserEscape(cb: () => void): Unsubscribe                           // Esc pressed inside the Browser webview
   onBrowserEnsure(cb: (m: BrowserEnsure) => void): Unsubscribe           // §9: a chat's browser tool needs this project's Browser (mount hidden, open url)
   browserRegister(m: BrowserTabRef & { webContentsId: number }): void    // §9: a tab's webview attached

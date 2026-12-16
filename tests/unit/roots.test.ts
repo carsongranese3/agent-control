@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFile
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkNewRoot, loadChrome, loadEntries, loadRoots, RootStore } from '../../src/main/roots'
+import { checkNewRoot, loadFlags, loadEntries, loadRoots, RootStore } from '../../src/main/roots'
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'ac-roots-')))
 const U1 = '11111111-1111-4111-8111-111111111111'
@@ -100,17 +100,34 @@ describe('Chats use Chrome', () => {
     const dir = tmp(), def = tmp(), a = tmp(), file = join(dir, 'roots.json')
     const s = new RootStore(file, def)
     expect(s.chrome).toBe(false)
-    s.setChrome(true)
+    s.setFlag('chrome', true)
     s.add(a)
     expect(JSON.parse(readFileSync(file, 'utf8')).chrome).toBe(true)
     expect(new RootStore(file, def).chrome).toBe(true)
     expect(new RootStore(file, def).list()).toHaveLength(2)
-    s.setChrome(false)
+    s.setFlag('chrome', false)
     expect(JSON.parse(readFileSync(file, 'utf8'))).not.toHaveProperty('chrome')
     writeFileSync(file, '{"chrome":"yes"}')
-    expect(loadChrome(file)).toBe(false)
+    expect(loadFlags(file).chrome).toBe(false)
     const bad = new RootStore(join(def, 'no-such-dir', 'roots.json'), def)
-    expect(() => bad.setChrome(true)).toThrow()
+    expect(() => bad.setFlag('chrome', true)).toThrow()
     expect(bad.chrome).toBe(false)
+  })
+})
+
+describe('Show browsers Claude opens', () => {
+  it('defaults off, persists beside chrome, only true counts', () => {
+    const dir = tmp(), def = tmp(), file = join(dir, 'roots.json')
+    const s = new RootStore(file, def)
+    expect(s.showBrowser).toBe(false)
+    s.setFlag('showBrowser', true)
+    s.setFlag('chrome', true)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ chrome: true, showBrowser: true })
+    expect(new RootStore(file, def).showBrowser).toBe(true)
+    s.setFlag('showBrowser', false)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).not.toHaveProperty('showBrowser')
+    expect(new RootStore(file, def).chrome).toBe(true)
+    writeFileSync(file, '{"showBrowser":1}')
+    expect(loadFlags(file).showBrowser).toBe(false)
   })
 })

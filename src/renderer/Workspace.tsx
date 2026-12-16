@@ -29,6 +29,8 @@ interface Props {
   browserUrl?: OpenUrl | null    // a page one of this project's chats opened (api.md §3)
   browserSlot: React.RefObject<HTMLDivElement | null>  // where the App-level Browser is laid over (hidden unless the Browser tab shows)
   onBrowserOpen(url: string): void
+  revealBrowser?: boolean        // Settings: Show browsers Claude opens; a chat opened a page here, so show the Browser tab
+  onRevealed(): void
   onBack(): void
   onEnd(): void
   onOpenChat(id: string): void
@@ -120,6 +122,7 @@ export function Workspace(p: Props) {
   }, [termId, term, pendingRun])
   const openInBrowser = (url: string) => { setPreview(null); setTab('browser'); p.onBrowserOpen(url) }
   useEffect(() => { if (p.browserUrl) openInBrowser(p.browserUrl.url) }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (p.revealBrowser) { setPreview(null); setTab('browser'); p.onRevealed() } }, [p.revealBrowser]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refetch whenever the project list refreshes (mount + window focus).
   useEffect(() => {

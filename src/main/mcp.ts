@@ -11,6 +11,10 @@ const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] 
 const fail = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }], isError: true })
 
 export const SYSTEM_PROMPT = 'This chat runs inside Agent Control, a Mac app with a built-in Browser tab for this project. Use the agent-control browser tools (browser_open, browser_read, browser_screenshot, browser_click, ...) to view web pages and localhost apps, in preference to Chrome, Playwright or other browser tools. A URL run with the open command also opens in that tab.'
+/** Appended to either prompt: the Settings preference agents (and their subagents, via AGENT_CONTROL_SHOW_BROWSER) read. */
+export const showBrowserPrompt = (on: boolean) => on
+  ? ' The user wants to watch: Settings "Show browsers Claude opens" is on (AGENT_CONTROL_SHOW_BROWSER=1). Run Playwright and other browsers you start headed (visible), not headless.'
+  : ' The user does not want to watch: Settings "Show browsers Claude opens" is off (AGENT_CONTROL_SHOW_BROWSER=0). Run Playwright and other browsers you start headless (hidden).'
 /** Used instead when the user chose Chrome for chats (tray: Chats use Chrome); claude then runs with --chrome. */
 export const SYSTEM_PROMPT_CHROME = 'This chat runs inside Agent Control, a Mac app. The user chose Claude in Chrome for this chat: use the Chrome browser tools for web pages and localhost apps. The agent-control browser tools (browser_open, browser_read, ...) drive the app\'s own Browser tab for this project; use them only when the user asks for that tab. A URL run with the open command opens in that tab.'
 

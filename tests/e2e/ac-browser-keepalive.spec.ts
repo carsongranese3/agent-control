@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { api, closeApp, launchWith, tab, type Harness } from './helpers'
+import { api, closeApp, launchWith, stubLog, tab, type Harness } from './helpers'
 
 // api.md §9: token isolation between chats, Browsers kept alive off-screen, parked layers inert, stale mcp files cleared.
 let h: Harness
@@ -130,4 +130,27 @@ test('stale mcp config files from a previous run are cleared at launch', async (
   h = await launchWith({ setup: (f) => { mkdirSync(join(f.userData, 'mcp'), { recursive: true }); writeFileSync(join(f.userData, 'mcp', 'stale.json'), '{}') } })
   await expect.poll(() => existsSync(join(h.userData, 'mcp'))).toBe(true)
   expect(existsSync(join(h.userData, 'mcp', 'stale.json'))).toBe(false)
+})
+
+test('Show browsers Claude opens: a chat\'s page brings its Browser tab on screen; Playwright runs headed; agents read the flag', async () => {
+  h = await launchWith({ setup: (f) => { mkdirSync(f.userData, { recursive: true }); writeFileSync(join(f.userData, 'roots.json'), JSON.stringify({ roots: [], entries: {}, showBrowser: true })) } })
+  const p = h.page
+  const c = await api.start(h, 'alpha', 'a')
+  await expect.poll(() => stubLog(h).length).toBe(1)
+  const [l] = stubLog(h)
+  expect(l.show).toBe('1')
+  expect(l.headless).toBe('false')
+  expect(l.argv.at(-1)).toContain('AGENT_CONTROL_SHOW_BROWSER=1')
+  // the user is on the board; the chat's browser_open opens alpha with its Browser tab selected
+  expect((await mcpFor(h)(c.id, 'browser_open', { url: `${base}/shown` })).text).toMatch(/\/shown/)
+  await expect(p.getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true')
+  await expect(p.locator('.blayer:not([data-parked])').getByRole('textbox', { name: 'Address' })).toHaveValue(`${base}/shown`)
+  // turning it off in Settings: the next browser_open leaves the view alone
+  await p.getByRole('button', { name: 'Settings' }).click()
+  const sw = p.getByRole('switch', { name: 'Show browsers Claude opens' })
+  await expect(sw).toBeChecked()
+  await sw.click()
+  await expect(sw).not.toBeChecked()
+  await mcpFor(h)(c.id, 'browser_open', { url: `${base}/hidden` })
+  await expect(p.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
 })

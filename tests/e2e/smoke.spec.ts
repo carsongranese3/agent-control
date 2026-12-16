@@ -30,6 +30,7 @@ test('startChat spawns the stub with the right argv and cwd', async () => {
   const [l] = stubLog(h)
   expect(l.cwd).toBe(`${h.reposRoot}/alpha`)
   expect(l.headless).toBe('true') // subagents' Playwright runs hidden
+  expect(l.show).toBe('0')
   expect(l.argv.slice(0, 1)).toEqual(['--settings'])
   expect(l.argv[1]).toContain(h.userData)
   expect(l.argv).toHaveLength(6)
@@ -37,6 +38,7 @@ test('startChat spawns the stub with the right argv and cwd', async () => {
   expect(l.argv[3]).toMatch(new RegExp(`^${h.userData}/mcp/[0-9a-f-]{36}\\.json$`))
   expect(l.argv[4]).toBe('--append-system-prompt')
   expect(l.argv[5]).toContain('This chat runs inside Agent Control')
+  expect(l.argv[5]).toContain('AGENT_CONTROL_SHOW_BROWSER=0')
   const bad = await h.page.evaluate(() => window.agentControl.startChat('default', '../../etc'))
   expect(bad).toMatchObject({ ok: false, error: { code: 'INVALID_REPO' } })
   expect(stubLog(h).length).toBe(1)

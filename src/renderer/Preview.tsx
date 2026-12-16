@@ -90,7 +90,7 @@ export function Preview({ root, repo, path, onClose, onOpenInBrowser, onOpenFile
   }, [root, repo, path])
 
   return (
-    <div className="preview" data-preview>
+    <div className="preview" data-preview data-unsaved={dirty || undefined}>
       <div className="toprow">
         <span className="mono ppath">{path}</span>
         <span className="pactions">
