@@ -29,6 +29,7 @@ test('startChat spawns the stub with the right argv and cwd', async () => {
   await expect.poll(() => stubLog(h).length).toBe(1)
   const [l] = stubLog(h)
   expect(l.cwd).toBe(`${h.reposRoot}/alpha`)
+  expect(l.headless).toBe('true') // subagents' Playwright runs hidden
   expect(l.argv.slice(0, 1)).toEqual(['--settings'])
   expect(l.argv[1]).toContain(h.userData)
   expect(l.argv).toHaveLength(6)

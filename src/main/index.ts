@@ -213,6 +213,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   const args = status.on ? ['--settings', settingsFile] : []
   if (store.chrome) args.push('--chrome') // tray: Chats use Chrome (the user's real Chrome and its sign-ins)
   const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
+  env.PLAYWRIGHT_MCP_HEADLESS = 'true' // the Playwright plugin (mostly used by subagents) tests in a hidden browser, never a Chrome window
   // api.md §9: the chat's own bearer token in a 0600 config file, so its claude can drive this project's Browser.
   if (status.on && mcp) {
     const file = join(mcpDir, `${id}.json`)
