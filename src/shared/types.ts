@@ -188,6 +188,8 @@ export interface AgentControlApi {
   onAppStateChanged(cb: (state: AppState) => void): Unsubscribe
   getOpenAtLogin(): Promise<boolean>
   setOpenAtLogin(value: boolean): Promise<boolean>
+  getChrome(): Promise<boolean>                    // Settings: Chats use Chrome (roots.json `chrome`)
+  setChrome(value: boolean): Promise<boolean>      // resolves to the saved value (unchanged if the save failed)
   listGitHubRepos(): Promise<GitHubList>                               // never rejects
   cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
   onBrowserOpen(cb: (m: { chatId: string; url: string }) => void): Unsubscribe  // a chat ran `open <http(s) url>`

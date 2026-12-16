@@ -174,7 +174,7 @@ export interface AgentControlApi {
   - otherwise assigns a new UUID id, appends, persists, returns `{ok:true, value:{root, added:true}}`; write failure: `ROOT_SAVE_FAILED` (message = short reason, shown as "Couldn't save roots: <reason>") and the list is unchanged.
   - On success main also emits `onAppStateChanged` (new `roots`).
 - `removeRoot(rootId)`: removes an extra root and persists. Default or unknown id: `{ok:true, value:<current list>}` unchanged. Write failure: `ROOT_SAVE_FAILED`, unchanged. Emits `onAppStateChanged` when something changed. Never ends chats or touches disk other than `roots.json`.
-- **Persistence**: `<userData>/roots.json`, extra roots only: `{ "roots": [{ "id": "<uuid>", "path": "<absolute real path>" }], "entries": { "skills": "<absolute real path>" } }` (roots oldest first; `entries` holds only chosen folders, keys `claude|skills|agents|plugins`; unknown keys and relative or non-string paths are dropped on load). Optional `"chrome": true` = **Chats use Chrome** (tray right-click checkbox, app-wide; absent or anything but `true` = off; written only when on; see §9). Written atomically (temp file + rename), mode 0600. Missing file = none. Corrupt or invalid JSON: logged in main, treated as none, rewritten on the next add/remove. Entries with a non-UUID id or relative path are dropped on load.
+- **Persistence**: `<userData>/roots.json`, extra roots only: `{ "roots": [{ "id": "<uuid>", "path": "<absolute real path>" }], "entries": { "skills": "<absolute real path>" } }` (roots oldest first; `entries` holds only chosen folders, keys `claude|skills|agents|plugins`; unknown keys and relative or non-string paths are dropped on load). Optional `"chrome": true` = **Chats use Chrome** (Settings page switch, app-wide; absent or anything but `true` = off; written only when on; see §9). Written atomically (temp file + rename), mode 0600. Missing file = none. Corrupt or invalid JSON: logged in main, treated as none, rewritten on the next add/remove. Entries with a non-UUID id or relative path are dropped on load.
 
 ### Files (v2)
 - Both calls take `root` (Root.id), `repo` (project name) and a repo-relative path; validation is §5. They never reject: failure is in `state`. Neither is cached; each call reads the disk.
@@ -229,10 +229,12 @@ export interface AgentControlApi {
 
 ### App state
 - `getAppState()` returns the cached state. `onAppStateChanged` fires when `claudeFound` or `status` changes (`status` changes only for the "Unsupported install path" or socket-down reasons). `refresh()` is what rechecks `claude`.
-- `getOpenAtLogin()` reads `app.getLoginItemSettings().openAtLogin`. `setOpenAtLogin(v)` calls `app.setLoginItemSettings({ openAtLogin: v })` and returns the re-read value. The tray checkbox uses the same code in main.
+- `getOpenAtLogin()` reads `app.getLoginItemSettings().openAtLogin`. `setOpenAtLogin(v)` calls `app.setLoginItemSettings({ openAtLogin: v })` and returns the re-read value. The Settings page's **Open at login** switch uses them.
+- `getChrome()` returns the **Chats use Chrome** flag (`roots.json` `chrome`). `setChrome(v)` saves it (atomic, like roots) and resolves to the saved value; a non-boolean is ignored and a failed save leaves it unchanged (logged in main). The Settings page's **Chats use Chrome** switch uses them.
+- **Settings page:** the gear at the bottom of the left rail (`Settings`, tab `settings`, no sidebar) shows h1 `Settings` and one `role="switch"` per setting, named by its label and described by a one-line hint; each reads its value from main on open and shows what main returns.
 
 ### Main-only (no renderer API)
-Tray (template icon, title = needs-you count or empty, left-click show, right-click menu), notifications, the Quit confirmation (F8), hide-on-close, and app lifecycle. Needs-you count = chats with `status` `needs_you` or `exited`.
+Tray (template icon, title = needs-you count or empty, left-click show, right-click menu: Show Agent Control, Quit), notifications, the Quit confirmation (F8), hide-on-close, and app lifecycle. Needs-you count = chats with `status` `needs_you` or `exited`.
 
 Notification text (main builds it): title `<repo> needs you`, body = status label + `: ` + title, per spec F4. Non-zero exit: title `<repo> chat exited`.
 
@@ -252,6 +254,7 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `ptyScrollback` | `pty:scrollback` | invoke |
 | `ptyWrite` / `ptyResize` | `pty:write` / `pty:resize` | send |
 | `getAppState` / `getOpenAtLogin` / `setOpenAtLogin` | `app:state` / `app:getOpenAtLogin` / `app:setOpenAtLogin` | invoke |
+| `getChrome` / `setChrome` | `app:getChrome` / `app:setChrome` | invoke |
 | `listGitHubRepos` / `cloneGitHubRepo` | `github:list` / `github:clone` | invoke |
 | `chatCommands` | `chats:commands` | invoke |
 | `onChatsChanged` | `chats:changed` | main -> renderer, payload `Chat[]` |
@@ -348,7 +351,7 @@ interface AgentControlTest {
 - `name`: optional string, used only as the chat title (whitespace collapsed, trimmed, cut to 80 chars + '…'; empty → 'New chat'). A non-string or a name containing NUL is `INVALID_ARGUMENT`. It is never passed to `claude`.
 - `startChat` also returns `CLAUDE_MISSING` (rechecked at call time) and `SPAWN_FAILED`.
 - `chatId`: must match the UUID regex, else the call is a no-op / empty value. Unknown ids are the same.
-- `ptyWrite` data: must be a string; no other check, no rewriting. `ptyResize`: see above. `setOpenAtLogin`: boolean, else ignored.
+- `ptyWrite` data: must be a string; no other check, no rewriting. `ptyResize`: see above. `setOpenAtLogin` / `setChrome`: boolean, else ignored.
 - Renderer text from main (`title`, `message`, docs) is plain text; the frontend must render it as text, never as HTML.
 
 ## 6. Implementation notes for backend
@@ -451,7 +454,7 @@ Each chat's Claude can drive **its own project's** Browser tab through an MCP se
 
 `This chat runs inside Agent Control, a Mac app with a built-in Browser tab for this project. Use the agent-control browser tools (browser_open, browser_read, browser_screenshot, browser_click, ...) to view web pages and localhost apps, in preference to Chrome, Playwright or other browser tools. A URL run with the open command also opens in that tab.`
 
-**Chats use Chrome** (tray checkbox, stored in `roots.json` `chrome`, read at each `startChat`, so it applies to new chats only): `--chrome` is inserted right after `settingsFile` (or is the only arg when status is off), and `SYSTEM_PROMPT_CHROME` (`src/main/mcp.ts`) replaces `SYSTEM_PROMPT`: use the Claude in Chrome tools for web pages; the agent-control tools only when the user asks for the in-app tab. The MCP config, `open` shim and `AGENT_CONTROL=1` are unchanged. Chrome mode reaches the user's real Chrome profile and sign-ins through Claude Code's own extension and permission prompts; the app adds no Chrome access of its own.
+**Chats use Chrome** (Settings page switch, stored in `roots.json` `chrome`, read at each `startChat`, so it applies to new chats only): `--chrome` is inserted right after `settingsFile` (or is the only arg when status is off), and `SYSTEM_PROMPT_CHROME` (`src/main/mcp.ts`) replaces `SYSTEM_PROMPT`: use the Claude in Chrome tools for web pages; the agent-control tools only when the user asks for the in-app tab. The MCP config, `open` shim and `AGENT_CONTROL=1` are unchanged. Chrome mode reaches the user's real Chrome profile and sign-ins through Claude Code's own extension and permission prompts; the app adds no Chrome access of its own.
 
 ### Tools
 `tools/list` returns these 9, each `{ name, description, inputSchema }` (JSON Schema, `additionalProperties: false`). Every tool except `browser_tabs` takes optional `tabId` (integer; default: the project's active tab). Success = `{ content: [...] }`; failure = `{ content: [{ type: 'text', text: <error> }], isError: true }` (protocol errors only for malformed calls). Text results are plain text.

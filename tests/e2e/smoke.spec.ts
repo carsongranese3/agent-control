@@ -60,6 +60,32 @@ test('a :perm hook flips status through the real hook.sh and socket', async () =
   expect(sb.data).toContain('stub claude ready')
 })
 
+test('Settings (rail gear): switches save Chats use Chrome and Open at login', async () => {
+  await h.page.getByRole('button', { name: 'Settings' }).click()
+  await expect(h.page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+  const chrome = h.page.getByRole('switch', { name: 'Chats use Chrome' })
+  const login = h.page.getByRole('switch', { name: 'Open at login' })
+  await expect(chrome).not.toBeChecked()
+  await expect(login).not.toBeChecked()
+  await expect(chrome).toHaveAccessibleDescription(/in-app Browser/)
+  await chrome.focus()
+  await h.page.keyboard.press('Space')
+  await expect(chrome).toBeChecked()
+  expect(await h.page.evaluate(() => window.agentControl.getChrome())).toBe(true)
+  await login.click()
+  await expect(login).toBeChecked()
+  expect((await h.app.evaluate(() => (globalThis as any).__agentControlTest.loginItemCalls)).at(-1)).toEqual({ openAtLogin: true })
+  // Non-boolean input is ignored.
+  expect(await h.page.evaluate(() => (window.agentControl.setChrome as any)('yes'))).toBe(true)
+  await h.page.getByRole('button', { name: 'Chats', exact: true }).click()
+  await startChat('web')
+  await expect.poll(() => stubLog(h).length).toBe(1)
+  expect(stubLog(h)[0].argv[2]).toBe('--chrome')
+  await h.page.getByRole('button', { name: 'Settings' }).click()
+  await h.page.getByRole('switch', { name: 'Chats use Chrome' }).click()
+  expect(await h.page.evaluate(() => window.agentControl.getChrome())).toBe(false)
+})
+
 test.describe('Chats use Chrome', () => {
   test.beforeEach(async () => {
     await h.app.evaluate(() => { (globalThis as any).__agentControlTest.quitDialog.answer = 'quit' })

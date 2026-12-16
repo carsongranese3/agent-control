@@ -211,7 +211,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   }
   // Args array only, never a shell string. The chat name stays in the app; nothing is sent to claude.
   const args = status.on ? ['--settings', settingsFile] : []
-  if (store.chrome) args.push('--chrome') // tray: Chats use Chrome (the user's real Chrome and its sign-ins)
+  if (store.chrome) args.push('--chrome') // Settings: Chats use Chrome (the user's real Chrome and its sign-ins)
   const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
   env.PLAYWRIGHT_MCP_HEADLESS = 'true' // the Playwright plugin (mostly used by subagents) tests in a hidden browser, never a Chrome window
   // api.md §9: the chat's own bearer token in a 0600 config file, so its claude can drive this project's Browser.
@@ -380,9 +380,6 @@ function createTray() {
   tray.on('click', showWindow)
   tray.on('right-click', () => tray?.popUpContextMenu(Menu.buildFromTemplate([
     { label: 'Show Agent Control', click: showWindow },
-    { label: 'Open at login', type: 'checkbox', checked: getOpenAtLogin(), click: (i) => setOpenAtLogin(i.checked) },
-    { label: 'Chats use Chrome', toolTip: 'New chats start with Claude in Chrome (your real Chrome and its sign-ins) instead of the in-app Browser', type: 'checkbox', checked: store.chrome,
-      click: (i) => { try { store.setChrome(i.checked) } catch (e) { console.error('[roots] could not save Chats use Chrome:', (e as Error).message) } } },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() }
   ])))
@@ -543,6 +540,11 @@ function registerIpc() {
   handle('app:state', appState(), () => appState())
   handle('app:getOpenAtLogin', false, () => getOpenAtLogin())
   handle('app:setOpenAtLogin', false, (v) => (typeof v === 'boolean' ? setOpenAtLogin(v) : getOpenAtLogin()))
+  handle('app:getChrome', false, () => store.chrome)
+  handle('app:setChrome', false, (v) => {
+    if (typeof v === 'boolean') try { store.setChrome(v) } catch (e) { console.error('[roots] could not save Chats use Chrome:', (e as Error).message) }
+    return store.chrome
+  })
 }
 
 app.whenReady().then(async () => {
