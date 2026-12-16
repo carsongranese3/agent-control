@@ -57,6 +57,7 @@ const api: AgentControlApi = {
   onBrowserEnsure: (cb) => on('browser:ensure', cb),
   browserRegister: (m) => ipcRenderer.send('browser:register', m),
   browserUnregister: (m) => ipcRenderer.send('browser:unregister', m),
-  browserActive: (m) => ipcRenderer.send('browser:active', m)
+  browserActive: (m) => ipcRenderer.send('browser:active', m),
+  browserEmulate: (m) => ipcRenderer.send('browser:emulate', m)
 }
 contextBridge.exposeInMainWorld('agentControl', api)

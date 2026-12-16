@@ -264,6 +264,7 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `onBrowserEscape` | `browser:escape` | main -> renderer, no payload |
 | `onBrowserEnsure` | `browser:ensure` | main -> renderer, payload `BrowserEnsure` (§9) |
 | `browserRegister` / `browserUnregister` / `browserActive` | `browser:register` / `browser:unregister` / `browser:active` | send (§9) |
+| `browserEmulate` | `browser:emulate` | send (§9 Devices) |
 
 Handlers must validate the sender (the app's own window `webContents` only).
 
@@ -482,6 +483,7 @@ Main keeps `Map<"<rootId>/<repo>", { active: tabId | null, tabs: Map<tabId, webC
 | `browser:register` | send | `BrowserTabRef & { webContentsId: number }` |
 | `browser:unregister` | send | `BrowserTabRef` |
 | `browser:active` | send | `BrowserActive` (`{ root, repo, tabId }`) |
+| `browser:emulate` | send | `BrowserEmulate` (`{ root, repo, tabId, device: DeviceId \| null, landscape: boolean }`) |
 | `browser:ensure` | main -> renderer | `BrowserEnsure` |
 
 ```ts
@@ -498,6 +500,13 @@ type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolea
 
 ### Browsers stay alive off-screen (decisions 2026-12-09)
 The renderer keeps one Browser (all its tabs' `<webview>`s) per project opened this app session, in an App-level layer, never remounting or reparenting a webview. A project's Browser not on screen (and an inactive tab's webview) stays rendered but parked **inside** the viewport under the app: `left: 0; top: 0; z-index: -1; opacity: 0; pointer-events: none`, at its last size or 1280x800 if never shown, never `display: none` or `visibility: hidden`. Parking off-viewport (`left: -10000px`) was tried and dropped (2026-12-09): `capturePage()` hangs there, even with `invalidate()`, `setBackgroundThrottling(false)` or CDP. A guest that has never painted fails its first capture (`UnknownVizError`); `browser_screenshot` retries. `tests/e2e/ac-browser-tools.spec.ts` covers screenshot and click on a parked Browser. Full-screen (`.browser.full`) and the on-screen Browser behave as in §8.
+
+### Devices (2026-12-15)
+The Browser toolbar has a **Device** picker (Desktop, then `DEVICES` in `src/shared/types.ts`: iPhone 15, iPhone SE, iPad Air, iPad mini, Pixel 8; portrait CSS px, DPR, UA, platform) and a **Rotate** button (disabled on Desktop). The choice is per project Browser and covers all its tabs; it isn't persisted.
+- Renderer: the active webview gets the device's CSS size (landscape swaps it) and a `transform: scale()` that fits it in `.bstage`, minus 24px. It sends `browser:emulate` for every tab with a page when the choice changes, and from `Page`'s register step for a tab that attaches while a device is picked.
+- Main (`src/main/devices.ts`): validates `tabRef`, `device` (a `DEVICES` key or `null`) and `landscape` (boolean), then takes the guest from the §9 registry. For a device it attaches `wc.debugger` (`1.3`) and sends `Emulation.setDeviceMetricsOverride` (`mobile: true`, dpr, orientation), `setTouchEmulationEnabled` (5 points) and `setUserAgentOverride` (ua, platform). It reloads only when the device changes, not on rotate. For `null` (Desktop) it detaches, which clears every override, and reloads if a device was on. Requests for one tab run in order. A failed step detaches the debugger and logs the error.
+- Not used: `Emulation.setEmitTouchEventsForMouse`. On a webview guest it turned the whole app window's mouse input into touches, and host clicks hung. So pages see a touch device (`maxTouchPoints` 5, touch APIs), but a mouse click stays a click.
+- Chromium only: this emulates layout, viewport, DPR, UA and touch support. It is not Safari/WebKit.
 
 ### Validation additions to §5
 The MCP endpoint takes no `root`, `repo` or path from the request: all come from the token. Tool arguments are checked against the schemas above in main; a violation is `-32602`. No tool reads or writes files, repo contents, git or `~/.claude`.

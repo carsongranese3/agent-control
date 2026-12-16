@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import type { BrowserEnsure } from '../shared/types'
+import { DEVICES, type BrowserEnsure, type DeviceId } from '../shared/types'
 
 interface BTab { id: number; src: string | null; url: string; title: string }
 
 interface WebviewEl extends HTMLElement { getWebContentsId(): number; loadURL(u: string): Promise<void>; goBack(): void; goForward(): void; reload(): void }
 export interface OpenUrl { url: string; n: number }   // n makes a repeat of the same url a new request
 export type EnsureReq = BrowserEnsure & { n: number }  // api.md §9 ensure; n makes a repeat a new request
+type Dev = { id: DeviceId; landscape: boolean } | null  // null = Desktop
+const DEVICE_IDS = Object.keys(DEVICES) as DeviceId[]
 export interface BrowserRef { key: string; root: string; repo: string }
 
 /** "localhost:3000" -> http://localhost:3000, "example.com" -> https://example.com, anything else (spaces, no dot) -> a Google search; other schemes are refused. */
@@ -22,7 +24,7 @@ const host = (u: string) => { try { return new URL(u).host } catch { return '' }
 const tabName = (t: BTab) => t.title || host(t.url) || 'New tab'
 
 /** One tab's page. Stays mounted (hidden) while another tab is active, so its page keeps running. */
-function Page({ root, repo, tab, active, reg, onNav, onTitle }: { root: string; repo: string; tab: BTab; active: boolean; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
+function Page({ root, repo, tab, active, dev, style, reg, onNav, onTitle }: { root: string; repo: string; tab: BTab; active: boolean; dev: React.RefObject<Dev>; style?: React.CSSProperties; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
   const el = useRef<WebviewEl>(null)
   const activeRef = useRef(active)
   activeRef.current = active
@@ -38,6 +40,8 @@ function Page({ root, repo, tab, active, reg, onNav, onTitle }: { root: string; 
         sent = id
         window.agentControl.browserRegister({ root, repo, tabId: tab.id, webContentsId: id })
         if (activeRef.current) window.agentControl.browserActive({ root, repo, tabId: tab.id })
+        const d = dev.current // §9 Devices: a tab opened (or re-attached) while a device is picked gets it too
+        if (d) window.agentControl.browserEmulate({ root, repo, tabId: tab.id, device: d.id, landscape: d.landscape })
       } catch { /* not attached yet */ }
     }
     w.addEventListener('dom-ready', ready)
@@ -48,7 +52,7 @@ function Page({ root, repo, tab, active, reg, onNav, onTitle }: { root: string; 
     w.addEventListener('page-title-updated', title)
     return () => { reg(tab.id, null); w.removeEventListener('dom-ready', ready); window.agentControl.browserUnregister({ root, repo, tabId: tab.id }); w.removeEventListener('did-navigate', nav); w.removeEventListener('did-navigate-in-page', nav); w.removeEventListener('page-title-updated', title) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  return <webview ref={el as React.Ref<HTMLElement>} className="bview" hidden={!active} src={tab.src!} partition="persist:browser" />
+  return <webview ref={el as React.Ref<HTMLElement>} className="bview" hidden={!active} style={active ? style : undefined} src={tab.src!} partition="persist:browser" />
 }
 
 export function Browser({ root, repo, open, ensure }: { root: string; repo: string; open: OpenUrl | null; ensure: EnsureReq | null }) {
@@ -58,6 +62,11 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
   const [activeId, setActiveId] = useState(1)
   const [text, setText] = useState('')
   const [full, setFull] = useState(false)
+  const [dev, setDev] = useState<Dev>(null)
+  const devRef = useRef<Dev>(null)
+  devRef.current = dev
+  const stage = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState({ w: 0, h: 0 })
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0]
   const patch = (id: number, p: Partial<BTab>) => setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, ...p } : t)))
   const wv = () => views.current.get(activeRef.current) // looked up at use: a new tab registers its webview after render
@@ -74,6 +83,26 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
   }, [full])
 
   useEffect(() => setText(active.url), [active.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // §9 Devices: the frame is the device's CSS size, scaled down to fit the pane; main emulates the device in every open tab.
+  useEffect(() => {
+    const el = stage.current!
+    const ro = new ResizeObserver(() => setRoom({ w: el.clientWidth, h: el.clientHeight }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) { first.current = false; return }
+    for (const t of tabs) if (t.src) window.agentControl.browserEmulate({ root, repo, tabId: t.id, device: dev?.id ?? null, landscape: dev?.landscape ?? false })
+  }, [dev]) // eslint-disable-line react-hooks/exhaustive-deps
+  let frame: React.CSSProperties | undefined
+  if (dev) {
+    const d = DEVICES[dev.id]
+    const [w, h] = dev.landscape ? [d.h, d.w] : [d.w, d.h]
+    const scale = Math.min(1, (room.w - 24) / w, (room.h - 24) / h)
+    frame = { flex: 'none', width: w, height: h, transform: `scale(${scale > 0 ? scale : 1})`, borderRadius: d.platform === 'iPad' ? 24 : 44, borderWidth: 2 }
+  }
 
   const select = (id: number) => setActiveId(id)
   const add = (url?: string) => {
@@ -139,14 +168,22 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
         <input className="field burl" aria-label="Address" placeholder="Search Google or type a URL" autoComplete="off" spellCheck={false}
           value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } }} />
+        <select className="field bdev" aria-label="Device" value={dev?.id ?? ''} onChange={(e) => setDev(e.target.value ? { id: e.target.value as DeviceId, landscape: false } : null)}>
+          <option value="">Desktop</option>
+          {DEVICE_IDS.map((id) => <option key={id} value={id}>{DEVICES[id].name}</option>)}
+        </select>
+        <button type="button" className="btn ghost" aria-label="Rotate" aria-pressed={!!dev?.landscape} title="Rotate (portrait / landscape)" disabled={!dev}
+          onClick={() => setDev((d) => d && { ...d, landscape: !d.landscape })}>⟲</button>
         <button type="button" className="btn ghost" aria-label={full ? 'Exit full screen' : 'Full screen'} aria-pressed={full}
           title={full ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setFull((f) => !f)}>{full ? '⤡' : '⤢'}</button>
       </form>
+      <div ref={stage} className={dev ? 'bstage dev' : 'bstage'}>
       {tabs.map((t) => t.src && (
-        <Page key={t.id} root={root} repo={repo} tab={t} active={t.id === active.id} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
+        <Page key={t.id} root={root} repo={repo} tab={t} active={t.id === active.id} dev={devRef} style={frame} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
           onNav={(id, url) => { patch(id, { url }); if (id === activeRef.current) setText(url) }} onTitle={(id, title) => patch(id, { title })} />
       ))}
       {!active.src && <p className="muted note">Enter a URL</p>}
+      </div>
     </div>
   )
 }

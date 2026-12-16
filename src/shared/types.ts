@@ -138,6 +138,19 @@ export type BrowserTabRef = { root: string; repo: string; tabId: number }
 export type BrowserActive = BrowserTabRef
 export type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number }
 
+// docs/api.md §9 Devices: the Browser tab's device picker. Portrait CSS px; main emulates them over the DevTools protocol.
+export interface Device { name: string; w: number; h: number; dpr: number; ua: string; platform: string }
+export const DEVICES = {
+  iphone15: { name: 'iPhone 15', w: 393, h: 852, dpr: 3, platform: 'iPhone', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' },
+  iphonese: { name: 'iPhone SE', w: 375, h: 667, dpr: 2, platform: 'iPhone', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' },
+  ipadair: { name: 'iPad Air', w: 820, h: 1180, dpr: 2, platform: 'iPad', ua: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' },
+  ipadmini: { name: 'iPad mini', w: 744, h: 1133, dpr: 2, platform: 'iPad', ua: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' },
+  pixel8: { name: 'Pixel 8', w: 412, h: 915, dpr: 2.625, platform: 'Android', ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36' }
+} satisfies Record<string, Device>
+export type DeviceId = keyof typeof DEVICES
+/** device null = Desktop (no emulation). */
+export type BrowserEmulate = BrowserTabRef & { device: DeviceId | null; landscape: boolean }
+
 // docs/api.md §2: the shape of window.agentControl
 export interface AgentControlApi {
   refresh(): Promise<{ projects: Project[]; appState: AppState }>
@@ -182,4 +195,5 @@ export interface AgentControlApi {
   browserRegister(m: BrowserTabRef & { webContentsId: number }): void    // §9: a tab's webview attached
   browserUnregister(m: BrowserTabRef): void                              // §9: tab closed
   browserActive(m: BrowserActive): void                                  // §9: the project's selected tab
+  browserEmulate(m: BrowserEmulate): void                                // §9 Devices: emulate a device in that tab, or Desktop (device null)
 }

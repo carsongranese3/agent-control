@@ -13,6 +13,7 @@ import { createGitHub } from './github'
 import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
+import { emulate, isDeviceId } from './devices'
 import { createCaller, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, watchConsole, type McpServer } from './mcp'
 import { startSocket } from './socket'
 import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
@@ -529,6 +530,13 @@ function registerIpc() {
   })
   listen('browser:unregister', (m) => { if (tabRef(m)) registry.unregister(m.root, m.repo, m.tabId) })
   listen('browser:active', (m) => { if (tabRef(m)) registry.setActive(m.root, m.repo, m.tabId) })
+  listen('browser:emulate', (m) => {
+    if (!tabRef(m)) return
+    const { device, landscape } = m as { device?: unknown; landscape?: unknown }
+    if ((device !== null && !isDeviceId(device)) || typeof landscape !== 'boolean') return
+    const wc = registry.get(m.root, m.repo)?.tabs.get(m.tabId)
+    if (wc && !wc.isDestroyed()) emulate(wc, device, landscape).catch((e) => console.error('[devices] emulation failed:', (e as Error).message))
+  })
   handle('github:list', { state: 'error', message: 'Invalid sender' }, () => gh.list())
   handle('github:clone', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => gh.clone(id))
   handle('app:state', appState(), () => appState())
