@@ -105,6 +105,11 @@ test('Skills, Agents and Plugins open their ~/.claude folder; other names refuse
     await expect(h.page.getByText(`1 ${id.slice(0, -1)} in`)).toBeVisible()
     await expect(h.page.getByRole('complementary', { name: 'Projects' })).toBeHidden()
     await expect(rail().getByRole('button', { name: `Open ${name}` })).toHaveAttribute('aria-current', 'page')
+    // Claude opened from this tab is the only one highlighted
+    await rail().getByRole('button', { name: 'Open Claude' }).click()
+    await expect(rail().getByRole('button', { name: 'Open Claude' })).toHaveAttribute('aria-current', 'page')
+    await expect(rail().getByRole('button', { name: `Open ${name}` })).not.toHaveAttribute('aria-current', 'page')
+    await rail().getByRole('button', { name: `Open ${name}` }).click()
     await expect(h.page.getByRole('button', { name: `Open ${card}` }).locator('.desc')).toContainText(desc)
     // a card opens the project view with its file previewed; Back returns to the cards
     await h.page.getByRole('button', { name: `Open ${card}` }).click()

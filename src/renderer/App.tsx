@@ -222,7 +222,7 @@ export default function App() {
           return (
             <button key={e.id} className="rail-item" aria-label={there ? `Open ${name}` : `Choose ${name} folder`}
               title={there ? `${e.display} (right-click to change)` : `No folder at ${e.display}. Click to choose one.`}
-              aria-current={wsRoot === e.id || tab === e.id ? 'page' : undefined} aria-haspopup="menu"
+              aria-current={(isEntry(wsRoot) ? wsRoot === e.id : tab === e.id) ? 'page' : undefined} aria-haspopup="menu"
               onClick={() => !there ? setEntryFolder(e.id) : isListed(e.id as Tab) ? go(() => { setView(null); setTab(e.id as Tab); setTeam(null) }, 'board-h1') : openProject(e.id, name)}
               onContextMenu={(ev) => { ev.preventDefault(); setEntryMenu({ x: ev.clientX || 64, y: ev.clientY, entry: e }) }}>
               {icon(d)}{name}

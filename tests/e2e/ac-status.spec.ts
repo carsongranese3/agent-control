@@ -92,7 +92,12 @@ test('AC21 a new chat starts in Needs you (Waiting for input) with no notificati
 
 test('AC21a no notification when that chat is open AND the window is focused; one on the board or when hidden (Q4)', async () => {
   h = await launchWith({})
-  const focus = () => h.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.show(); w.focus(); return w.isFocused() })
+  const focus = () => h.app.evaluate(async ({ app, BrowserWindow }) => {
+    // The one test that takes real focus (the window stays invisible); activation lands a moment later.
+    const w = BrowserWindow.getAllWindows()[0]; app.focus({ steal: true }); w.show(); w.focus()
+    for (let i = 0; i < 20 && !w.isFocused(); i++) await new Promise((r) => setTimeout(r, 50))
+    return w.isFocused()
+  })
   const c = await api.start(h, 'alpha', 'q4')
   await open('q4').click()
   await expect(h1()).toHaveText('q4')
@@ -105,12 +110,14 @@ test('AC21a no notification when that chat is open AND the window is focused; on
   await api.write(h, c.id, ':work\n')
   await expect.poll(async () => (await api.chats(h))[0].status).toBe('working')
   await h.page.getByRole('button', { name: /All chats/ }).click()
+  await expect(h.page.locator('#board-h1')).toBeVisible() // the view change (and its setViewed) lands before the next write
   await api.write(h, c.id, ':perm\n')
   await expect.poll(async () => (await T(h)).notifications.length).toBe(1)
   // chat view open but window hidden -> notification
   await api.write(h, c.id, ':work\n')
   await expect.poll(async () => (await api.chats(h))[0].status).toBe('working')
   await open('q4').click()
+  await expect(h1()).toHaveText('q4')
   await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
   await api.write(h, c.id, ':perm\n')
   await expect.poll(async () => (await T(h)).notifications.length).toBe(2)

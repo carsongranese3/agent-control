@@ -296,15 +296,18 @@ async function setupStatus() {
 function showWindow() {
   if (!win) return
   if (win.isMinimized()) win.restore()
+  if (TEST) return win.showInactive() // never take the user's keyboard focus during e2e
   win.show()
   win.focus()
 }
 
 function createWindow(hidden: boolean) {
   win = new BrowserWindow({
-    width: 1280, height: 820, minWidth: 900, minHeight: 600, show: !hidden, backgroundColor: '#101114',
+    width: 1280, height: 820, minWidth: 900, minHeight: 600, show: !hidden && !TEST, backgroundColor: '#101114',
+    ...(TEST && { opacity: 0 }), // e2e runs stay invisible but still count as shown and focused
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true }
   })
+  if (TEST) { win.setIgnoreMouseEvents(true); win.showInactive() } // invisible, never swallows the user's clicks or focus
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   // api.md §8: the renderer's <webview> is a locked-down guest, never given a preload or Node.
@@ -339,7 +342,7 @@ function lockDown(wc: Electron.WebContents, isGuest: boolean) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
-          parent: win, modal: true, width: 520, height: 680, show: true, backgroundColor: '#FFFFFF',
+          parent: win, modal: true, width: 520, height: 680, show: true, backgroundColor: '#FFFFFF', ...(TEST && { opacity: 0 }),
           webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: BROWSER_PARTITION, webviewTag: false }
         }
       }
@@ -580,8 +583,9 @@ app.whenReady().then(async () => {
     return new Response('Not found', { status: 404 })
   })
   const hidden = !TEST && (() => { try { return app.getLoginItemSettings().wasOpenedAtLogin } catch { return false } })()
+  if (TEST) app.dock?.hide()
   createWindow(hidden)
-  createTray()
+  if (!TEST) createTray() // under test there's no menu-bar icon; T.trayTitle stands in for it
   powerMonitor.on('shutdown', () => { quitting = true })
   loginEnv = await readLoginEnv()
   envReady()
