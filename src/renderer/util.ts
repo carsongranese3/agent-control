@@ -103,3 +103,17 @@ export function runCommand(names: string[], claudeMd: string | null, pkgJson: st
   if (has('manage.py')) return 'python3 manage.py runserver'
   return null
 }
+
+// Leading YAML frontmatter (`---` … `---`) split into key/value rows for the markdown preview, like GitHub's table.
+// shortcut: top-level `key: value` only; indented or block-scalar lines join the previous value. Upgrade to a YAML parser if nested maps need showing.
+export function splitFrontmatter(text: string): { meta: [string, string][]; body: string } {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)
+  if (!m) return { meta: [], body: text }
+  const meta: [string, string][] = []
+  for (const line of m[1].split(/\r?\n/)) {
+    const kv = /^([\w.-]+):[ \t]*(.*)$/.exec(line)
+    if (kv) meta.push([kv[1], kv[2].replace(/^[|>][+-]?$/, '').replace(/^(["'])(.*)\1$/, '$2')])
+    else if (line.trim() && meta.length) meta[meta.length - 1][1] = `${meta[meta.length - 1][1]} ${line.trim()}`.trim()
+  }
+  return meta.length ? { meta, body: text.slice(m[0].length) } : { meta: [], body: text }
+}

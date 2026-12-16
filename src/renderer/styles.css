@@ -287,6 +287,9 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .md table { display: block; width: max-content; max-width: 100%; overflow: auto; border-collapse: collapse; }
 .md th, .md td { padding: 6px 13px; border: 1px solid #3A3D46; } .md th { font-weight: 600; }
 .md tr:nth-child(2n) { background: rgba(255, 255, 255, .03); }
+.md table.fm { display: table; width: 100%; table-layout: fixed; font-size: 13px; }
+.md .fm th { width: 22%; text-align: left; vertical-align: top; font-family: var(--mono); font-weight: 400; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.md .fm td { overflow-wrap: anywhere; }
 .md details summary { cursor: pointer; }
 .md .footnotes { font-size: 12px; color: var(--muted); border-top: 1px solid #2A2D35; padding-top: 8px; }
 

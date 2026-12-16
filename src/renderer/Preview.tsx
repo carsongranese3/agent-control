@@ -5,7 +5,7 @@ import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
 import hljs from 'highlight.js/lib/common'
 import type { FileContent } from '../shared/types'
-import { repoPath } from './util'
+import { repoPath, splitFrontmatter } from './util'
 
 const api = window.agentControl
 const MSG = {
@@ -50,7 +50,17 @@ export function GhMarkdown({ root, repo, path, text, onOpenUrl, onOpenFile }: Md
       return html === null ? <code className={className}>{children}</code> : <code className={className} dangerouslySetInnerHTML={{ __html: html }} />
     }
   }), [root, repo, dir, onOpenUrl, onOpenFile])
-  return <div className="md"><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]} components={components}>{text}</Markdown></div>
+  const { meta, body } = useMemo(() => splitFrontmatter(text), [text])
+  return (
+    <div className="md">
+      {meta.length > 0 && (
+        <table className="fm" aria-label="Frontmatter"><tbody>
+          {meta.map(([k, v], i) => <tr key={i}><th scope="row">{k}</th><td>{v}</td></tr>)}
+        </tbody></table>
+      )}
+      <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]} components={components}>{body}</Markdown>
+    </div>
+  )
 }
 
 function RepoImg({ root, repo, dir, src, ...rest }: { root: string; repo: string; dir: string; src: string } & React.ImgHTMLAttributes<HTMLImageElement>) {
