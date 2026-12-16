@@ -14,11 +14,12 @@ interface Props {
   onOpenUrl(url: string): void
 }
 
-export function BackButton({ label, onClick }: { label: string; onClick(): void }) {
+// `esc: false` where Esc does something else first (the file preview closes on it).
+export function BackButton({ label, onClick, esc = true }: { label: string; onClick(): void; esc?: boolean }) {
   return (
     <button className="btn ghost" onClick={onClick}>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
-      {label} <span className="kbd">esc</span>
+      {label}{esc && <> <span className="kbd">esc</span></>}
     </button>
   )
 }

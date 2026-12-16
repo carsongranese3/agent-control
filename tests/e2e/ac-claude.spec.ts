@@ -244,8 +244,9 @@ test('Agents with team subfolders: teams page, team list with shared agents, Bac
   await h.page.screenshot({ path: 'test-results/screens/agents-team.png' })
   await open('helper').click() // an agent opens the project view; Back returns to the team, not the teams page
   await expect(h.page.locator('[data-preview]')).toBeVisible()
-  await h.page.keyboard.press('Escape')
-  await h.page.getByRole('button', { name: /^All agents/ }).click()
+  await sleep(800)
+  await h.page.screenshot({ path: 'test-results/screens/agents-preview-back.png' })
+  await h.page.locator('[data-preview]').getByRole('button', { name: /^All agents/ }).click() // Back sits in the preview, no Close first
   await expect(h.page.locator('#board-h1')).toHaveText('carson-team')
   await h.page.keyboard.press('Escape') // Esc on the team page goes back to the teams page
   await expect(h.page.locator('#board-h1')).toHaveText('Agents')

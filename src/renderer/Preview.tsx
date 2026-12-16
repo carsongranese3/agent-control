@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
@@ -68,7 +68,8 @@ function RepoImg({ root, repo, dir, src, ...rest }: { root: string; repo: string
   return url ? <img src={url} {...rest} /> : <>{rest.alt}</>
 }
 
-export function Preview({ root, repo, path, onClose, onOpenInBrowser, onOpenFile }: { root: string; repo: string; path: string; onClose(): void; onOpenInBrowser(url: string): void; onOpenFile(path: string): void }) {
+// `back`: the view's Back button, kept on screen while a preview covers the Project pane (a Skills/Agents/Plugins card opens with one); hidden while edits are unsaved, since leaving would drop them.
+export function Preview({ root, repo, path, back, onClose, onOpenInBrowser, onOpenFile }: { root: string; repo: string; path: string; back?: ReactNode; onClose(): void; onOpenInBrowser(url: string): void; onOpenFile(path: string): void }) {
   const [file, setFile] = useState<FileContent | null>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<string | null>(null) // null until the first edit; survives Preview <-> Edit
@@ -92,7 +93,7 @@ export function Preview({ root, repo, path, onClose, onOpenInBrowser, onOpenFile
   return (
     <div className="preview" data-preview data-unsaved={dirty || undefined}>
       <div className="toprow">
-        <span className="mono ppath">{path}</span>
+        <span className="pactions">{!dirty && back}<span className="mono ppath" style={{ alignSelf: 'center' }}>{path}</span></span>
         <span className="pactions">
           {/\.html?$/i.test(path) && (
             <button className="btn ghost" onClick={() => api.fileUrl(root, repo, path).then((u) => u && onOpenInBrowser(u))}>Open in browser</button>

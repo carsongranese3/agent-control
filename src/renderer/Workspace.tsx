@@ -169,7 +169,7 @@ export function Workspace(p: Props) {
               onClick={() => { setPreview(null); if (id === 'chats' && !chat) p.onOpenChat(mine[mine.length - 1].id); else setTab(id) }}>{label}</button>
           ))}
         </div>
-        {preview && <Preview root={root} repo={repo} path={preview} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
+        {preview && <Preview root={root} repo={repo} path={preview} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
         <div ref={p.browserSlot} hidden={tab !== 'browser' || !!preview} className="centre-body" />
         <div hidden={tab !== 'terminal' || !!preview} className="centre-body">
           {termId ? <Terminal key={termId} chatId={termId} readOnly={false} autoFocus label={`Terminal in ${repo}`} onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
