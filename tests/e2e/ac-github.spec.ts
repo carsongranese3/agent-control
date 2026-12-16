@@ -267,6 +267,8 @@ test('GH lists: the tab opens on list cards; a list opens its repos, Back and Es
   await tab(h, 'GitHub')
   const listCard = (n: string) => h.page.getByRole('button', { name: `Open list ${n}`, exact: true })
   await expect(listCard('Work')).toContainText('2 repos')
+  await expect(h.page.getByRole('button', { name: /^Open list / }).first()).toHaveAccessibleName('Open list All repos')
+  await expect(listCard('All repos')).toContainText('8 repos')
   await expect(listCard('Tools')).toBeVisible()
   await expect(listCard('Not in a list')).toBeVisible()
   await expect(listCard('Empty')).toHaveCount(0)
@@ -290,6 +292,10 @@ test('GH lists: the tab opens on list cards; a list opens its repos, Back and Es
   await h.page.keyboard.press('Escape')
   await expect(listCard('Work')).toBeVisible()
 
+  await listCard('All repos').click()
+  await expect(h.page.getByRole('button', { name: 'Open alpha' })).toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Clone secret' })).toBeVisible()
+  await h.page.keyboard.press('Escape')
   await listCard('Not in a list').click()
   await expect(h.page.getByRole('button', { name: 'Clone secret' })).toBeVisible()
   await expect(h.page.getByRole('button', { name: 'Open alpha' })).toHaveCount(0)
@@ -318,7 +324,7 @@ test('GH lists: a clone in one list shows in the other; control chars and long n
   const names = await h.page.getByRole('button', { name: /^Open list / }).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')!))
   expect(names).toContain('Open list Work')
   expect(names.every((t) => t.length < 120)).toBe(true)
-  expect(names.length).toBe(3) // Work, the long one, Not in a list; the control-only name is dropped
+  expect(names.length).toBe(4) // All repos, Work, the long one, Not in a list; the control-only name is dropped
   await h.page.getByRole('button', { name: 'Open list Work', exact: true }).click()
   await h.page.getByRole('button', { name: 'Clone omega' }).click()
   await expect(h.page.getByRole('button', { name: 'Open omega' })).toBeVisible()

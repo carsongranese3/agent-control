@@ -127,8 +127,8 @@ export function GitHub({ active, show, rootDisplay, list: sel, onList, onOpenPro
   const starred = (shown?.lists ?? []).map((l) => [l.name, l.repos.flatMap((id) => byId.get(id) ?? [])] as const).filter(([, r]) => r.length)
   const listed = new Set(starred.flatMap(([, rs]) => rs))
   const unlisted = (stale ?? []).filter((r) => !listed.has(r))
-  // With non-empty lists the tab opens on one card per list; a repo in two lists is in both.
-  const sections = starred.length ? [...starred.map(([n, r]) => [n, r] as [string, GitHubRepo[]]), ...(unlisted.length ? [['Not in a list', unlisted] as [string, GitHubRepo[]]] : [])] : null
+  // With non-empty lists the tab opens on All repos, then one card per list; a repo in two lists is in both.
+  const sections = starred.length ? [['All repos', stale!] as [string, GitHubRepo[]], ...starred.map(([n, r]) => [n, r] as [string, GitHubRepo[]]), ...(unlisted.length ? [['Not in a list', unlisted] as [string, GitHubRepo[]]] : [])] : null
   const cur = sections?.find(([t]) => t === sel)
   const repoCount = (n: number) => (n === 1 ? '1 repo' : `${n} repos`)
   const sub = list === null ? 'Loading your GitHub repos…'
