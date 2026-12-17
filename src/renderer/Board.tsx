@@ -36,6 +36,7 @@ function Card({ chat, now, page, onOpen, onEnd, onDismiss }: { chat: Chat; now: 
         <span className="title">{chat.title}</span>
         <span className="mono repo">{chat.repo}</span>
         {chat.running && <span className="mono small running" title={chat.running.text} aria-label={`Running ${chat.running.text}`}>⏵ {chat.running.text} · {elapsed(chat.running.since, now)}</span>}
+        {chat.subagents && <span className="mono small subs" title={`${chat.subagents.running} running, latest ${chat.subagents.type}`} aria-label={`${chat.subagents.running} subagent${chat.subagents.running > 1 ? 's' : ''} running`}>⎇ {chat.subagents.type} · {elapsed(chat.subagents.since, now)}{chat.subagents.running > 1 && ` +${chat.subagents.running - 1}`}</span>}
         {page && <span className="mono small" style={{ color: 'var(--needs)' }} title={page}>Page waiting</span>}
       </button>
       {chat.status === 'needs_you' && chat.message && <code className="msg">{chat.message}</code>}

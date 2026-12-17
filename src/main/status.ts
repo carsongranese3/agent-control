@@ -1,9 +1,11 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { sep } from 'node:path'
-import type { Chat, ChatCommand, NeedsReason } from '../shared/types'
+import type { Chat, ChatCommand, ChatSubagent, NeedsReason } from '../shared/types'
 
 export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
-  bash?: { id: string; command: string; description?: string; background: boolean; output?: string } }
+  agentType?: string; report?: string
+  bash?: { id: string; command: string; description?: string; background: boolean; output?: string }
+  agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean } }
 export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; message?: string } | null
 
 /** Not a Claude Code hook: sent by resources/bin/open when a chat opens a web URL (api.md §3). */
@@ -28,6 +30,10 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
   const hook: Hook = { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), agentId: typeof p.agent_id === 'string' && p.agent_id.length <= 128 ? p.agent_id : undefined, url: s(p.url), transcriptPath: s(p.transcript_path) }
   if (p.tool_name === 'Bash') hook.bash = bashOf(p)
+  const at = s(p.agent_type)?.trim().slice(0, 100)
+  if (at) hook.agentType = at
+  if (event === 'SubagentStop') { const r = s(p.last_assistant_message)?.slice(0, REPORT_MAX); if (r?.trim()) hook.report = r }
+  if (p.tool_name === 'Agent' || p.tool_name === 'Task') hook.agentTool = agentToolOf(p) // 'Task' = older Claude Code
   return { chatId, hook }
 }
 
@@ -46,12 +52,26 @@ function bashOf(p: Record<string, unknown>): Hook['bash'] {
   return { id, command: i.command.slice(0, 500), description: d || undefined, background: i.run_in_background === true, output: out ? out.slice(-4096) : undefined }
 }
 
+/** Fields of a Pre/Post hook for the Agent tool (api.md §3 "Subagent tracking"); undefined = not trackable. */
+function agentToolOf(p: Record<string, unknown>): Hook['agentTool'] {
+  const id = p.tool_use_id, i = p.tool_input as Record<string, unknown> | null
+  if (typeof id !== 'string' || id.length > 128 || !i || typeof i !== 'object') return undefined
+  const r = p.tool_response as Record<string, unknown> | null | undefined
+  const agentId = r && typeof r === 'object' && typeof r.agentId === 'string' && r.agentId.length <= 128 ? r.agentId : undefined
+  const type = (typeof i.subagent_type === 'string' && i.subagent_type.trim().slice(0, 100)) || 'general-purpose' // Claude Code's default
+  const d = typeof i.description === 'string' ? i.description.trim().slice(0, 200) : ''
+  return { id, type, description: d || undefined, agentId, async: !!r && typeof r === 'object' && r.status === 'async_launched' }
+}
+
+export const REPORT_MAX = 16_384
 const MAX_DONE = 100, MAX_RUNNING = 32
-/** Mutates a chat's command log (oldest first). Returns true if it changed. Pre adds, Post/PostFailure close; Stop/StopFailure/UserPromptSubmit drop the running ones. */
+/** Mutates a chat's command log (oldest first). Returns true if it changed. Pre adds, Post/PostFailure close; Stop/StopFailure/UserPromptSubmit
+ *  drop the running ones except a subagent's (background subagents outlive the turn), SubagentStop drops that subagent's, Exit drops all. */
 export function applyTool(cmds: ChatCommand[], h: Hook, now: number): boolean {
   const ev = h.event
-  if (ev === 'Stop' || ev === 'StopFailure' || ev === 'UserPromptSubmit') {
-    const keep = cmds.filter((c) => c.endedAt !== undefined)
+  if (ev === 'Stop' || ev === 'StopFailure' || ev === 'UserPromptSubmit' || ev === 'Exit' || (ev === 'SubagentStop' && h.agentId)) {
+    const drop = (c: ChatCommand) => ev === 'Exit' || (ev === 'SubagentStop' ? c.agentId === h.agentId : !c.agentId)
+    const keep = cmds.filter((c) => c.endedAt !== undefined || !drop(c))
     if (keep.length === cmds.length) return false
     cmds.splice(0, cmds.length, ...keep)
     return true
@@ -61,7 +81,8 @@ export function applyTool(cmds: ChatCommand[], h: Hook, now: number): boolean {
   const at = cmds.findIndex((c) => c.id === b.id)
   if (ev === 'PreToolUse') {
     if (at >= 0 || cmds.filter((c) => c.endedAt === undefined).length >= MAX_RUNNING) return false
-    cmds.push({ id: b.id, command: b.command, ...(b.description && { description: b.description }), background: b.background, startedAt: now })
+    cmds.push({ id: b.id, command: b.command, ...(b.description && { description: b.description }), background: b.background, startedAt: now,
+      ...(h.agentId && { agentId: h.agentId, agent: h.agentType ?? 'subagent' }) })
     return true
   }
   if (ev !== 'PostToolUse' && ev !== 'PostToolUseFailure') return false
@@ -83,6 +104,66 @@ export function runningOf(cmds: ChatCommand[]): Chat['running'] {
     if (c.endedAt === undefined && !c.background) return { text: c.description || c.command, since: c.startedAt }
   }
   return undefined
+}
+
+// ---- Subagent tracking (api.md §3). In memory only.
+export interface SubState { list: ChatSubagent[]; pending: { tool: string; type: string; description?: string }[] }
+const MAX_SUBS_RUNNING = 256, MAX_SUBS_DONE = 50, MAX_PENDING = 32
+
+/** Mutates a chat's subagent state. Returns true if `list` changed. */
+export function applySubagent(st: SubState, h: Hook, now: number): boolean {
+  const ev = h.event, t = h.agentTool
+  if (ev === 'Stop' || ev === 'StopFailure') { st.pending.length = 0; return false }
+  if (t && ev === 'PreToolUse' && !h.agentId) { // only the chat's own Agent calls; a subagent's nested ones are not described
+    if (st.pending.length < MAX_PENDING && !st.pending.some((x) => x.tool === t.id)) st.pending.push({ tool: t.id, type: t.type, description: t.description })
+    return false
+  }
+  if (t && (ev === 'PostToolUse' || ev === 'PostToolUseFailure')) {
+    const i = st.pending.findIndex((x) => x.tool === t.id)
+    if (i >= 0) st.pending.splice(i, 1)
+    const a = t.agentId ? st.list.find((x) => x.id === t.agentId) : undefined
+    if (!a) return false
+    let changed = false
+    if (t.async && !a.background) { a.background = true; changed = true }
+    if (!a.description && t.description) { a.description = t.description; changed = true }
+    return changed
+  }
+  if (ev === 'SubagentStart' && h.agentId) {
+    const running = st.list.filter((x) => x.state === 'running').length
+    if (running >= MAX_SUBS_RUNNING || st.list.some((x) => x.id === h.agentId)) return false
+    const type = h.agentType ?? 'subagent'
+    // shortcut: the description is matched to its subagent FIFO by type (no shared id until the tool returns); parallel same-type launches may swap descriptions until PostToolUse fixes them
+    const i = st.pending.findIndex((x) => x.type === type)
+    const desc = i >= 0 ? st.pending.splice(i, 1)[0].description : undefined
+    st.list.push({ id: h.agentId, type, ...(desc && { description: desc }), background: false, state: 'running', startedAt: now })
+    return true
+  }
+  if (ev === 'SubagentStop' && h.agentId) {
+    const a = st.list.find((x) => x.id === h.agentId)
+    if (!a || a.state !== 'running') return false
+    a.state = 'done'
+    a.endedAt = now
+    if (h.report) a.report = h.report
+    const done = st.list.filter((x) => x.state !== 'running')
+    if (done.length > MAX_SUBS_DONE) st.list.splice(st.list.indexOf(done[0]), 1)
+    return true
+  }
+  return false
+}
+
+/** The chat process is gone: its running subagents will never stop on their own. */
+export function stopSubagents(st: SubState, now: number): boolean {
+  let changed = false
+  for (const a of st.list) if (a.state === 'running') { a.state = 'stopped'; a.endedAt = now; changed = true }
+  st.pending.length = 0
+  return changed
+}
+
+/** Board summary for Chat.subagents: how many run, and the latest-started one. */
+export function subagentsOf(list: ChatSubagent[]): Chat['subagents'] {
+  const run = list.filter((x) => x.state === 'running')
+  const last = run[run.length - 1]
+  return last ? { running: run.length, type: last.type, since: last.startedAt } : undefined
 }
 
 export function mapHook(h: Hook): Next {

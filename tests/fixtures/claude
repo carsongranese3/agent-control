@@ -43,6 +43,22 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
     fire('PreToolUse', base)
     setTimeout(() => fail ? fire('PostToolUseFailure', base) : fire('PostToolUse', { ...base, tool_response: { stdout: 'ran ' + command, stderr: '' } }), ms)
   }
+  // `:sub <type> <ms> <report...>` fakes one subagent run: PreToolUse Agent (description "stub <type> task"), SubagentStart, a Bash
+  // command inside it (agent_id set), then after <ms> its PostToolUse, SubagentStop with last_assistant_message = <report>, PostToolUse Agent.
+  // `:subbg <type>` launches a background one that never stops (PostToolUse Agent status async_launched right away).
+  else if (t.startsWith(':sub ') || t.startsWith(':subbg ')) {
+    const bg = t.startsWith(':subbg '); const [, type, ms, ...rep] = t.split(/\s+/)
+    const n = (global.subSeq = (global.subSeq || 0) + 1); const agent_id = 'ag-' + n
+    const tool = { tool_name: 'Agent', tool_use_id: 'sub-' + n, tool_input: { description: 'stub ' + type + ' task', subagent_type: type, prompt: 'p' } }
+    const inner = { agent_id, agent_type: type, tool_name: 'Bash', tool_use_id: 'subbash-' + n, tool_input: { command: 'npm test', description: 'run tests' } }
+    fire('PreToolUse', tool); fire('SubagentStart', { agent_id, agent_type: type }); fire('PreToolUse', inner)
+    if (bg) fire('PostToolUse', { ...tool, tool_response: { agentId: agent_id, status: 'async_launched' } })
+    else setTimeout(() => {
+      fire('PostToolUse', { ...inner, tool_response: { stdout: 'ok', stderr: '' } })
+      fire('SubagentStop', { agent_id, agent_type: type, last_assistant_message: rep.join(' ').replace(/\\n/g, '\n') })
+      fire('PostToolUse', { ...tool, tool_response: { agentId: agent_id, status: 'completed' } })
+    }, Number(ms))
+  }
   // `:mcp <tool> <json-args>` (api.md §4): POST tools/call to the server named in the --mcp-config file; prints MCP_RESULT <json>.
   // An image result prints a marker instead of its base64.
   else if (t.startsWith(':mcp ')) {

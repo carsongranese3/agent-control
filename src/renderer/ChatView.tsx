@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { Chat, ChatCommand } from '../shared/types'
 import { Terminal } from './Terminal'
 import { Chevron } from './GitPanel'
@@ -12,6 +13,7 @@ interface Props {
   onBack(): void
   onEnd(): void
   onOpenUrl(url: string): void
+  actions?: ReactNode   // shown just left of End chat (Run this repo)
 }
 
 // `esc: false` where Esc does something else first (the file preview closes on it).
@@ -35,6 +37,7 @@ function CommandRow({ c, now }: { c: ChatCommand; now: number }) {
       <button className="gchange cmd" aria-expanded={open} aria-label={c.command} title={c.command} onClick={() => setOpen(!open)}>
         <span className={`cmark ${running ? 'run' : c.ok ? 'ok' : 'bad'}`} aria-hidden="true">{running ? '⏵' : c.ok ? '✓' : '✗'}</span>
         <span className="cname">{c.description || c.command}</span>
+        {c.agent && <span className="pill tag">{c.agent}</span>}
         {c.description && <span className="gdir mono">{c.command}</span>}
         <span className="tstat">{dur}</span>
       </button>
@@ -65,13 +68,13 @@ function Commands({ chatId }: { chatId: string }) {
   )
 }
 
-export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl }: Props) {
+export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl, actions }: Props) {
   const exited = chat.status === 'exited'
   return (
     <div className="chatview">
       <div className="toprow">
         <BackButton label={backLabel} onClick={onBack} />
-        <button className="btn ghost" onClick={onEnd}>{exited ? 'Dismiss' : 'End chat'}</button>
+        <span className="pactions">{actions}<button className="btn ghost" onClick={onEnd}>{exited ? 'Dismiss' : 'End chat'}</button></span>
       </div>
       <div className={`card headcard ${exited || chat.status === 'needs_you' ? 'needs' : ''}`} style={{ viewTransitionName: vt ?? vtName('card', chat.id) }}>
         <h1 id="chat-h1" tabIndex={-1}>{chat.title}</h1>

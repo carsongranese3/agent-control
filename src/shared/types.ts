@@ -35,6 +35,7 @@ export interface Chat {
   statusSince: number          // when the current status/reason began
   startedAt: number
   exitCode?: number            // present only when status === 'exited'
+  subagents?: { running: number; type: string; since: number }   // running subagents: count, and the latest-started one's agent_type and start (epoch ms); absent when none
   running?: { text: string; since: number }   // latest-started in-flight non-background Bash command: text = description if non-empty, else command; since = epoch ms; absent when none
 }
 
@@ -48,6 +49,21 @@ export interface ChatCommand {
   endedAt?: number             // absent while running
   ok?: boolean                 // undefined while running; false after PostToolUseFailure
   output?: string              // max 4096 chars, the END kept; absent when none
+  agentId?: string             // present when a subagent ran it: its agent_id
+  agent?: string               // ...and its agent_type ('subagent' if the hook had none)
+}
+
+// A subagent a chat ran (docs/api.md §2 Chats, §3 Subagent tracking). In memory only.
+export interface ChatSubagent {
+  id: string                   // the hook's agent_id
+  type: string                 // agent_type, max 100 chars; 'subagent' if absent
+  description?: string         // the Agent tool's description, max 200 chars; absent when unknown
+  background: boolean          // launched with run_in_background (the tool returned status async_launched)
+  state: 'running' | 'done' | 'stopped'   // stopped = the chat exited while it ran
+  startedAt: number            // epoch ms (SubagentStart)
+  endedAt?: number             // absent while running
+  report?: string              // its final message (SubagentStop last_assistant_message), markdown, first 16,384 chars; absent when none
+  running?: { text: string; since: number }   // its latest-started in-flight Bash command, like Chat.running; absent when none
 }
 
 export interface AppState {
@@ -176,6 +192,9 @@ export interface AgentControlApi {
   onChatsChanged(cb: (chats: Chat[]) => void): Unsubscribe
   chatCommands(chatId: string): Promise<ChatCommand[]>                 // oldest to newest, running included; unknown chat: []
   onChatCommandsChanged(cb: (chatId: string) => void): Unsubscribe     // refetch chatCommands(chatId)
+  chatSubagents(chatId: string): Promise<ChatSubagent[]>               // oldest to newest, running included; unknown chat: []
+  onChatSubagentsChanged(cb: (chatId: string) => void): Unsubscribe    // refetch chatSubagents(chatId)
+  chatAgents(chatId: string): Promise<string[]>                        // agent names that chat can run (user + its repo's .claude/agents); unknown chat: []
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
   openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's login shell (reused while alive); its id works with the pty* calls
   onTerminalExited(cb: (id: string) => void): Unsubscribe

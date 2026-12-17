@@ -10,7 +10,7 @@ import { readProjectDocs } from './docs'
 import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
 import { createGit } from './git'
 import { createGitHub } from './github'
-import { confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
+import { agentNames, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { emulate, isDeviceId } from './devices'
@@ -100,6 +100,7 @@ const chats: ChatManager = new ChatManager({
     T.trayTitle = n > 0 ? String(n) : ''
   },
   onCommandsChanged: (chatId) => win?.webContents.send('chats:commandsChanged', chatId),
+  onSubagentsChanged: (chatId) => win?.webContents.send('chats:subagentsChanged', chatId),
   onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
   onNeedsYou(chat) {
     if (chat.status === 'exited') dropMcp(chat.id)
@@ -517,6 +518,13 @@ function registerIpc() {
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
   handle('chats:commands', [], (id) => (isUuid(id) ? chats.commands(id) : []))
+  handle('chats:subagents', [], (id) => (isUuid(id) ? chats.subagents(id) : []))
+  handle('chats:agents', [], (id) => { // the user's agents plus the chat's repo's own (.claude/agents)
+    const c = isUuid(id) ? chats.get(id) : undefined
+    if (!c) return []
+    const r = resolveIn(c.root, c.repo)
+    return agentNames([join(CLAUDE_DIR, 'agents'), ...(r.ok ? [join(r.path, '.claude', 'agents')] : [])])
+  })
   listen('chats:setViewed', (id) => { viewedChat = isUuid(id) ? id : null })
   handle('terminal:open', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo) => openTerminal(root, repo))
   handle('pty:scrollback', { data: '', end: 0 }, (id) => (isUuid(id) ? pty(id).scrollback(id) : { data: '', end: 0 }))

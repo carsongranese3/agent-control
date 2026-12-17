@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Chat, ChatCommand } from '../../src/shared/types'
-import { applyStatus, applyTool, runningOf, type Hook, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
+import { applyStatus, applySubagent, applyTool, runningOf, stopSubagents, subagentsOf, REPORT_MAX, type Hook, type SubState, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
 
 const ID = '123e4567-e89b-42d3-a456-426614174000'
 const chat = (o: Partial<Chat> = {}): Chat => ({ id: ID, root: 'default', repo: 'a', title: 't', status: 'working', statusSince: 1, startedAt: 1, ...o })
@@ -143,7 +143,7 @@ describe('ChatManager Stop with work in flight', () => {
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou: (c) => needs.push(c), onRemoved() {} }, async () => [])
     // bypass pty: register an entry directly
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: new Set(), seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, seq: 0, lastHook: 0 })
     m.hook('c', { event: 'SubagentStart', agentId: 'a' })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(10_000)
@@ -163,7 +163,7 @@ describe('ChatManager Stop with work in flight', () => {
     vi.useFakeTimers()
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou() {}, onRemoved() {} }, async () => [5])
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: new Set(), seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, seq: 0, lastHook: 0 })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(4_000)
     m.hook('c', { event: 'PreToolUse' })
@@ -209,5 +209,56 @@ describe('Bash command tracking', () => {
     for (let i = 0; i < 105; i++) { applyTool(c, h('PreToolUse', 'd' + i), i); applyTool(c, h('PostToolUse', 'd' + i), i) }
     expect(c.length).toBe(100); expect(c[0].id).toBe('d5')
     applyTool(c, h('PreToolUse', 'x'), 1); applyTool(c, { event: 'UserPromptSubmit' }, 2); expect(c.length).toBe(100)
+  })
+})
+
+describe('subagent tracking', () => {
+  const ID = '6f1c1d52-3a3b-4c4d-8e8f-9a0b1c2d3e4f'
+  const parse = (body: object) => parseWire(Buffer.from(`${ID}\n${JSON.stringify(body)}`))!.hook
+  it('parseWire reads agent_type, the report, and Agent tool fields', () => {
+    const stop = parse({ hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: ' qa-agent ', last_assistant_message: 'r'.repeat(REPORT_MAX + 5) })
+    expect([stop.agentId, stop.agentType, stop.report!.length]).toEqual(['a1', 'qa-agent', REPORT_MAX])
+    expect(parse({ hook_event_name: 'SubagentStop', agent_id: 'a1', last_assistant_message: '  ' }).report).toBeUndefined()
+    expect(parse({ hook_event_name: 'Stop', last_assistant_message: 'x' }).report).toBeUndefined()
+    const pre = parse({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 't1', tool_input: { description: 'Review', subagent_type: 'qa-agent', prompt: 'p' } })
+    expect(pre.agentTool).toEqual({ id: 't1', type: 'qa-agent', description: 'Review', agentId: undefined, async: false })
+    const post = parse({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_use_id: 't1', tool_input: {}, tool_response: { agentId: 'a1', status: 'async_launched' } })
+    expect(post.agentTool).toMatchObject({ type: 'general-purpose', agentId: 'a1', async: true })
+    expect(parse({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 5, tool_input: {} }).agentTool).toBeUndefined()
+  })
+  const tool = (event: string, id: string, extra: object = {}): Hook => ({ event, agentTool: { id, type: 'qa-agent', async: false, ...extra } })
+  it('applySubagent: describe, start, stop with report, summary', () => {
+    const st: SubState = { list: [], pending: [] }
+    expect(applySubagent(st, tool('PreToolUse', 't1', { description: 'Gate' }), 1)).toBe(false)
+    expect(applySubagent(st, { event: 'SubagentStart', agentId: 'a1', agentType: 'qa-agent' }, 2)).toBe(true)
+    expect(st.list[0]).toMatchObject({ id: 'a1', type: 'qa-agent', description: 'Gate', state: 'running', background: false, startedAt: 2 })
+    expect(st.pending).toEqual([])
+    applySubagent(st, { event: 'SubagentStart', agentId: 'a2' }, 3)
+    expect(subagentsOf(st.list)).toEqual({ running: 2, type: 'subagent', since: 3 })
+    expect(applySubagent(st, tool('PostToolUse', 't9', { agentId: 'a2', async: true, description: 'Late' }), 4)).toBe(true)
+    expect(st.list[1]).toMatchObject({ background: true, description: 'Late' })
+    expect(applySubagent(st, { event: 'SubagentStop', agentId: 'a1', report: 'GO' }, 5)).toBe(true)
+    expect(st.list[0]).toMatchObject({ state: 'done', endedAt: 5, report: 'GO' })
+    expect(applySubagent(st, { event: 'SubagentStop', agentId: 'a1' }, 6)).toBe(false) // twice
+    expect(applySubagent(st, { event: 'SubagentStop', agentId: 'zz' }, 6)).toBe(false) // unknown
+    expect(stopSubagents(st, 7)).toBe(true)
+    expect(st.list[1]).toMatchObject({ state: 'stopped', endedAt: 7 }); expect(subagentsOf(st.list)).toBeUndefined()
+  })
+  it('applySubagent: nested Agent calls are not described; Stop clears pending; caps', () => {
+    const st: SubState = { list: [], pending: [] }
+    applySubagent(st, { ...tool('PreToolUse', 't1'), agentId: 'inner' }, 1); expect(st.pending).toEqual([])
+    applySubagent(st, tool('PreToolUse', 't2'), 1); applySubagent(st, { event: 'Stop' }, 2); expect(st.pending).toEqual([])
+    for (let i = 0; i < 60; i++) { applySubagent(st, { event: 'SubagentStart', agentId: 'd' + i }, i); applySubagent(st, { event: 'SubagentStop', agentId: 'd' + i }, i) }
+    expect(st.list.length).toBe(50); expect(st.list[0].id).toBe('d10')
+  })
+  it('applyTool keeps a subagent\'s running command across Stop, drops it on its SubagentStop and on Exit', () => {
+    const c: ChatCommand[] = []
+    applyTool(c, { event: 'PreToolUse', agentId: 'a1', agentType: 'qa-agent', bash: { id: 's1', command: 'npm test', background: false } }, 1)
+    applyTool(c, { event: 'PreToolUse', bash: { id: 'm1', command: 'ls', background: false } }, 1)
+    expect(c[0]).toMatchObject({ agentId: 'a1', agent: 'qa-agent' })
+    applyTool(c, { event: 'Stop' }, 2); expect(c.map((x) => x.id)).toEqual(['s1'])
+    applyTool(c, { event: 'SubagentStop', agentId: 'a1' }, 3); expect(c).toEqual([])
+    applyTool(c, { event: 'PreToolUse', agentId: 'a2', bash: { id: 's2', command: 'x', background: false } }, 4)
+    applyTool(c, { event: 'Exit' }, 5); expect(c).toEqual([])
   })
 })

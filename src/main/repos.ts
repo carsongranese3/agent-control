@@ -183,6 +183,35 @@ export function listEntryItems(kind: unknown, folder: string): EntryItem[] {
   } catch { return [] }
 }
 
+// Claude Code's agent names: letters, digits, '-', '_', '.', ':' (plugin agents); also safe to type into the TUI.
+const AGENT_NAME = /^[A-Za-z0-9][\w.:-]{0,63}$/
+
+/** Subagent types a chat can run from these agents folders (api.md §2 Chats): .md files at the top or one folder down (symlinks
+ *  followed, dot and hidden names skipped) whose frontmatter has both `name` and `description`, as Claude Code requires. Sorted, deduped.
+ *  shortcut: plugin agents (`plugin:agent`) are not listed; add them from installed_plugins.json if wanted. */
+export function agentNames(folders: string[]): string[] {
+  const out = new Set<string>()
+  let seen = 0
+  const file = (p: string) => {
+    if (!p.endsWith('.md')) return
+    try { if (!statSync(p).isFile()) return } catch { return } // never open a FIFO
+    const f = parseFrontmatter(head(p))
+    if (f.name && f.description && AGENT_NAME.test(f.name)) out.add(f.name)
+  }
+  const ls = (d: string) => { try { return readdirSync(d).filter((n) => !n.startsWith('.') && !isHidden(n)).slice(0, MAX_CANDIDATES) } catch { return [] } }
+  // One budget for every entry looked at (stat + read), across all folders: a huge folder can't stall main.
+  const budget = () => ++seen <= MAX_CANDIDATES
+  for (const folder of folders) for (const n of ls(folder)) {
+    if (!budget()) break
+    const p = join(folder, n)
+    let dir = false
+    try { dir = statSync(p).isDirectory() } catch { continue }
+    if (!dir) { file(p); continue }
+    for (const m of ls(p)) { if (!budget()) break; file(join(p, m)) }
+  }
+  return [...out].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+}
+
 function pluginItems(folder: string): EntryItem[] {
   const j = JSON.parse(head(join(folder, 'installed_plugins.json')))
   const out: EntryItem[] = []

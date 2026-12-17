@@ -1,18 +1,19 @@
 import * as pty from 'node-pty'
-import type { Chat, ChatCommand } from '../shared/types'
-import { applyStatus, applyTool, mapHook, runningOf, RECHECK_MS, settleStep, type Hook } from './status'
+import type { Chat, ChatCommand, ChatSubagent } from '../shared/types'
+import { applyStatus, applySubagent, applyTool, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState } from './status'
 import { backgroundShells } from './procs'
 
 // shortcut: scrollback capped by characters, not lines (trimmed from the front); switch to a line ring if memory matters
 const MAX_SCROLLBACK = 2_000_000
 
 interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; exited: boolean
-  cmds: ChatCommand[]; subs: Set<string>; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number }
+  cmds: ChatCommand[]; subs: SubState; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number }
 /** Background shell pids under a chat's claude pid, minus the baseline. Injectable for tests. */
 export type Probe = (pid: number, baseline: ReadonlySet<number>) => Promise<number[]>
 interface Handlers {
   onChange(): void
   onCommandsChanged?(chatId: string): void
+  onSubagentsChanged?(chatId: string): void
   onData(chatId: string, data: string, end: number): void
   onNeedsYou(chat: Chat): void  // a transition into the Needs you lane (hook or non-zero exit)
   onRemoved(chatId: string): void
@@ -25,13 +26,21 @@ export class ChatManager {
 
   list(): Chat[] { return [...this.entries.values()].map((e) => ({ ...e.chat })) } // insertion order = startedAt order
   commands(id: string): ChatCommand[] { return (this.entries.get(id)?.cmds ?? []).map((c) => ({ ...c })) }
+  subagents(id: string): ChatSubagent[] {
+    const e = this.entries.get(id)
+    if (!e) return []
+    return e.subs.list.map((a) => {
+      const r = a.state === 'running' ? runningOf(e.cmds.filter((c) => c.agentId === a.id)) : undefined
+      return { ...a, ...(r && { running: r }) }
+    })
+  }
   get(id: string): Chat | undefined { return this.entries.get(id)?.chat }
   openCount(): number { return this.entries.size }
   pids(): Record<string, number> { return Object.fromEntries([...this.entries].map(([id, e]) => [id, e.proc.pid])) }
 
   start(o: StartOpts): Chat {
     const proc = pty.spawn(o.file, o.args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: o.cwd, env: o.env })
-    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, exited: false, cmds: [], subs: new Set(), seq: 0, lastHook: 0 }
+    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, seq: 0, lastHook: 0 }
     this.entries.set(o.chat.id, e)
     proc.onData((d) => {
       e.buf += d
@@ -43,7 +52,8 @@ export class ChatManager {
     proc.onExit(({ exitCode }) => {
       e.exited = true
       this.cancel(e) // no more settle polling for a dead chat
-      this.tools(e, { event: 'Stop' }) // running commands never close
+      this.tools(e, { event: 'Exit' }) // running commands never close (not a hook: main's own event)
+      if (stopSubagents(e.subs, Date.now())) this.subsChanged(e)
       if (this.entries.get(o.chat.id) !== e) return // ended by the user
       if (exitCode === 0) return this.remove(o.chat.id)
       e.chat.status = 'exited'
@@ -63,8 +73,7 @@ export class ChatManager {
     if (!e) return false
     e.lastHook = Date.now()
     const ev = hook.event
-    if (ev === 'SubagentStart' && hook.agentId && e.subs.size < 256) e.subs.add(hook.agentId)
-    if (ev === 'SubagentStop' && hook.agentId) e.subs.delete(hook.agentId)
+    if (applySubagent(e.subs, hook, Date.now())) this.subsChanged(e)
     this.tools(e, hook)
     if (ev === 'Stop' || ev === 'StopFailure') {
       this.cancel(e)
@@ -84,9 +93,20 @@ export class ChatManager {
   private tools(e: Entry, hook: Hook) {
     if (!applyTool(e.cmds, hook, Date.now())) return
     this.h.onCommandsChanged?.(e.chat.id)
+    if (hook.bash && e.subs.list.some((a) => a.id === hook.agentId && a.state === 'running')) this.h.onSubagentsChanged?.(e.chat.id) // its row shows its running command
     const r = runningOf(e.cmds)
     if (r?.text === e.chat.running?.text && r?.since === e.chat.running?.since) return
     if (r) e.chat.running = r; else delete e.chat.running
+    if (!e.exited) this.h.onChange()
+  }
+
+  /** Subagent list changed; chats:changed only if the board summary did (the exit path's own onChange follows). */
+  private subsChanged(e: Entry) {
+    this.h.onSubagentsChanged?.(e.chat.id)
+    const s = subagentsOf(e.subs.list)
+    const o = e.chat.subagents
+    if (s?.running === o?.running && s?.type === o?.type && s?.since === o?.since) return
+    if (s) e.chat.subagents = s; else delete e.chat.subagents
     if (!e.exited) this.h.onChange()
   }
 
@@ -106,7 +126,7 @@ export class ChatManager {
   /** After a Stop: Finished once nothing is in flight (and, if we had to wait, nothing has happened for the settle delay). */
   private async settle(e: Entry) {
     const seq = e.seq
-    const busy = e.subs.size > 0 || (await this.probe(e.proc.pid, e.baseline ?? new Set())).length > 0
+    const busy = e.subs.list.some((a) => a.state === 'running') || (await this.probe(e.proc.pid, e.baseline ?? new Set())).length > 0
     if (seq !== e.seq || e.exited || this.entries.get(e.chat.id) !== e) return
     const now = Date.now()
     if (busy) e.waitStart ??= now

@@ -54,18 +54,17 @@ test('Run this repo types the brief\'s Run dev command into the project Terminal
   h = await launchWith()
   const p = h.page
   writeFileSync(join(h.reposRoot, 'alpha', 'CLAUDE.md'), '# alpha\n\n## Commands\n- Run dev: `echo ran-$((6*7))`\n')
-  const sessions = p.getByRole('complementary', { name: 'Sessions' })
-
   // a repo with nothing to run: disabled, with a hint
   await tab(h, 'Projects')
   await p.getByRole('button', { name: 'Open gamma', exact: true }).click()
-  await expect(sessions.getByRole('button', { name: 'Run gamma' })).toBeDisabled()
-  await expect(sessions.getByText("Couldn't tell how to run this repo.")).toBeVisible()
+  const run = (r: string) => p.locator('.centre').getByRole('button', { name: `Run ${r}` }) // top row, where End chat sits in a chat
+  await expect(run('gamma')).toBeDisabled()
+  await expect(run('gamma')).toHaveAttribute('title', "Couldn't tell how to run this repo.")
 
   await tab(h, 'Projects')
   await p.getByRole('button', { name: 'Open alpha', exact: true }).click()
-  await expect(sessions.getByText('echo ran-$((6*7))')).toBeVisible()
-  await sessions.getByRole('button', { name: 'Run alpha' }).click()
+  await expect(run('alpha')).toHaveAttribute('title', 'echo ran-$((6*7))')
+  await run('alpha').click()
   await expect(p.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true')
   await expect(p.getByRole('group', { name: 'Terminal in alpha' }).locator('.xterm-rows')).toContainText('ran-42')
 })

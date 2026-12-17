@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Chat, Project, Root } from '../shared/types'
 import { BackButton, ChatView } from './ChatView'
+import { SubagentPane, SubagentReport, useSubagents } from './Subagents'
 import { Terminal } from './Terminal'
 import type { OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
@@ -37,7 +38,8 @@ interface Props {
   onNewChat(root: string, repo: string, name?: string): Promise<boolean>
 }
 
-function Sessions({ root, repo, chat, chats, blockedReason, run, onOpenChat, onNewChat, onNew, onRun }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'onOpenChat' | 'onNewChat'> & { blockedReason: string | null; run: string | null | undefined; onNew(): void; onRun(): void }) {
+function Sessions({ root, repo, chat, chats, blockedReason, subs, report, onOpenChat, onNewChat, onNew, onOpenReport, onSubStarted }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'onOpenChat' | 'onNewChat'> & {
+  blockedReason: string | null; subs: ReturnType<typeof useSubagents>; report: string | null; onNew(): void; onOpenReport(id: string): void; onSubStarted(): void }) {
   const now = useNow()
   const [text, setText] = useState('')
   const mine = chats.filter((c) => sameProject(c, root, repo))
@@ -51,6 +53,7 @@ function Sessions({ root, repo, chat, chats, blockedReason, run, onOpenChat, onN
 
   return (
     <aside aria-label="Sessions" className="pane sessions">
+      <section className="shalf" aria-label={`Sessions in ${repo}`}>
       <h2>Sessions in {repo}</h2>
       {mine.length === 0 ? <p className="muted small">No chats running.</p> : (
         <div className="slist">
@@ -75,11 +78,8 @@ function Sessions({ root, repo, chat, chats, blockedReason, run, onOpenChat, onN
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} />
         <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason} title={blockedReason ?? undefined}>New chat</button>
       </form>
-      <div className="runrepo">
-        <button className="btn ghost" aria-label={`Run ${repo}`} disabled={!run} onClick={onRun}>Run this repo</button>
-        {run ? <code className="mono muted small" title={run}>{run}</code>
-          : run === null && <span className="muted small">Couldn't tell how to run this repo.</span>}
-      </div>
+      </section>
+      <SubagentPane chat={chat} list={subs} now={now} selected={report} blockedReason={blockedReason} onOpen={onOpenReport} onStarted={onSubStarted} />
     </aside>
   )
 }
@@ -105,12 +105,12 @@ export function Workspace(p: Props) {
   const [filesOpen, setFilesOpen] = useState(false)
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
-  const openFile = (f: string) => go(() => setPreview(f), null)
+  const openFile = (f: string) => go(() => { setReport(null); setPreview(f) }, null)
   const [run, setRun] = useState<string | null | undefined>(undefined) // undefined = loading, null = no start command found
   const [pendingRun, setPendingRun] = useState<string | null>(null)
   const runRepo = () => {
     if (!run) return
-    setPreview(null); setTab('terminal')
+    setPreview(null); setReport(null); setTab('terminal')
     if (term === 'exited' || (term && 'error' in term)) setTerm(null) // start a fresh shell
     setPendingRun(run)
   }
@@ -120,7 +120,16 @@ export function Workspace(p: Props) {
     if (termId) { api.ptyWrite(termId, pendingRun + '\r'); setPendingRun(null) }
     else if (term && typeof term === 'object' && 'error' in term) setPendingRun(null) // the shell failed: don't run it later by surprise
   }, [termId, term, pendingRun])
-  const openInBrowser = (url: string) => { setPreview(null); setTab('browser'); p.onBrowserOpen(url) }
+  const openInBrowser = (url: string) => { setPreview(null); setReport(null); setTab('browser'); p.onBrowserOpen(url) }
+  const runBtn = (
+    <button className="btn ghost" aria-label={`Run ${repo}`} disabled={!p.project || !run} onClick={runRepo}
+      title={run || (run === null || !p.project ? "Couldn't tell how to run this repo." : undefined)}>Run this repo</button>
+  )
+  // A subagent's status or report in the centre (opened from the Sessions pane); dropped when the chat changes.
+  const subs = useSubagents(chat?.id)
+  const [report, setReport] = useState<string | null>(null)
+  const [reportOf, setReportOf] = useState(chat?.id)
+  if (reportOf !== chat?.id) { setReportOf(chat?.id); setReport(null) }
   useEffect(() => { if (p.browserUrl) openInBrowser(p.browserUrl.url) }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (p.revealBrowser) { setPreview(null); setTab('browser'); p.onRevealed() } }, [p.revealBrowser]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -140,8 +149,8 @@ export function Workspace(p: Props) {
     go(() => setPreview(null), was ? 'ti:' + was : null)
   }
   useEffect(() => {
-    if (!preview) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target as Element).closest?.('.xterm')) closePreview() }
+    if (!preview && !report) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target as Element).closest?.('.xterm')) { if (preview) closePreview(); else setReport(null) } }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
@@ -166,25 +175,27 @@ export function Workspace(p: Props) {
         <div role="tablist" aria-label="Centre view" className="ctabs">
           {TABS.filter(([id]) => id !== 'chats' || chat || mine.length > 0).map(([id, label]) => (
             <button key={id} role="tab" aria-selected={tab === id} className="ctab"
-              onClick={() => { setPreview(null); if (id === 'chats' && !chat) p.onOpenChat(mine[mine.length - 1].id); else setTab(id) }}>{label}</button>
+              onClick={() => { setPreview(null); setReport(null); if (id === 'chats' && !chat) p.onOpenChat(mine[mine.length - 1].id); else setTab(id) }}>{label}</button>
           ))}
         </div>
+        {report && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={() => setReport(null)}
+          onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />}
         {preview && <Preview root={root} repo={repo} path={preview} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
-        <div ref={p.browserSlot} hidden={tab !== 'browser' || !!preview} className="centre-body" />
-        <div hidden={tab !== 'terminal' || !!preview} className="centre-body">
+        <div ref={p.browserSlot} hidden={tab !== 'browser' || !!preview || !!report} className="centre-body" />
+        <div hidden={tab !== 'terminal' || !!preview || !!report} className="centre-body">
           {termId ? <Terminal key={termId} chatId={termId} readOnly={false} autoFocus label={`Terminal in ${repo}`} onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
             : term === 'exited' ? <p className="muted note">The shell exited. <button className="btn ghost" onClick={() => setTerm(null)}>New terminal</button></p>
             : term && typeof term === 'object' && 'error' in term ? <p className="muted note">{term.error}</p> : null}
         </div>
-        <div hidden={tab !== 'chats' || !!preview} className="centre-body">
+        <div hidden={tab !== 'chats' || !!preview || !!report} className="centre-body">
           {chat && (
-            <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd}
+            <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} actions={runBtn}
               onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
           )}
         </div>
-        <div hidden={tab !== 'project' || !!preview} className="centre-body">
+        <div hidden={tab !== 'project' || !!preview || !!report} className="centre-body">
           <div className="chatview">
-            <div className="toprow"><BackButton label={p.backLabel} onClick={p.onBack} /></div>
+            <div className="toprow"><BackButton label={p.backLabel} onClick={p.onBack} /><span className="pactions">{runBtn}</span></div>
             <div className="card headcard" style={{ viewTransitionName: chat ? undefined : p.vt ?? vtName('proj', `${root}-${repo}`) }}>
               <h1 id="project-h1" tabIndex={-1}>{repo}</h1>
               <span className="pills"><span className="pill">{p.rootInfo?.display ?? 'root removed'}</span></span>
@@ -196,8 +207,8 @@ export function Workspace(p: Props) {
       </div>
 
       <Sessions root={root} repo={repo} chat={chat} chats={p.chats} blockedReason={blockedReason}
-        run={p.project ? run : null} onRun={runRepo}
-        onOpenChat={p.onOpenChat} onNewChat={p.onNewChat} onNew={() => setPreview(null)} />
+        subs={subs} report={report} onOpenReport={(id) => { setPreview(null); setReport(id) }} onSubStarted={() => { setPreview(null); setReport(null); setTab('chats') }}
+        onOpenChat={p.onOpenChat} onNewChat={p.onNewChat} onNew={() => { setPreview(null); setReport(null) }} />
     </div>
   )
 }

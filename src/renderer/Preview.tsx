@@ -27,12 +27,13 @@ function highlightLang(ext: string, text: string): string | null {
   try { return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value } catch { return null }
 }
 
-interface MdProps { root: string; repo: string; path: string; text: string; onOpenUrl(url: string): void; onOpenFile(path: string): void }
+interface MdProps { root: string; repo: string; path: string; text: string; onOpenUrl(url: string): void; onOpenFile(path: string): void; images?: boolean }
 
 // GitHub-style markdown: GFM plus raw HTML, sanitized with rehype-sanitize's default schema (GitHub's own allow-list:
 // no scripts, styles, iframes or event handlers; only http(s)/mailto links). http(s) links open in the Browser tab,
 // repo links in the preview; repo images load through readFile (confined in main), remote ones directly.
-export function GhMarkdown({ root, repo, path, text, onOpenUrl, onOpenFile }: MdProps) {
+// images=false (subagent reports: model output that may echo web pages): images show only their alt text, so nothing loads without a click.
+export function GhMarkdown({ root, repo, path, text, onOpenUrl, onOpenFile, images = true }: MdProps) {
   const dir = path.split('/').slice(0, -1).join('/')
   const components = useMemo<Components>(() => ({
     a: ({ href, children }) => (
@@ -43,13 +44,13 @@ export function GhMarkdown({ root, repo, path, text, onOpenUrl, onOpenFile }: Md
         else { const f = repoPath(dir, href); if (f) onOpenFile(f) }
       }}>{children}</a>
     ),
-    img: ({ node: _node, src, ...rest }) => <RepoImg root={root} repo={repo} dir={dir} src={typeof src === 'string' ? src : ''} {...rest} />, // rest keeps alt/width/height/align
+    img: ({ node: _node, src, ...rest }) => !images ? <>{rest.alt}</> : <RepoImg root={root} repo={repo} dir={dir} src={typeof src === 'string' ? src : ''} {...rest} />, // rest keeps alt/width/height/align
     code: ({ className, children }) => {
       const lang = /language-([\w+-]+)/.exec(className ?? '')?.[1]
       const html = lang ? highlightLang(lang.toLowerCase(), String(children).replace(/\n$/, '')) : null
       return html === null ? <code className={className}>{children}</code> : <code className={className} dangerouslySetInnerHTML={{ __html: html }} />
     }
-  }), [root, repo, dir, onOpenUrl, onOpenFile])
+  }), [root, repo, dir, onOpenUrl, onOpenFile, images])
   const { meta, body } = useMemo(() => splitFrontmatter(text), [text])
   return (
     <div className="md">
