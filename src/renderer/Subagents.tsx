@@ -32,6 +32,8 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
   const [agents, setAgents] = useState<string[]>(BUILT_IN)
   const [agent, setAgent] = useState(BUILT_IN[0])
   const [task, setTask] = useState('')
+  const [manual, setManual] = useState(false) // Settings: New subagent box
+  useEffect(() => { api.getNewSubagent().then(setManual).catch(() => {}) }, [])
   useEffect(() => { // only agents this chat can run: the user's ~/.claude/agents and its repo's .claude/agents
     setAgents(BUILT_IN)
     if (!chat?.id) return
@@ -73,7 +75,7 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
             ))}
           </div>
         )}
-      <form onSubmit={submit} className="newchat">
+      {manual && <form onSubmit={submit} className="newchat">
         <label className="sr" htmlFor="ws-agent">Agent</label>
         <select id="ws-agent" className="field" value={agent} disabled={!!off} title={off ?? undefined} onChange={(e) => setAgent(e.target.value)}>
           {agents.map((n) => <option key={n} value={n}>{n}</option>)}
@@ -84,7 +86,7 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} />
         <button className="btn ghost solid" type="submit" aria-label={chat ? `New subagent in ${chat.title}` : 'New subagent'}
           disabled={!!off || !task.trim()} title={off ?? undefined}>New subagent</button>
-      </form>
+      </form>}
     </section>
   )
 }

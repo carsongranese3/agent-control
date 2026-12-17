@@ -54,15 +54,15 @@ export function loadRoots(file: string): Stored[] {
   }
 }
 
-/** The Settings flags in roots.json: `"chrome": true` = Chats use Chrome, `"showBrowser": true` = Show browsers Claude opens. Anything but `true` is off. */
-export type Flags = { chrome: boolean; showBrowser: boolean }
+/** The Settings flags in roots.json: `"chrome": true` = Chats use Chrome, `"showBrowser": true` = Show browsers Claude opens, `"noNewSubagent": true` = New subagent box off. Anything but `true` is off. */
+export type Flags = { chrome: boolean; showBrowser: boolean; noNewSubagent: boolean }
 export function loadFlags(file: string): Flags {
-  try { const j = JSON.parse(readFileSync(file, 'utf8')); return { chrome: j?.chrome === true, showBrowser: j?.showBrowser === true } } catch { return { chrome: false, showBrowser: false } }
+  try { const j = JSON.parse(readFileSync(file, 'utf8')); return { chrome: j?.chrome === true, showBrowser: j?.showBrowser === true, noNewSubagent: j?.noNewSubagent === true } } catch { return { chrome: false, showBrowser: false, noNewSubagent: false } }
 }
 
 function saveRoots(file: string, roots: Stored[], entries: Entries, f: Flags) {
   const tmp = join(dirname(file), `.roots.${process.pid}.tmp`)
-  writeFileSync(tmp, JSON.stringify({ roots, entries, ...(f.chrome ? { chrome: true } : {}), ...(f.showBrowser ? { showBrowser: true } : {}) }, null, 2), { mode: 0o600 })
+  writeFileSync(tmp, JSON.stringify({ roots, entries, ...(f.chrome ? { chrome: true } : {}), ...(f.showBrowser ? { showBrowser: true } : {}), ...(f.noNewSubagent ? { noNewSubagent: true } : {}) }, null, 2), { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, file)
 }
@@ -75,6 +75,7 @@ export class RootStore {
 
   get chrome() { return this.flags.chrome }
   get showBrowser() { return this.flags.showBrowser }
+  get noNewSubagent() { return this.flags.noNewSubagent }
   /** Throws if roots.json can't be written (nothing applied). */
   setFlag(k: keyof Flags, on: boolean) { const f = { ...this.flags, [k]: on }; saveRoots(this.file, this.extras, this.entries, f); this.flags = f }
 

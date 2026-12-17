@@ -71,3 +71,22 @@ test('board line while a subagent runs; Sessions pane lists them, the centre sho
   await expect(pane.getByRole('button', { name: 'New subagent in subs' })).toBeDisabled()
   await expect.poll(summary).toBeUndefined()
 })
+
+test('Settings New subagent box off hides the New subagent form; the subagent list stays', async () => {
+  h = await launchWith({})
+  const c = await api.startWorking(h, 'alpha', 'subs')
+  await api.write(h, c.id, ':sub qa-agent 3000 done\n')
+  await h.page.getByRole('button', { name: 'Settings' }).click()
+  const sw = h.page.getByRole('switch', { name: 'New subagent box' })
+  await expect(sw).toBeChecked()
+  await sw.click()
+  await expect(sw).not.toBeChecked()
+  expect(await h.page.evaluate(() => window.agentControl.getNewSubagent())).toBe(false)
+  expect(await h.page.evaluate(() => (window.agentControl.setNewSubagent as any)('yes'))).toBe(false) // non-boolean ignored
+  await h.page.getByRole('button', { name: 'Chats', exact: true }).click()
+  await card(h, 'subs').getByRole('button', { name: /subs/ }).first().click()
+  const pane = h.page.getByRole('region', { name: 'Subagents' })
+  await expect(pane.getByRole('button', { name: /^qa-agent: / })).toBeVisible()
+  await expect(pane.getByRole('textbox', { name: 'Subagent task' })).toHaveCount(0)
+  await expect(pane.getByRole('button', { name: /^New subagent/ })).toHaveCount(0)
+})

@@ -227,6 +227,8 @@ export interface AgentControlApi {
   setChrome(value: boolean): Promise<boolean>      // resolves to the saved value (unchanged if the save failed)
   getShowBrowser(): Promise<boolean>               // Settings: Show browsers Claude opens (roots.json `showBrowser`)
   setShowBrowser(value: boolean): Promise<boolean> // resolves to the saved value (unchanged if the save failed)
+  getNewSubagent(): Promise<boolean>               // Settings: New subagent box (on unless roots.json `noNewSubagent`)
+  setNewSubagent(value: boolean): Promise<boolean> // resolves to the saved value (unchanged if the save failed)
   listGitHubRepos(): Promise<GitHubList>                               // never rejects
   cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
   onBrowserOpen(cb: (m: { chatId: string; url: string; show: boolean }) => void): Unsubscribe  // a chat ran `open <http(s) url>`

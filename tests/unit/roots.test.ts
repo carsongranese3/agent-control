@@ -131,3 +131,18 @@ describe('Show browsers Claude opens', () => {
     expect(loadFlags(file).showBrowser).toBe(false)
   })
 })
+
+describe('New subagent box', () => {
+  it('defaults on; off is saved as noNewSubagent: true, only true counts', () => {
+    const dir = tmp(), def = tmp(), file = join(dir, 'roots.json')
+    const s = new RootStore(file, def)
+    expect(s.noNewSubagent).toBe(false)
+    s.setFlag('noNewSubagent', true)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ noNewSubagent: true })
+    expect(new RootStore(file, def).noNewSubagent).toBe(true)
+    s.setFlag('noNewSubagent', false)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).not.toHaveProperty('noNewSubagent')
+    writeFileSync(file, '{"noNewSubagent":"yes"}')
+    expect(loadFlags(file).noNewSubagent).toBe(false)
+  })
+})

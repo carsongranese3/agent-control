@@ -598,6 +598,11 @@ function registerIpc() {
     if (typeof v === 'boolean') try { store.setFlag('showBrowser', v) } catch (e) { console.error('[roots] could not save Show browsers:', (e as Error).message) }
     return store.showBrowser
   })
+  handle('app:getNewSubagent', true, () => !store.noNewSubagent)
+  handle('app:setNewSubagent', true, (v) => {
+    if (typeof v === 'boolean') try { store.setFlag('noNewSubagent', !v) } catch (e) { console.error('[roots] could not save New subagent box:', (e as Error).message) }
+    return !store.noNewSubagent
+  })
 }
 
 app.whenReady().then(async () => {
