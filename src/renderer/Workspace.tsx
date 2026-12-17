@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { Chat, Project, Root } from '../shared/types'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Chat, Project, Result, Root, TerminalInfo } from '../shared/types'
 import { BackButton, ChatView } from './ChatView'
 import { SubagentPane, SubagentReport, useSubagents } from './Subagents'
-import { Terminal } from './Terminal'
+import { Terminal, type TermHandle } from './Terminal'
 import type { OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
 import { Chevron, GitPanel, useGit } from './GitPanel'
@@ -88,38 +88,62 @@ export function Workspace(p: Props) {
   const { root, repo, chat } = p
   const [readme, setReadme] = useState<{ path: string; text: string } | null | undefined>(undefined) // undefined = loading, null = none
   const [preview, setPreview] = useState<string | null>(p.initialPreview ?? null)
+  const [previewLine, setPreviewLine] = useState<number | undefined>(undefined)
   const [tab, setTab] = useState<CentreTab>(chat ? 'chats' : 'project')
   // Opening a chat shows the Chats tab; leaving it (Back, ended) falls back to Project. Set during render so focus lands right.
   const [shown, setShown] = useState(chat?.id)
   if (shown !== chat?.id) { setShown(chat?.id); setTab((t) => (chat ? 'chats' : t === 'chats' ? 'project' : t)) }
   const mine = p.chats.filter((c) => sameProject(c, root, repo))
-  const [term, setTerm] = useState<{ id: string } | { error: string } | 'exited' | null>(null)
+  const project = useMemo(() => ({ root, repo }), [root, repo])
+  // Project terminals (api.md §2 Terminal): several shells, split into side-by-side groups. null = not loaded yet.
+  const [terms, setTerms] = useState<TerminalInfo[] | null>(null)
+  const [active, setActive] = useState<string | null>(null)
+  const [termErr, setTermErr] = useState<string | null>(null)
+  const [hasOutput, setHasOutput] = useState<Record<string, boolean>>({})
+  const handles = useRef(new Map<string, TermHandle>())
+  const loadTerms = (pick?: string) => api.listTerminals(root, repo).then((l) => {
+    setTerms(l)
+    setActive((a) => pick ?? (l.some((t) => t.id === a) ? a : l[0]?.id ?? null))
+    return l
+  })
+  const startShell = async (how: () => Promise<Result<{ id: string }>>) => {
+    const r = await how().catch(() => null)
+    if (!r || !r.ok) { setTermErr(r ? r.error.message : "Couldn't start a shell."); return null }
+    setTermErr(null)
+    await loadTerms(r.value.id)
+    return r.value.id
+  }
   useEffect(() => {
-    if (tab !== 'terminal' || term) return
-    let live = true
-    api.openTerminal(root, repo).then((r) => live && setTerm(r.ok ? r.value : { error: r.error.message }), () => live && setTerm({ error: "Couldn't start a shell." }))
-    return () => { live = false }
-  }, [tab, term, root, repo])
-  const termId = term && typeof term === 'object' && 'id' in term ? term.id : null
-  useEffect(() => api.onTerminalExited((id) => { if (id === termId) setTerm('exited') }), [termId])
+    if (tab !== 'terminal' || terms) return
+    startShell(() => api.openTerminal(root, repo)) // the first shell, or the live ones again after a remount
+  }, [tab, terms, root, repo]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => api.onTerminalExited(() => { setTermErr(null); loadTerms() }), [root, repo]) // eslint-disable-line react-hooks/exhaustive-deps
+  const activeTerm = terms?.find((t) => t.id === active)
+  const paneTerms = activeTerm ? terms!.filter((t) => t.group === activeTerm.group) : []
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const focusRow = (id: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(`.termname[data-id="${id}"]`)?.focus())
+  const rename = (id: string, title: string, refocus = false) => {
+    setRenaming(null)
+    if (title.trim()) { api.renameTerminal(id, title); loadTerms() }
+    if (refocus) focusRow(id) // Enter / Esc: back to that row, not <body>
+  }
+  const [copyNote, setCopyNote] = useState('')
+  const copyLast = async () => {
+    const ok = active ? await handles.current.get(active)?.copyLastOutput().catch(() => false) : false
+    setCopyNote(ok ? 'Copied' : 'Nothing to copy')
+    setTimeout(() => setCopyNote(''), 1500)
+  }
   const [filesOpen, setFilesOpen] = useState(false)
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
-  const openFile = (f: string) => go(() => { setReport(null); setPreview(f) }, null)
+  const openFile = (f: string, line?: number) => go(() => { setReport(null); setPreview(f); setPreviewLine(line) }, null)
   const [run, setRun] = useState<string | null | undefined>(undefined) // undefined = loading, null = no start command found
-  const [pendingRun, setPendingRun] = useState<string | null>(null)
-  const runRepo = () => {
+  const runRepo = async () => {
     if (!run) return
     setPreview(null); setReport(null); setTab('terminal')
-    if (term === 'exited' || (term && 'error' in term)) setTerm(null) // start a fresh shell
-    setPendingRun(run)
+    const id = await startShell(() => api.openTerminal(root, repo)) // the first shell; a fresh one if none is alive
+    if (id) api.ptyWrite(id, run + '\r') // the pty buffers it until the shell reads
   }
-  // Typed once the project shell exists; the pty buffers it until the shell reads.
-  useEffect(() => {
-    if (!pendingRun) return
-    if (termId) { api.ptyWrite(termId, pendingRun + '\r'); setPendingRun(null) }
-    else if (term && typeof term === 'object' && 'error' in term) setPendingRun(null) // the shell failed: don't run it later by surprise
-  }, [termId, term, pendingRun])
   const openInBrowser = (url: string) => { setPreview(null); setReport(null); setTab('browser'); p.onBrowserOpen(url) }
   const runBtn = (
     <button className="btn ghost" aria-label={`Run ${repo}`} disabled={!p.project || !run} onClick={runRepo}
@@ -180,16 +204,66 @@ export function Workspace(p: Props) {
         </div>
         {report && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={() => setReport(null)}
           onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />}
-        {preview && <Preview root={root} repo={repo} path={preview} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
+        {preview && <Preview root={root} repo={repo} path={preview} line={previewLine} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
         <div ref={p.browserSlot} hidden={tab !== 'browser' || !!preview || !!report} className="centre-body" />
         <div hidden={tab !== 'terminal' || !!preview || !!report} className="centre-body">
-          {termId ? <Terminal key={termId} chatId={termId} readOnly={false} autoFocus label={`Terminal in ${repo}`} onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
-            : term === 'exited' ? <p className="muted note">The shell exited. <button className="btn ghost" onClick={() => setTerm(null)}>New terminal</button></p>
-            : term && typeof term === 'object' && 'error' in term ? <p className="muted note">{term.error}</p> : null}
+          {terms && terms.length > 0 ? (
+            <div className="tview">
+              <div className="ttools" role="toolbar" aria-label="Terminal actions">
+                <button className="btn ghost" onClick={() => startShell(() => api.newTerminal(root, repo))}>New terminal</button>
+                <button className="btn ghost" disabled={!active} onClick={() => startShell(() => api.newTerminal(root, repo, active ?? undefined))}>Split terminal</button>
+                <button className="btn ghost" disabled={!active} title="⌘F" onClick={() => active && handles.current.get(active)?.find()}>Find</button>
+                <button className="btn ghost" disabled={!active || !hasOutput[active]} onClick={copyLast}>Copy last command output</button>
+                <button className="btn ghost" disabled={!active} onClick={() => active && api.killTerminal(active)}>Kill terminal</button>
+                <span className="muted small" role="status">{copyNote || termErr}</span>
+              </div>
+              <div className="tbody">
+                <div className="tpanes">
+                  {paneTerms.map((t) => (
+                    <div key={t.id} className="tpane" data-active={t.id === active || undefined} onFocusCapture={() => setActive(t.id)}>
+                      <Terminal chatId={t.id} readOnly={false} autoFocus={t.id === active} label={`${t.title}: Terminal in ${repo}`} project={project}
+                        onOpenFile={openFile} onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }}
+                        onHandle={(h) => { if (h) handles.current.set(t.id, h); else handles.current.delete(t.id) }}
+                        onCommands={(n) => setHasOutput((m) => (m[t.id] === n > 0 ? m : { ...m, [t.id]: n > 0 }))} />
+                    </div>
+                  ))}
+                </div>
+                {terms.length > 1 && (
+                  <ul className="tlist" aria-label="Terminals">
+                    {terms.map((t) => {
+                      const g = terms.filter((x) => x.group === t.group)
+                      const tree = g.length < 2 ? '' : g[0].id === t.id ? '┌' : g[g.length - 1].id === t.id ? '└' : '├'
+                      return (
+                        <li key={t.id} className="trow">
+                          <span className="ttree" aria-hidden="true">{tree}</span>
+                          {renaming === t.id ? (
+                            <input className="field trename" aria-label={`Rename ${t.title}`} defaultValue={t.title} autoFocus maxLength={40}
+                              onBlur={(e) => rename(t.id, e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') rename(t.id, e.currentTarget.value, true)
+                                else if (e.key === 'Escape') { e.stopPropagation(); setRenaming(null); focusRow(t.id) }
+                              }} />
+                          ) : (
+                            <button className="termname" data-id={t.id} aria-current={t.id === active || undefined} title="Double-click or F2 to rename"
+                              onClick={() => { setActive(t.id); requestAnimationFrame(() => { if (!document.activeElement?.matches('.trename')) document.querySelector<HTMLElement>('.tpane[data-active] .xterm-helper-textarea')?.focus() }) }}
+                              onDoubleClick={() => setRenaming(t.id)} onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); setRenaming(t.id) } }}>{t.title}</button>
+                          )}
+                          <button className="tkill" aria-label={`Kill ${t.title}`} title={`Kill ${t.title}`} onClick={() => api.killTerminal(t.id)}>
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" /></svg>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
+          ) : terms ? <p className="muted note">The shell exited. <button className="btn ghost" onClick={() => startShell(() => api.newTerminal(root, repo))}>New terminal</button></p>
+            : termErr ? <p className="muted note">{termErr}</p> : null}
         </div>
         <div hidden={tab !== 'chats' || !!preview || !!report} className="centre-body">
           {chat && (
-            <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} actions={runBtn}
+            <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} actions={runBtn} onOpenFile={openFile}
               onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
           )}
         </div>

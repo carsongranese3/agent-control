@@ -83,6 +83,17 @@ export type ErrorCode =
   | 'CLAUDE_MISSING'
   | 'INVALID_ARGUMENT'  // wrong type, NUL char in name, etc.
   | 'SPAWN_FAILED'
+export interface TerminalInfo {    // a project shell (§2 Project terminal)
+  id: string                       // UUID; works with the pty* calls
+  title: string                    // 'zsh', 'zsh 2'… or the user's rename (1–40 chars)
+  group: string                    // shells with the same group show side by side (split)
+}
+
+export interface TerminalLink {    // resolveTerminalLink's answer
+  path: string                     // repo-relative, confined like readFile
+  line?: number                    // 1-based, from a :line or (line,col) suffix
+}
+
 export interface DirEntry {
   name: string
   kind: 'dir' | 'file'         // a symlink reports the kind of its target; a broken symlink is 'file'
@@ -143,7 +154,12 @@ export interface AgentControlApi {
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
 
   // Terminal
-  openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's login shell (reused while alive); its id works with the pty* calls
+  openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's first live shell, or a new one; its id works with the pty* calls
+  newTerminal(root: string, repo: string, splitOf?: string): Promise<Result<{ id: string }>>
+  listTerminals(root: string, repo: string): Promise<TerminalInfo[]>
+  renameTerminal(id: string, title: string): void
+  killTerminal(id: string): void
+  resolveTerminalLink(root: string, repo: string, text: string, cwd?: string): Promise<TerminalLink | null>
   onTerminalExited(cb: (id: string) => void): Unsubscribe
   ptyScrollback(chatId: string): Promise<{ data: string; end: number }>
   ptyWrite(chatId: string, data: string): void
@@ -246,10 +262,19 @@ export interface AgentControlApi {
 - `pathForFile(file)`: synchronous, preload-only (Electron `webUtils.getPathForFile`); the absolute path of a dropped `File`, or `""` when it has none (e.g. an image dragged out of a web page). Nothing is sent to main.
 - `ptyResize(chatId, cols, rows)`: integers 1..1000, otherwise ignored. The pty starts at 120x32 and the renderer resizes after mount.
 
-### Project terminal (2026-11-25)
-- `openTerminal(root, repo)`: `Result<{ id }>`. Main validates the project like `startChat` (§5) and returns that project's live shell, or spawns one: the user's login shell (`$SHELL` from the captured env, else `/bin/zsh`) with args `['-l']`, `cwd` = the resolved repo path, env = the captured login env + `TERM=xterm-256color` (no chat id, socket or `open` shim). One shell per project, kept until it exits or the app quits; never on the board, no status or notifications.
-- The id is a UUID and works with `ptyScrollback` / `ptyWrite` / `ptyResize` / `onPtyData` exactly like a chat id (main routes by id).
-- `onTerminalExited(cb)`: `cb(id)` when a shell exits (any code). The renderer then offers **New terminal**, which calls `openTerminal` again.
+### Project terminal (2026-11-25; several shells, splits, shell integration 2026-12-16, `specs/terminal-vscode.md`)
+- Each project has 0–10 live **shells**: the user's login shell (`$SHELL` from the captured env, else `/bin/zsh`), `cwd` = the resolved repo path, env = the captured login env + `TERM=xterm-256color` (no chat id, socket or `open` shim). Kept until they exit, are killed, or the app quits; never on the board, no status or notifications.
+- **Shell integration** (VS Code's OSC 633 marks): zsh is spawned with `['-l']` and `ZDOTDIR=<resources>/shell/zsh` (plus `AGENT_CONTROL_ZDOTDIR` = the user's own `ZDOTDIR`, only when set); our `.zshenv/.zprofile/.zshrc/.zlogin` source the user's file of the same name with their `ZDOTDIR`, keep their `HISTFILE`, add `precmd`/`preexec` hooks, and `.zlogin` hands `ZDOTDIR` back (or unsets it). bash is spawned with `['--init-file', <resources>/shell/bash/init.sh]`, which reads `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile`, then adds `PROMPT_COMMAND` + a `DEBUG` trap. Any other shell: `['-l']`, no integration. Marks: `ESC ] 633 ; A BEL` prompt start, `B` prompt end, `E;<command line>` (`\` → `\\`, `;` → `\x3b`, every control byte → `\xNN`, so an ESC or BEL in a folder name can't end the mark early), `C` output start, `D;<exit code>` finished (not sent for an empty line), `P;Cwd=<dir>` (same escaping).
+- `openTerminal(root, repo)`: `Result<{ id }>`. Main validates the project like `startChat` (§5) and returns its first live shell, or spawns one.
+- `newTerminal(root, repo, splitOf?)`: `Result<{ id }>`, always spawns. If `splitOf` is a live shell of the same project, the new one joins its **group** (shown side by side); otherwise it starts its own group. An 11th shell: `{ok:false, error:{code:'INVALID_ARGUMENT', message:'Too many terminals'}}`.
+- `listTerminals(root, repo)`: `TerminalInfo[]` `{ id, title, group }` in creation order; invalid or unknown project: `[]`. Default titles are the shell's name, then `<name> 2`, `<name> 3`… per project (the count never goes back down).
+- `renameTerminal(id, title)`: send; `title` is trimmed and must be 1–40 chars with no control characters, else ignored. The renderer refetches `listTerminals`.
+- `killTerminal(id)`: send; ends that shell (unknown or chat ids ignored). `onTerminalExited(id)` follows.
+- `resolveTerminalLink(root, repo, text, cwd?)`: `TerminalLink | null`. `text` (≤1,024 chars) is a path printed in a terminal with an optional `:line`, `:line:col` or `(line,col)` suffix. Main tries it as an absolute path, else relative to `cwd` (only if absolute; it is a base, never a grant) and then to the repo, and returns the first that `confine`s (§5) to an existing regular file: `{ path: <repo-relative>, line? }`. Folders, hidden files, symlinks out of the repo, missing files and bad input: `null`.
+- The ids are UUIDs and work with `ptyScrollback` / `ptyWrite` / `ptyResize` / `onPtyData` exactly like a chat id (main routes by id).
+- `onTerminalExited(cb)`: `cb(id)` when a shell exits or is killed. The renderer refetches the list; with none left it offers **New terminal**.
+- **Renderer** (`Terminal.tsx`, every terminal, chats included): WebGL renderer (`@xterm/addon-webgl`; on error or context loss xterm falls back to the DOM renderer; skipped when main loads the page with `?nogpu`, under test only), Unicode 11 widths, **⌘F** find bar (`@xterm/addon-search`: Match case / Match whole word / Use regular expression, Enter / ⇧Enter, Esc closes without going Back), **file links** (a path-looking token on the hovered line becomes a link only if `resolveTerminalLink` returns a file; click opens it in the Preview scrolled to `line`, highlighted; chats pass no `cwd`), and from OSC 633: a ✓/✗ mark in the left padding of each finished command (title "Exit code N…", click copies that command's output), **⌘↑ / ⌘↓** to the previous / next prompt, and **Copy last command output** (the lines between `C` and `D`, trailing blanks and zsh's inverse `%`/`#` end-of-line mark trimmed; a command that printed nothing copies nothing and leaves the clipboard alone, status "Nothing to copy"). Marks come back after a remount because the scrollback replays the sequences.
+- **Terminal tab** (`Workspace.tsx`): a toolbar **New terminal / Split terminal / Find / Copy last command output / Kill terminal** with a status ("Copied", "Nothing to copy", errors); the active shell's group side by side; with 2+ shells a **Terminals** list on the right (one row per shell, ┌ ├ └ for groups; click selects and focuses, double-click or F2 renames inline, Enter saves, Esc cancels, both returning focus to the row; a trash button "Kill <title>"). Only the active group's terminals are mounted. Each pane is a `group` named `<title>: Terminal in <repo>`. **Run this repo** types into the first shell (a new one if none) and shows its group.
 
 ### App state
 - `getAppState()` returns the cached state. `onAppStateChanged` fires when `claudeFound` or `status` changes (`status` changes only for the "Unsupported install path" or socket-down reasons). `refresh()` is what rechecks `claude`.
@@ -275,7 +300,8 @@ Notification text (main builds it): title `<repo> needs you`, body = status labe
 | `gitStatus` / `gitCommit` / `gitPush` | `git:status` / `git:commit` / `git:push` | invoke |
 | `startChat` / `endChat` / `dismissChat` / `listChats` | `chats:start` / `chats:end` / `chats:dismiss` / `chats:list` | invoke |
 | `setViewedChat` | `chats:setViewed` | send |
-| `openTerminal` | `terminal:open` | invoke |
+| `openTerminal` / `newTerminal` / `listTerminals` / `resolveTerminalLink` | `terminal:open` / `terminal:new` / `terminal:list` / `terminal:link` | invoke |
+| `renameTerminal` / `killTerminal` | `terminal:rename` / `terminal:kill` | send |
 | `ptyScrollback` | `pty:scrollback` | invoke |
 | `ptyWrite` / `ptyResize` | `pty:write` / `pty:resize` | send |
 | `getAppState` / `getOpenAtLogin` / `setOpenAtLogin` | `app:state` / `app:getOpenAtLogin` / `app:setOpenAtLogin` | invoke |
@@ -351,7 +377,8 @@ Environment overrides read by main (ignored unless `NODE_ENV=test`, except where
 |---|---|
 | `AGENT_CONTROL_CLAUDE_DIR` | the Claude entry's folder instead of `~/.claude`; `tests/e2e/helpers.ts` always sets it to a temp path that exists only if a test creates it |
 | `AGENT_CONTROL_REPOS_ROOT` | default root instead of `~/dev/GitHub` (its `Root.display` still shows `~` form when under home, else the absolute path) |
-| `AGENT_CONTROL_TERMINAL_SHELL` | the project Terminal's shell (e2e: `/bin/sh`), so tests never run the user's shell profile. |
+| `AGENT_CONTROL_TERMINAL_SHELL` | the project Terminal's shell (e2e: `/bin/sh`), so tests never run the user's shell profile. The shell-integration test uses `/bin/zsh` with `HOME` set to a temp folder. |
+| `?nogpu` (page query, not env) | main adds it to the renderer URL under test so terminals use xterm's DOM renderer (e2e reads `.xterm-rows`); never in a packaged app. |
 | `AGENT_CONTROL_SHELL_ENV=inherit` | skip the login-shell capture, use `process.env` (so the test PATH with the stub `claude` is used). `claude` is looked up on the cached PATH on every `refresh()`. |
 | `AGENT_CONTROL_FORCE_SOCKET_FAIL=1` | the socket bind fails on both the data-dir path and the tmp fallback (AC27) |
 | `AGENT_CONTROL_GH` | absolute path of the `gh` to run (the stub `tests/fixtures/gh-bin/gh`). Under `NODE_ENV=test` main uses only this and never looks `gh` up on PATH; unset or empty = `gh_missing`. Stub env (`GH_STUB_*`) is spec `specs/github.md` §9, plus `GH_STUB_MODE_FILE` (optional: a file whose contents override `GH_STUB_MODE`, so a test can change the mode after launch) |
@@ -385,6 +412,7 @@ interface AgentControlTest {
 - `name`: optional string, used only as the chat title (whitespace collapsed, trimmed, cut to 80 chars + '…'; empty → 'New chat'). A non-string or a name containing NUL is `INVALID_ARGUMENT`. It is never passed to `claude`.
 - `startChat` also returns `CLAUDE_MISSING` (rechecked at call time) and `SPAWN_FAILED`.
 - `chatId`: must match the UUID regex, else the call is a no-op / empty value. Unknown ids are the same.
+- Project terminals: `newTerminal`'s `splitOf` counts only if it names a live shell of that same project; `renameTerminal`/`killTerminal` ids must be UUIDs of live project shells (never chats). `resolveTerminalLink`: `text` a string ≤1,024 chars, `cwd` used only if an absolute string ≤4,096 chars; every candidate is reduced to a repo-relative path and must pass the `relPath` rules above plus be a regular file, so neither argument can reach outside the repo or a hidden file. Anything else: `null`.
 - `ptyWrite` data: must be a string; no other check, no rewriting. `ptyResize`: see above. `setOpenAtLogin` / `setChrome`: boolean, else ignored.
 - Renderer text from main (`title`, `message`, docs) is plain text; the frontend must render it as text, never as HTML.
 
@@ -467,7 +495,7 @@ Then it runs `gh repo clone <nameWithOwner> <absolute target>` (args array, `det
 - `agent-file:` is registered privileged (standard, secure, fetch) before ready and handled **only** on `session.fromPartition('persist:browser')`, never the default session, so the app's own renderer cannot load it. The handler serves a confined regular file via `net.fetch(file://)` with `Content-Security-Policy: connect-src 'self'`, `Cross-Origin-Resource-Policy: same-origin` and `X-Content-Type-Options: nosniff`; anything else is 404.
 - The main window's own `will-navigate` and `setWindowOpenHandler` deny are unchanged.
 - `onBrowserOpen(cb)` (event `browser:open`, payload `{ chatId, url }`, from §3's `open` shim). The renderer keeps it as that chat's waiting page. When the project view of that chat's project is on screen (now or later), the newest waiting page for its chats opens in its Browser tab (tab switched, preview closed) and the waiting pages are cleared; until then the chat's board card shows **Page waiting**. An ended chat's waiting page is dropped.
-- **Terminal links**: plain-text http(s) URLs (`@xterm/addon-web-links`) and OSC 8 links in a chat's terminal open, on click, in that project's Browser tab; anything not `http(s)://` is ignored.
+- **Terminal links**: plain-text http(s) URLs (`@xterm/addon-web-links`) and OSC 8 links in a chat's terminal open, on click, in that project's Browser tab; anything not `http(s)://` is ignored. File paths open in the Preview (§2 Project terminal, `resolveTerminalLink`).
 - `onBrowserEscape(cb)` (event `browser:escape`, no payload): main forwards an Escape keyDown from any guest's `before-input-event` (not consumed, the page still gets it). The renderer uses it to leave **full screen**: the toolbar's Full screen button makes the Browser fill the app window (`.browser.full`, fixed over everything); Esc, from the page or the app, or the button again (Exit full screen) restores it, and that Esc does not also go Back.
 
 ## 9. Browser tools for chats (2026-12-09)

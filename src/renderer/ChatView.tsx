@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Chat, ChatCommand } from '../shared/types'
 import { Terminal } from './Terminal'
@@ -13,6 +13,7 @@ interface Props {
   onBack(): void
   onEnd(): void
   onOpenUrl(url: string): void
+  onOpenFile?(path: string, line?: number): void  // a file path the terminal printed (api.md §2 Terminal)
   actions?: ReactNode   // shown just left of End chat (Run this repo)
 }
 
@@ -68,8 +69,9 @@ function Commands({ chatId }: { chatId: string }) {
   )
 }
 
-export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl, actions }: Props) {
+export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl, onOpenFile, actions }: Props) {
   const exited = chat.status === 'exited'
+  const project = useMemo(() => ({ root: chat.root, repo: chat.repo }), [chat.root, chat.repo])
   return (
     <div className="chatview">
       <div className="toprow">
@@ -83,7 +85,7 @@ export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl,
       {exited && <p className="banner" role="status">This chat exited (code {chat.exitCode ?? '?'}).</p>}
       <Commands chatId={chat.id} />
       <div className="chatbody">
-        <Terminal chatId={chat.id} readOnly={exited} autoFocus={fresh} onOpenUrl={onOpenUrl} />
+        <Terminal chatId={chat.id} readOnly={exited} autoFocus={fresh} onOpenUrl={onOpenUrl} onOpenFile={onOpenFile} project={project} />
       </div>
     </div>
   )

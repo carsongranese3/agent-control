@@ -2,15 +2,15 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notificati
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { AppState, Chat, ErrorCode, Result, Root } from '../shared/types'
+import type { AppState, Chat, ErrorCode, Result, Root, TerminalInfo } from '../shared/types'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
 import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
 import { createGit } from './git'
 import { createGitHub } from './github'
-import { agentNames, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveRepo, writeFile, type Resolved } from './repos'
+import { agentNames, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { emulate, isDeviceId } from './devices'
@@ -127,35 +127,58 @@ const chats: ChatManager = new ChatManager({
   }
 })
 
-// Project terminals (api.md §2 Terminal): one login shell per project, cd'd into it, alive until it exits or the app quits.
+// Project terminals (api.md §2 Terminal): login shells cd'd into the project, several per project, alive until they exit or the app quits.
 // Same pty plumbing as chats, but never on the board, no status, no notifications.
-const shellFor = new Map<string, string>() // `${root}/${repo}` -> shell id
+const shellMeta = new Map<string, { title: string; group: string }>() // shell id -> its tab title and split group
+const shellSeq = new Map<string, number>() // `${root}/${repo}` -> shells started so far (for default titles)
+const MAX_SHELLS = 10
 const shells: ChatManager = new ChatManager({
   onChange() {},
   onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
   onNeedsYou(c) { shells.end(c.id) }, // a non-zero exit: drop it like a clean one
   onRemoved(id) {
-    for (const [k, v] of shellFor) if (v === id) shellFor.delete(k)
+    shellMeta.delete(id)
     win?.webContents.send('terminal:exited', id)
   }
 })
 const pty = (id: string) => (shells.get(id) ? shells : chats)
+const shellsIn = (root: unknown, repo: unknown) => shells.list().filter((c) => c.root === root && c.repo === repo)
 
-function openTerminal(root: unknown, repo: unknown): Result<{ id: string }> {
+function listTerminals(root: unknown, repo: unknown): TerminalInfo[] {
+  return shellsIn(root, repo).flatMap((c) => { const m = shellMeta.get(c.id); return m ? [{ id: c.id, ...m }] : [] })
+}
+
+function spawnShell(root: unknown, repo: unknown, splitOf?: unknown): Result<{ id: string }> {
   const r = resolveIn(root, repo)
   if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
-  const key = `${root}/${repo}`
-  const have = shellFor.get(key)
-  if (have && shells.get(have)) return { ok: true, value: { id: have } }
+  if (shellsIn(root, repo).length >= MAX_SHELLS) return err('INVALID_ARGUMENT', 'Too many terminals')
   const id = randomUUID()
   const now = Date.now()
   const shell = (TEST && process.env.AGENT_CONTROL_TERMINAL_SHELL) || loginEnv.SHELL || '/bin/zsh'
+  const name = basename(shell)
+  // Shell integration (api.md §2 Terminal): zsh reads our ZDOTDIR files, bash our init file; both source the user's own first.
+  const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color' }
+  let args = ['-l']
+  if (name === 'zsh') {
+    env.ZDOTDIR = join(RES, 'shell', 'zsh')
+    if (loginEnv.ZDOTDIR) env.AGENT_CONTROL_ZDOTDIR = loginEnv.ZDOTDIR
+    else delete env.AGENT_CONTROL_ZDOTDIR
+  } else if (name === 'bash') args = ['--init-file', join(RES, 'shell', 'bash', 'init.sh')]
+  const key = `${root}/${repo}`
+  const n = (shellSeq.get(key) ?? 0) + 1
   try {
     shells.start({ chat: { id, root: root as string, repo: repo as string, title: 'Terminal', startedAt: now, statusSince: now, status: 'working' },
-      file: shell, args: ['-l'], cwd: r.path, env: { ...loginEnv, TERM: 'xterm-256color' } })
+      file: shell, args, cwd: r.path, env })
   } catch (e) { return err('SPAWN_FAILED', String((e as Error).message)) }
-  shellFor.set(key, id)
+  shellSeq.set(key, n)
+  const near = typeof splitOf === 'string' && shellsIn(root, repo).some((c) => c.id === splitOf) ? shellMeta.get(splitOf) : undefined
+  shellMeta.set(id, { title: n === 1 ? name : `${name} ${n}`, group: near?.group ?? id })
   return { ok: true, value: { id } }
+}
+
+function openTerminal(root: unknown, repo: unknown): Result<{ id: string }> {
+  const have = listTerminals(root, repo)[0]
+  return have ? { ok: true, value: { id: have.id } } : spawnShell(root, repo)
 }
 
 function appState(): AppState { return { roots: store ? store.list() : [], entries: store ? entryRoots() : [], claudeFound, status } }
@@ -329,7 +352,7 @@ function createWindow(hidden: boolean) {
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win?.hide() } })
   win.on('closed', () => (win = null))
   if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged) win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  else win.loadFile(join(__dirname, '../renderer/index.html'), TEST ? { query: { nogpu: '1' } } : undefined) // e2e reads terminal text from xterm's DOM rows; WebGL draws to a canvas
 }
 
 // api.md §8: rules for the Browser guest and for the sign-in sheets it opens.
@@ -527,6 +550,18 @@ function registerIpc() {
   })
   listen('chats:setViewed', (id) => { viewedChat = isUuid(id) ? id : null })
   handle('terminal:open', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo) => openTerminal(root, repo))
+  handle('terminal:new', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, splitOf) => spawnShell(root, repo, splitOf))
+  handle('terminal:list', [], (root, repo) => listTerminals(root, repo))
+  listen('terminal:rename', (id, title) => {
+    const m = isUuid(id) ? shellMeta.get(id) : undefined
+    const t = typeof title === 'string' ? title.trim() : ''
+    if (m && t.length >= 1 && t.length <= 40 && !/[\x00-\x1f\x7f]/.test(t)) m.title = t
+  })
+  listen('terminal:kill', (id) => { if (isUuid(id) && shells.get(id)) shells.end(id) })
+  handle('terminal:link', null, (root, repo, text, cwd) => {
+    const r = resolveIn(root, repo)
+    return r.ok ? resolveLink(r.path, text, cwd) : null
+  })
   handle('pty:scrollback', { data: '', end: 0 }, (id) => (isUuid(id) ? pty(id).scrollback(id) : { data: '', end: 0 }))
   listen('pty:write', (id, data) => { if (isUuid(id) && typeof data === 'string') pty(id).write(id, data) })
   listen('pty:resize', (id, c, r) => { if (isUuid(id)) pty(id).resize(id, c, r) })

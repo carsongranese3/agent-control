@@ -91,6 +91,17 @@ export type ErrorCode =
   | 'TARGET_EXISTS'         // github: <default root>/<name> already exists
   | 'CLONE_FAILED'          // github: gh exited non-zero or timed out; message = last stderr line
   | 'CLONE_CANCELLED'       // github: app quit while the clone ran
+export interface TerminalInfo {
+  id: string     // UUID; works with the pty* calls
+  title: string  // 'zsh', 'zsh 2'… or the user's rename (1–40 chars)
+  group: string  // shells with the same group show side by side (split)
+}
+
+export interface TerminalLink {
+  path: string   // repo-relative, confined like readFile
+  line?: number  // 1-based, from a :line or (line,col) suffix
+}
+
 export interface DirEntry {
   name: string
   kind: 'dir' | 'file'         // a symlink reports the kind of its target; a broken symlink is 'file'
@@ -196,7 +207,12 @@ export interface AgentControlApi {
   onChatSubagentsChanged(cb: (chatId: string) => void): Unsubscribe    // refetch chatSubagents(chatId)
   chatAgents(chatId: string): Promise<string[]>                        // agent names that chat can run (user + its repo's .claude/agents); unknown chat: []
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
-  openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's login shell (reused while alive); its id works with the pty* calls
+  openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's first live shell, or a new one; its id works with the pty* calls
+  newTerminal(root: string, repo: string, splitOf?: string): Promise<Result<{ id: string }>>  // always a new shell; splitOf joins that shell's group
+  listTerminals(root: string, repo: string): Promise<TerminalInfo[]>  // the project's live shells, creation order
+  renameTerminal(id: string, title: string): void
+  killTerminal(id: string): void                                      // onTerminalExited fires
+  resolveTerminalLink(root: string, repo: string, text: string, cwd?: string): Promise<TerminalLink | null>  // a path printed in a terminal -> a confined repo file
   onTerminalExited(cb: (id: string) => void): Unsubscribe
   ptyScrollback(chatId: string): Promise<{ data: string; end: number }>
   ptyWrite(chatId: string, data: string): void

@@ -319,3 +319,38 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
 .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Project Terminal tab (api.md §2 Terminal): toolbar, side-by-side split panes, a terminal list when there are 2+. */
+.tview { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.ttools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ttools .btn { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.tbody { flex: 1; min-height: 0; display: flex; gap: 8px; }
+.tpanes { flex: 1; min-width: 0; display: flex; gap: 6px; }
+.tpane { flex: 1; min-width: 0; display: flex; flex-direction: column; } .tpane .termwrap { flex: 1; }
+.tpanes:has(.tpane + .tpane) .tpane[data-active] .term { border-color: #4A4D57; }
+.tlist { flex: 0 0 168px; margin: 0; padding: 4px; list-style: none; overflow: auto; border: 1px solid #24262D; border-radius: 12px; background: var(--sidebar); }
+.trow { display: flex; align-items: center; gap: 2px; }
+.ttree { flex: 0 0 12px; font: 12px var(--mono); color: var(--faint); text-align: center; }
+.termname { flex: 1; min-width: 0; min-height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: 12px var(--mono); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.termname:hover { color: var(--strong); }
+.termname[aria-current="true"] { background: #24262D; color: var(--strong); }
+.trename { flex: 1; min-width: 0; min-height: 32px; font: 12px var(--mono); padding: 0 8px; }
+.tkill { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--faint); opacity: 0; }
+.trow:hover .tkill, .trow:focus-within .tkill { opacity: 1; }
+.tkill:hover { color: var(--git-del); }
+
+/* Find bar over a terminal's top-right corner. */
+.term { position: relative; }
+.findbar { position: absolute; top: 8px; right: 12px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid #3A3D46; border-radius: 8px; background: var(--surface); box-shadow: 0 6px 18px #0008; }
+.findbar .field { width: 200px; min-height: 28px; padding: 0 8px; font: 12px var(--mono); }
+.fbtn { min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font: 12px var(--mono); }
+.fbtn:hover { color: var(--strong); }
+.fbtn[aria-pressed="true"] { color: var(--strong); border-color: var(--needs); }
+.fcount { min-width: 72px; padding: 0 6px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Shell-integration marks in the terminal's left padding, one per finished command. */
+.cmd-mark { transform: translateX(-14px); width: 12px !important; font: 11px/1 var(--mono); display: flex; align-items: center; justify-content: center; cursor: pointer; pointer-events: auto; }
+.cmd-mark.ok { color: var(--done); } .cmd-mark.fail { color: var(--git-del); }
+
+/* The line a terminal file link pointed at, in the code preview. */
+.codeline { position: absolute; left: 0; right: 0; background: #F2B84B1F; border-left: 2px solid var(--needs); pointer-events: none; }

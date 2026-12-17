@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, ftruncateSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
-import type { DirEntry, DirListing, EntryItem, FileContent, GitResult, Project } from '../shared/types'
+import type { DirEntry, DirListing, EntryItem, FileContent, GitResult, Project, TerminalLink } from '../shared/types'
 import { readBytes, readProjectDocs } from './docs'
 
 export function validRepoName(n: unknown): n is string {
@@ -60,6 +60,21 @@ export function confine(repoPath: string, rel: unknown, allowEmpty: boolean): Co
   if (r === '..' || r.startsWith('../') || isAbsolute(r)) return { ok: false, state: 'outside' }
   if (r && r.split('/').some(isHidden)) return { ok: false, state: 'invalid' } // e.g. a symlink to .env
   return { ok: true, real }
+}
+
+/** A path printed in a terminal (`a/b.ts`, `./x:12:3`, `/abs/y.md(4,2)`) -> an existing, confined, non-hidden file of the repo (api.md §2 Terminal). */
+export function resolveLink(repoPath: string, text: unknown, cwd: unknown): TerminalLink | null {
+  if (typeof text !== 'string' || !text || text.length > 1024) return null
+  const m = /^(.+?)(?::(\d+)(?::\d+)?|\((\d+)(?:,\s*\d+)?\))?$/.exec(text)!
+  const line = Number(m[2] ?? m[3]) || undefined
+  const bases = isAbsolute(m[1]) ? [''] : [...(typeof cwd === 'string' && isAbsolute(cwd) && cwd.length <= 4096 ? [cwd] : []), repoPath]
+  for (const b of bases) {
+    const rel = relative(repoPath, join(b || '/', m[1])) // join normalises ./ and ../; confine re-checks the real path
+    if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) continue
+    const c = confine(repoPath, rel, false)
+    try { if (c.ok && statSync(c.real).isFile()) return line ? { path: rel, line } : { path: rel } } catch { /* gone between calls */ }
+  }
+  return null
 }
 
 const MAX_ENTRIES = 1000

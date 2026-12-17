@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
@@ -80,7 +80,7 @@ function RepoImg({ root, repo, dir, src, ...rest }: { root: string; repo: string
 }
 
 // `back`: the view's Back button, kept on screen while a preview covers the Project pane (a Skills/Agents/Plugins card opens with one); hidden while edits are unsaved, since leaving would drop them.
-export function Preview({ root, repo, path, back, onClose, onOpenInBrowser, onOpenFile }: { root: string; repo: string; path: string; back?: ReactNode; onClose(): void; onOpenInBrowser(url: string): void; onOpenFile(path: string): void }) {
+export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser, onOpenFile }: { root: string; repo: string; path: string; line?: number; back?: ReactNode; onClose(): void; onOpenInBrowser(url: string): void; onOpenFile(path: string): void }) {
   const [file, setFile] = useState<FileContent | null>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<string | null>(null) // null until the first edit; survives Preview <-> Edit
@@ -135,7 +135,7 @@ export function Preview({ root, repo, path, back, onClose, onOpenInBrowser, onOp
           <>
             {/\.(md|markdown)$/i.test(path)
               ? <GhMarkdown root={root} repo={repo} path={path} text={text} onOpenUrl={onOpenInBrowser} onOpenFile={onOpenFile} />
-              : <CodeBlock path={path} text={text} />}
+              : <CodeBlock path={path} text={text} line={line} />}
             {file.truncated && <p className="muted note">Showing the first 256 KB of this file.</p>}
           </>
         ))}
@@ -143,7 +143,41 @@ export function Preview({ root, repo, path, back, onClose, onOpenInBrowser, onOp
   )
 }
 
-function CodeBlock({ path, text }: { path: string; text: string }) {
+function CodeBlock({ path, text, line }: { path: string; text: string; line?: number }) {
   const html = useMemo(() => highlighted(path, text), [path, text])
-  return <pre className="code">{html === null ? text : <code dangerouslySetInnerHTML={{ __html: html }} />}</pre>
+  const pre = useRef<HTMLPreElement>(null)
+  const [mark, setMark] = useState<{ top: number; height: number } | null>(null)
+  // A terminal file link's :line (api.md §2 Terminal): find that line's text with a Range (lines wrap), mark it and scroll to it.
+  useLayoutEffect(() => {
+    setMark(null)
+    const el = pre.current
+    if (!el || !line || line < 1) return
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    let seen = 1, started = line === 1, done = false
+    if (started) range.setStart(el, 0)
+    for (let n = walk.nextNode(); n && !done; n = walk.nextNode()) {
+      const t = n.textContent ?? ''
+      for (let i = 0; i < t.length && !done; i++) {
+        if (t[i] !== '\n') continue
+        if (started) { range.setEnd(n, i); done = true }
+        else if (++seen === line) { range.setStart(n, i + 1); started = true }
+      }
+      if (started && !done) range.setEnd(n, t.length) // the line runs on into the next text node
+    }
+    if (!started) return
+    const rects = [...range.getClientRects()]
+    const box = el.getBoundingClientRect()
+    const top = (rects[0]?.top ?? range.getBoundingClientRect().top) - box.top + el.scrollTop
+    const bottom = rects.length ? Math.max(...rects.map((r) => r.bottom)) - box.top + el.scrollTop : top + 18
+    setMark({ top, height: Math.max(bottom - top, 18) })
+  }, [html, text, line])
+  const markEl = useRef<HTMLSpanElement>(null)
+  useEffect(() => { markEl.current?.scrollIntoView({ block: 'center' }) }, [mark])
+  return (
+    <pre className="code" ref={pre} style={{ position: 'relative' }}>
+      {mark && <span ref={markEl} className="codeline" aria-hidden="true" style={{ top: mark.top, height: mark.height }} />}
+      {html === null ? text : <code dangerouslySetInnerHTML={{ __html: html }} />}
+    </pre>
+  )
 }
