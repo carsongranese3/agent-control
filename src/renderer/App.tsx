@@ -25,6 +25,7 @@ const GITHUB_ICON = 'M8.5 6a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM8.5 18a2.5 2.5 0 1
 
 // Rail entries (AppState.entries, docs/api.md §2): each opens its folder in the project view; right-click picks the folder.
 const ENTRY: Record<string, [string, string]> = {
+  hq: ['HQ', 'M3 11l9-7 9 7M5 9.5V20h14V9.5M10 20v-6h4v6'],
   claude: ['Claude', 'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4'],
   skills: ['Skills', 'M12 3l2.6 5.6 6 .6-4.5 4 1.3 6L12 16.2 6.6 19.2l1.3-6-4.5-4 6-.6z'],
   agents: ['Agents', 'M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 010 6M18 14c2 .7 3 2.8 3 6M12 8a3.2 3.2 0 11-6.4 0 3.2 3.2 0 016.4 0z'],

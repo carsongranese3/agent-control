@@ -25,10 +25,11 @@ const REPOS_ROOT = (TEST && process.env.AGENT_CONTROL_REPOS_ROOT) || join(homedi
 const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
 // Rail entries (api.md §2): reserved root ids, one project each, folder chosen by the user or a default. Not user roots.
 const CLAUDE_DIR = (TEST && process.env.AGENT_CONTROL_CLAUDE_DIR) || join(homedir(), '.claude')
-const ENTRY_NAMES: Record<EntryId, string> = { claude: 'Claude', skills: 'Skills', agents: 'Agents', plugins: 'Plugins' }
+const HQ_DIR = (TEST && process.env.AGENT_CONTROL_HQ_DIR) || join(homedir(), 'hq')
+const ENTRY_NAMES: Record<EntryId, string> = { hq: 'HQ', claude: 'Claude', skills: 'Skills', agents: 'Agents', plugins: 'Plugins' }
 const isEntry = (r: unknown): r is EntryId => (ENTRY_IDS as readonly unknown[]).includes(r)
-// Skills/Agents/Plugins default to that subfolder of the Claude folder, chosen or not.
-const entryDir = (id: EntryId): string => store.entry(id) ?? (id === 'claude' ? CLAUDE_DIR : join(entryDir('claude'), id))
+// HQ defaults to ~/hq; Skills/Agents/Plugins default to that subfolder of the Claude folder, chosen or not.
+const entryDir = (id: EntryId): string => store.entry(id) ?? (id === 'hq' ? HQ_DIR : id === 'claude' ? CLAUDE_DIR : join(entryDir('claude'), id))
 const entryRoots = (): Root[] => ENTRY_IDS.map((id) => {
   const p = entryDir(id)
   return { id, path: p, display: displayPath(p), isDefault: !store.entry(id), state: rootState(p) }

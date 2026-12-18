@@ -258,3 +258,20 @@ test('Agents with team subfolders: teams page, team list with shared agents, Bac
   await expect(h.page.locator('#board-h1')).toHaveText('Agents')
   await expect(open('other')).toBeVisible()
 })
+
+test('HQ entry opens ~/hq as a project and starts chats there; a missing folder offers Choose HQ folder', async () => {
+  h = await launchWith({ setup: (f) => { const d = join(f.tmp, 'hq'); mkdirSync(join(d, 'public-image'), { recursive: true }); writeFileSync(join(d, 'CLAUDE.md'), '# HQ\n\nOne folder per area of my life.\n') } })
+  await rail().getByRole('button', { name: 'Open HQ' }).click()
+  await expect(h.page.locator('#project-h1')).toHaveText('HQ')
+  await expect(h.page.locator('.md')).toContainText('One folder per area of my life.')
+  await expandPanel(h, 'Files')
+  await expect(h.page.getByRole('tree', { name: 'Files in HQ' }).getByText('public-image')).toBeVisible()
+  expect(await h.page.evaluate(() => window.agentControl.listDir('hq', 'x', ''))).toEqual({ state: 'invalid' })
+  await sessions(h).getByRole('button', { name: 'New chat in HQ' }).click()
+  await expect.poll(() => stubLog(h).length).toBe(1)
+  expect(stubLog(h)[0].cwd).toBe(join(h.tmp, 'hq'))
+  await closeApp(h)
+
+  h = await launchWith()
+  await expect(rail().getByRole('button', { name: 'Choose HQ folder' })).toBeVisible()
+})

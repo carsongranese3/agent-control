@@ -38,6 +38,7 @@ export async function launchWith(o: LaunchOpts = {}): Promise<Harness> {
       ...process.env,
       NODE_ENV: 'test',
       AGENT_CONTROL_REPOS_ROOT: f.reposRoot,
+      AGENT_CONTROL_HQ_DIR: join(f.tmp, 'hq'), // absent unless a test creates it; never the real ~/hq
       AGENT_CONTROL_CLAUDE_DIR: join(f.tmp, 'claude-home'), // absent unless a test creates it; never the real ~/.claude
       AGENT_CONTROL_SHELL_ENV: 'inherit',
       AGENT_CONTROL_TERMINAL_SHELL: '/bin/sh', // the project Terminal tab; never the user's shell profile

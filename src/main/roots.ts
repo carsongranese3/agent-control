@@ -8,7 +8,7 @@ import { isUuid } from './status'
 
 interface Stored { id: string; path: string }
 /** Rail entries whose folder the user can choose (docs/api.md §2). */
-export const ENTRY_IDS = ['claude', 'skills', 'agents', 'plugins'] as const
+export const ENTRY_IDS = ['hq', 'claude', 'skills', 'agents', 'plugins'] as const
 export type EntryId = typeof ENTRY_IDS[number]
 type Entries = Partial<Record<EntryId, string>>
 
