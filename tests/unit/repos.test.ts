@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { discoverProjects, resolveRepo, validRepoName, writeFile } from '../../src/main/repos'
+import { areaGrants, discoverProjects, resolveRepo, validRepoName, writeFile } from '../../src/main/repos'
 
 describe('validRepoName', () => {
   it.each(['', '.', '..', '.hidden', 'a/b', '../x', '/etc', 'a\\b', 'a\0b', 'x'.repeat(256), 5, null])('rejects %j', (n) => expect(validRepoName(n)).toBe(false))
@@ -172,5 +172,58 @@ describe('writeFile', () => {
     bad('a.md', 5)
     bad('a.md', 'x'.repeat(1_048_577))
     expect(writeFile(d, 'a.md', 'x'.repeat(1_048_576)).ok).toBe(true)
+  })
+})
+
+describe('HQ area grants', () => {
+  const hq = realpathSync(mkdtempSync(join(tmpdir(), 'ac-hq-')))
+  const real = realpathSync(mkdtempSync(join(tmpdir(), 'ac-area-')))
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'ac-other-')))
+  mkdirSync(join(real, 'Gift Ideas'))
+  writeFileSync(join(real, 'Gift Ideas', 'mom.md'), 'scarf')
+  mkdirSync(join(real, '.ssh'))
+  writeFileSync(join(real, '.ssh', 'id'), 'k')
+  writeFileSync(join(other, 'secret.md'), 's')
+  mkdirSync(join(hq, 'area', '.claude'), { recursive: true })
+  writeFileSync(join(hq, 'area', '.claude', 'settings.json'), JSON.stringify({ permissions: { additionalDirectories: [real, 'relative', '/', 5] } }))
+  symlinkSync(join(real, 'Gift Ideas'), join(hq, 'area', 'Gift Ideas'))
+  symlinkSync(other, join(hq, 'area', 'Other'))
+  symlinkSync(join(real, '.ssh'), join(hq, 'area', 'keys'))
+
+  it('reads only absolute, existing, non-root grants of the path\'s own area', () => {
+    expect(areaGrants(hq, 'area/Gift Ideas')).toEqual([real])
+    expect(areaGrants(hq, '')).toEqual([])
+    expect(areaGrants(hq, 'nope/x')).toEqual([])
+  })
+  it('drops grants that hold HQ or home, and oversized settings', () => {
+    writeFileSync(join(hq, 'area', '.claude', 'settings.json'), JSON.stringify({ permissions: { additionalDirectories: [real, hq, join(hq, '..'), homedir()] } }))
+    expect(areaGrants(hq, 'area/x')).toEqual([real])
+    writeFileSync(join(hq, 'area', '.claude', 'settings.json'), JSON.stringify({ permissions: { additionalDirectories: [real] }, pad: 'x'.repeat(70000) }))
+    expect(areaGrants(hq, 'area/x')).toEqual([])
+    writeFileSync(join(hq, 'area', '.claude', 'settings.json'), JSON.stringify({ permissions: { additionalDirectories: [real] } }))
+  })
+  it('follows a link into a granted folder, view only', () => {
+    const g = areaGrants(hq, 'area/Gift Ideas')
+    expect(listDir(hq, 'area/Gift Ideas', g)).toMatchObject({ state: 'ok', entries: [{ name: 'mom.md' }] })
+    expect(readFile(hq, 'area/Gift Ideas/mom.md', g)).toMatchObject({ state: 'text', text: 'scarf' })
+    expect(listDir(hq, 'area/Gift Ideas')).toEqual({ state: 'outside' }) // no grants = the strict rule
+    expect(writeFile(hq, 'area/Gift Ideas/mom.md', 'x')).toMatchObject({ ok: false, message: "Can't save: linked folders are view-only." })
+  })
+  it('refuses links to ungranted folders and hidden folders inside a grant', () => {
+    expect(listDir(hq, 'area/Other', areaGrants(hq, 'area/Other'))).toEqual({ state: 'outside' })
+    expect(listDir(hq, 'area/keys', areaGrants(hq, 'area/keys'))).toEqual({ state: 'invalid' })
+  })
+  it('previews images and truncates large files inside a grant; a removed grant closes the link', () => {
+    writeFileSync(join(real, 'p.png'), Buffer.from([137, 80, 78, 71, 0, 1]))
+    writeFileSync(join(real, 'big.txt'), 'a'.repeat(300000))
+    symlinkSync(join(real, 'p.png'), join(hq, 'area', 'p.png'))
+    symlinkSync(join(real, 'big.txt'), join(hq, 'area', 'big.txt'))
+    expect(readFile(hq, 'area/p.png', areaGrants(hq, 'area/p.png'))).toMatchObject({ state: 'image', mime: 'image/png' })
+    expect(readFile(hq, 'area/big.txt', areaGrants(hq, 'area/big.txt'))).toMatchObject({ state: 'text', truncated: true })
+    const gone = realpathSync(mkdtempSync(join(tmpdir(), 'ac-gone-')))
+    writeFileSync(join(hq, 'area', '.claude', 'settings.json'), JSON.stringify({ permissions: { additionalDirectories: [gone] } }))
+    rmSync(gone, { recursive: true })
+    expect(areaGrants(hq, 'area/p.png')).toEqual([])
+    expect(readFile(hq, 'area/p.png', areaGrants(hq, 'area/p.png'))).toEqual({ state: 'outside' })
   })
 })

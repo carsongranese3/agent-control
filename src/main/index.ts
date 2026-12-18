@@ -10,7 +10,7 @@ import { readProjectDocs } from './docs'
 import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
 import { createGit } from './git'
 import { createGitHub } from './github'
-import { agentNames, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
+import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { emulate, isDeviceId } from './devices'
@@ -512,8 +512,10 @@ function registerIpc() {
     const r = resolveIn(id, ENTRY_NAMES[id])
     return r.ok ? listEntryItems(id, r.path) : []
   })
-  handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel)))
-  handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel)))
+  // HQ area folders may link out to the folders that area grants (api.md §5); view only, so not write/url/terminal links.
+  const grants = (root: unknown, p: string, rel: unknown) => root === 'hq' ? areaGrants(p, rel) : []
+  handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel, grants(root, p, rel))))
+  handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel, grants(root, p, rel))))
   handle('files:write', { ok: false, message: 'Invalid sender' }, (root, repo, rel, text) => {
     const r = resolveIn(root, repo)
     return r.ok ? writeFile(r.path, rel, text) : { ok: false, message: "Can't save: this project isn't available." }

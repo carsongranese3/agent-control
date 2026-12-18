@@ -47,8 +47,10 @@ export const isHidden = (name: string) => {
 
 type Confined = { ok: true; real: string } | { ok: false; state: 'gone' | 'unreadable' | 'outside' | 'invalid' }
 
-/** `repoPath` must already be a real path (from resolveRepo). */
-export function confine(repoPath: string, rel: unknown, allowEmpty: boolean): Confined {
+const inside = (dir: string, real: string) => { const r = relative(dir, real); return r === '' ? '' : r === '..' || r.startsWith('../') || isAbsolute(r) ? null : r }
+
+/** `repoPath` must already be a real path (from resolveRepo). `granted`: real folders a link may lead into (HQ areas, api.md §5), read-only callers only. */
+export function confine(repoPath: string, rel: unknown, allowEmpty: boolean, granted: readonly string[] = []): Confined {
   if (typeof rel !== 'string' || rel.length > 4096 || /[\\\0]/.test(rel)) return { ok: false, state: 'invalid' }
   if (rel === '' ? !allowEmpty : rel.split('/').some((s) => !s || s === '.' || s === '..' || isHidden(s))) return { ok: false, state: 'invalid' }
   let real: string
@@ -56,10 +58,29 @@ export function confine(repoPath: string, rel: unknown, allowEmpty: boolean): Co
     const c = (e as NodeJS.ErrnoException).code
     return { ok: false, state: c === 'ENOENT' || c === 'ENOTDIR' ? 'gone' : 'unreadable' }
   }
-  const r = relative(repoPath, real)
-  if (r === '..' || r.startsWith('../') || isAbsolute(r)) return { ok: false, state: 'outside' }
+  const r = inside(repoPath, real) ?? granted.map((g) => inside(g, real)).find((x) => x !== null)
+  if (r === null || r === undefined) return { ok: false, state: 'outside' }
   if (r && r.split('/').some(isHidden)) return { ok: false, state: 'invalid' } // e.g. a symlink to .env
   return { ok: true, real }
+}
+
+/** HQ (api.md §5): the real folders `<hq>/<area>/.claude/settings.json` grants in `permissions.additionalDirectories`, for paths in that area. */
+export function areaGrants(hqPath: string, rel: unknown): string[] {
+  const area = typeof rel === 'string' ? rel.split('/')[0] : ''
+  if (!area) return []
+  const c = confine(hqPath, `${area}/.claude/settings.json`, false)
+  if (!c.ok) return []
+  try {
+    const st = statSync(c.real)
+    if (!st.isFile() || st.size > 65536) return [] // a fifo or a huge file would block main
+    const dirs = JSON.parse(readFileSync(c.real, 'utf8'))?.permissions?.additionalDirectories
+    if (!Array.isArray(dirs)) return []
+    // shortcut: only absolute paths; `~/` or relative grants are skipped, expand them if an area uses one.
+    return dirs.slice(0, 20).filter((d): d is string => typeof d === 'string' && isAbsolute(d)).flatMap((d) => {
+      // never a folder that holds home or HQ itself (`/`, `/Users`, `~`)
+      try { const p = realpathSync(d); return ![realpathSync(homedir()), hqPath].some((x) => inside(p, x) !== null) && !p.split('/').some(isHidden) && statSync(p).isDirectory() ? [p] : [] } catch { return [] }
+    })
+  } catch { return [] }
 }
 
 /** A path printed in a terminal (`a/b.ts`, `./x:12:3`, `/abs/y.md(4,2)`) -> an existing, confined, non-hidden file of the repo (api.md §2 Terminal). */
@@ -82,8 +103,8 @@ const MAX_FILE = 256 * 1024
 const MAX_IMAGE = 10 * 1024 * 1024
 export const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }
 
-export function listDir(repoPath: string, rel: unknown): DirListing {
-  const c = confine(repoPath, rel, true)
+export function listDir(repoPath: string, rel: unknown, granted: readonly string[] = []): DirListing {
+  const c = confine(repoPath, rel, true, granted)
   if (!c.ok) return { state: c.state }
   let ents: Dirent[]
   try {
@@ -99,8 +120,8 @@ export function listDir(repoPath: string, rel: unknown): DirListing {
   return { state: 'ok', entries: all.slice(0, MAX_ENTRIES), truncated: Math.max(0, all.length - MAX_ENTRIES) }
 }
 
-export function readFile(repoPath: string, rel: unknown): FileContent {
-  const c = confine(repoPath, rel, false)
+export function readFile(repoPath: string, rel: unknown, granted: readonly string[] = []): FileContent {
+  const c = confine(repoPath, rel, false, granted)
   if (!c.ok) return { state: c.state }
   let size: number
   try { const st = statSync(c.real); if (!st.isFile()) return { state: 'unreadable' }; size = st.size } catch { return { state: 'unreadable' } }
@@ -121,7 +142,7 @@ const MAX_WRITE = 1_048_576
 export function writeFile(repoPath: string, rel: unknown, text: unknown): GitResult {
   if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_WRITE) return { ok: false, message: "Can't save: the text is too large (1 MiB limit)." }
   const c = confine(repoPath, rel, false)
-  if (!c.ok) return { ok: false, message: c.state === 'gone' ? "Can't save: this file no longer exists." : "Can't save: invalid path." }
+  if (!c.ok) return { ok: false, message: c.state === 'gone' ? "Can't save: this file no longer exists." : c.state === 'outside' ? "Can't save: linked folders are view-only." : "Can't save: invalid path." }
   if (IMAGE_MIME[extname(c.real).slice(1).toLowerCase()]) return { ok: false, message: "Can't save: images can't be edited." }
   let fd: number | undefined
   try {

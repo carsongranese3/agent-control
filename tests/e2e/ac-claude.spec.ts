@@ -260,13 +260,41 @@ test('Agents with team subfolders: teams page, team list with shared agents, Bac
 })
 
 test('HQ entry opens ~/hq as a project and starts chats there; a missing folder offers Choose HQ folder', async () => {
-  h = await launchWith({ setup: (f) => { const d = join(f.tmp, 'hq'); mkdirSync(join(d, 'public-image'), { recursive: true }); writeFileSync(join(d, 'CLAUDE.md'), '# HQ\n\nOne folder per area of my life.\n') } })
+  h = await launchWith({
+    setup: (f) => {
+      const d = join(f.tmp, 'hq'), real = join(f.tmp, 'Saved for Later'), area = join(d, 'saved-for-later')
+      mkdirSync(join(d, 'public-image'), { recursive: true })
+      writeFileSync(join(d, 'CLAUDE.md'), '# HQ\n\nOne folder per area of my life.\n')
+      mkdirSync(join(real, 'Gift Ideas'), { recursive: true })
+      writeFileSync(join(real, 'Gift Ideas', 'mom.md'), 'a scarf')
+      mkdirSync(join(f.tmp, 'elsewhere'))
+      mkdirSync(join(area, '.claude'), { recursive: true })
+      writeFileSync(join(area, '.claude', 'settings.json'), JSON.stringify({ permissions: { additionalDirectories: [real] } }))
+      symlinkSync(join(real, 'Gift Ideas'), join(area, 'Gift Ideas'))
+      symlinkSync(join(f.tmp, 'elsewhere'), join(area, 'Elsewhere'))
+    }
+  })
   await rail().getByRole('button', { name: 'Open HQ' }).click()
   await expect(h.page.locator('#project-h1')).toHaveText('HQ')
   await expect(h.page.locator('.md')).toContainText('One folder per area of my life.')
   await expandPanel(h, 'Files')
   await expect(h.page.getByRole('tree', { name: 'Files in HQ' }).getByText('public-image')).toBeVisible()
   expect(await h.page.evaluate(() => window.agentControl.listDir('hq', 'x', ''))).toEqual({ state: 'invalid' })
+  // an area's links into the folders its settings.json grants are viewable; other links and saving are not
+  const tree = h.page.getByRole('tree', { name: 'Files in HQ' })
+  await tree.getByText('saved-for-later').click()
+  await tree.getByText('Gift Ideas').click()
+  await expect(tree.getByText('mom.md')).toBeVisible()
+  expect(await h.page.evaluate(() => window.agentControl.readFile('hq', 'HQ', 'saved-for-later/Gift Ideas/mom.md'))).toMatchObject({ state: 'text', text: 'a scarf' })
+  expect(await h.page.evaluate(() => window.agentControl.listDir('hq', 'HQ', 'saved-for-later/Elsewhere'))).toEqual({ state: 'outside' })
+  expect(await h.page.evaluate(() => window.agentControl.writeFile('hq', 'HQ', 'saved-for-later/Gift Ideas/mom.md', 'x'))).toMatchObject({ ok: false })
+  expect(await h.page.evaluate(() => window.agentControl.fileUrl('hq', 'HQ', 'saved-for-later/Gift Ideas/mom.md'))).toBeNull()
+  await tree.getByText('mom.md').click() // pencil on a linked file: a clean view-only error
+  await h.page.getByRole('button', { name: 'Edit file' }).click()
+  const box = h.page.getByRole('textbox', { name: 'File contents' })
+  await box.fill('changed')
+  await box.press('Meta+s')
+  await expect(h.page.getByRole('alert').filter({ hasText: "Can't save: linked folders are view-only." })).toBeVisible()
   await sessions(h).getByRole('button', { name: 'New chat in HQ' }).click()
   await expect.poll(() => stubLog(h).length).toBe(1)
   expect(stubLog(h)[0].cwd).toBe(join(h.tmp, 'hq'))
