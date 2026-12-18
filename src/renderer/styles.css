@@ -172,6 +172,9 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .ghead, .gsec { margin: 0; display: flex; align-items: center; justify-content: space-between; padding-right: 10px; }
 .ghead button, .gsec button { display: flex; align-items: center; gap: 4px; background: none; border: 0; padding: 4px 10px; font-weight: 600; font-size: 13px; color: #C9C7C1; }
 .gsec button { font-size: 12px; color: var(--muted); }
+.gsec .glabel { display: flex; align-items: center; gap: 4px; padding: 4px 10px; font-weight: 600; font-size: 12px; color: var(--muted); }
+.shalf .gsec { padding-right: 0; }
+.shalf .gsec button, .shalf .gsec .glabel { padding-left: 0; }
 .gcount { font: 11px var(--mono); background: #2C2F37; border-radius: 9px; padding: 0 6px; }
 .gchanges { list-style: none; margin: 0; padding: 0; }
 .gchange { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 0 10px 0 22px; background: none; border: 0; border-radius: 6px; text-align: left; overflow: hidden; white-space: nowrap; }

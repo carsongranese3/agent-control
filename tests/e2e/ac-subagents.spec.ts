@@ -25,7 +25,8 @@ test('board line while a subagent runs; Sessions pane lists them, the centre sho
 
   await w.getByRole('button', { name: /subs/ }).first().click()
   const pane = h.page.getByRole('region', { name: 'Subagents' })
-  await expect(pane.getByRole('heading')).toHaveText('Subagents in subs')
+  await expect(pane.getByRole('heading', { level: 2 })).toHaveText('Subagents in subs')
+  await expect(pane.getByRole('heading', { level: 3 })).toHaveText(['Running2']) // Finished appears only once one finishes
   const qa = pane.getByRole('button', { name: 'qa-agent: stub qa-agent task, running' })
   await expect(pane.getByRole('button', { name: 'Explore: stub Explore task, running' })).toBeVisible()
   await qa.click() // running: the centre shows what it runs now
@@ -40,8 +41,15 @@ test('board line while a subagent runs; Sessions pane lists them, the centre sho
   await cmds.getByRole('button', { name: /^Commands/ }).click()
   await expect(cmds.locator('.pill.tag')).toHaveText(['Explore', 'qa-agent']) // newest first
 
+  // a finished subagent moves out of Running into Finished, closed until opened
+  const finished = pane.getByRole('button', { name: /^Finished/ })
+  await expect(finished).toHaveAttribute('aria-expanded', 'false', { timeout: 6000 })
+  await expect(pane.getByRole('heading', { level: 3 })).toHaveText(['Running1', /Finished1$/])
   const done = pane.getByRole('button', { name: 'qa-agent: stub qa-agent task, done' })
-  await expect(done).toBeVisible({ timeout: 6000 })
+  await expect(done).toHaveCount(0)
+  await finished.click()
+  await expect(finished).toHaveAttribute('aria-expanded', 'true')
+  await expect(done).toBeVisible()
   const summary = () => h.page.evaluate((id) => window.agentControl.listChats().then((l) => l.find((x) => x.id === id)?.subagents), c.id)
   await expect.poll(async () => (await summary())?.running).toBe(1)
   await done.click()
@@ -67,7 +75,8 @@ test('board line while a subagent runs; Sessions pane lists them, the centre sho
   await api.write(h, c.id, ':perm\n') // a permission prompt would swallow the typed request
   await expect(pane.getByRole('textbox', { name: 'Subagent task' })).toBeDisabled()
   await api.write(h, c.id, ':exit 3\n') // the background one is marked stopped; New subagent turns off
-  await expect(pane.getByRole('button', { name: 'Explore: stub Explore task, stopped' })).toBeVisible()
+  await expect(pane.getByRole('button', { name: 'Explore: stub Explore task, stopped' })).toBeVisible() // Finished stays open
+  await expect(pane.getByRole('heading', { level: 3 })).toHaveText([/Finished2$/])
   await expect(pane.getByRole('button', { name: 'New subagent in subs' })).toBeDisabled()
   await expect.poll(summary).toBeUndefined()
 })
@@ -75,7 +84,7 @@ test('board line while a subagent runs; Sessions pane lists them, the centre sho
 test('Settings New subagent box off hides the New subagent form; the subagent list stays', async () => {
   h = await launchWith({})
   const c = await api.startWorking(h, 'alpha', 'subs')
-  await api.write(h, c.id, ':sub qa-agent 3000 done\n')
+  await api.write(h, c.id, ':sub qa-agent 30000 done\n')
   await h.page.getByRole('button', { name: 'Settings' }).click()
   const sw = h.page.getByRole('switch', { name: 'New subagent box' })
   await expect(sw).toBeChecked()
@@ -86,7 +95,7 @@ test('Settings New subagent box off hides the New subagent form; the subagent li
   await h.page.getByRole('button', { name: 'Chats', exact: true }).click()
   await card(h, 'subs').getByRole('button', { name: /subs/ }).first().click()
   const pane = h.page.getByRole('region', { name: 'Subagents' })
-  await expect(pane.getByRole('button', { name: /^qa-agent: / })).toBeVisible()
+  await expect(pane.getByRole('button', { name: /^qa-agent: .*, running$/ })).toBeVisible()
   await expect(pane.getByRole('textbox', { name: 'Subagent task' })).toHaveCount(0)
   await expect(pane.getByRole('button', { name: /^New subagent/ })).toHaveCount(0)
 })

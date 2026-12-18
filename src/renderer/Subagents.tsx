@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Chat, ChatSubagent } from '../shared/types'
+import { Chevron } from './GitPanel'
 import { GhMarkdown } from './Preview'
 import { elapsed, useNow } from './util'
 
@@ -33,6 +34,8 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
   const [agent, setAgent] = useState(BUILT_IN[0])
   const [task, setTask] = useState('')
   const [manual, setManual] = useState(false) // Settings: New subagent box
+  const [showDone, setShowDone] = useState(false) // Finished starts closed for each chat
+  useEffect(() => setShowDone(false), [chat?.id])
   useEffect(() => { api.getNewSubagent().then(setManual).catch(() => {}) }, [])
   useEffect(() => { // only agents this chat can run: the user's ~/.claude/agents and its repo's .claude/agents
     setAgents(BUILT_IN)
@@ -45,6 +48,17 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
   // A permission prompt would take the typed text and Enter as its answer.
   const off = !chat ? 'Open a chat first' : chat.status === 'exited' ? 'This chat exited'
     : chat.needsReason === 'permission' ? 'Answer the permission prompt first' : blockedReason
+
+  const newest = [...list].reverse()
+  const running = newest.filter((a) => a.state === 'running'), finished = newest.filter((a) => a.state !== 'running')
+  const row = (a: ChatSubagent) => (
+    <button key={a.id} className="srow" aria-label={rowLabel(a)} aria-current={selected === a.id ? 'true' : undefined} onClick={() => onOpen(a.id)}>
+      <span className={`cmark ${a.state === 'running' ? 'run' : a.state === 'done' ? 'ok' : 'stop'}`} aria-hidden="true">{MARK[a.state]}</span>
+      <span className="grow stitle">{a.type}</span>
+      <span className="mono muted small">{elapsed(a.startedAt, a.endedAt ?? now)}</span>
+      {a.description && <span className="sdesc muted small">{a.description}</span>}
+    </button>
+  )
 
   function submit(e?: React.FormEvent) {
     e?.preventDefault()
@@ -64,16 +78,16 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
       <h2>{chat ? `Subagents in ${chat.title}` : 'Subagents'}</h2>
       {!chat ? <p className="muted small">Open a chat to see its subagents.</p>
         : list.length === 0 ? <p className="muted small">No subagents yet.</p> : (
-          <div className="slist">
-            {[...list].reverse().map((a) => (
-              <button key={a.id} className="srow" aria-label={rowLabel(a)} aria-current={selected === a.id ? 'true' : undefined} onClick={() => onOpen(a.id)}>
-                <span className={`cmark ${a.state === 'running' ? 'run' : a.state === 'done' ? 'ok' : 'stop'}`} aria-hidden="true">{MARK[a.state]}</span>
-                <span className="grow stitle">{a.type}</span>
-                <span className="mono muted small">{elapsed(a.startedAt, a.endedAt ?? now)}</span>
-                {a.description && <span className="sdesc muted small">{a.description}</span>}
-              </button>
-            ))}
-          </div>
+          <>
+            {running.length > 0 && <>
+              <h3 className="gsec"><span className="glabel">Running<span className="gcount">{running.length}</span></span></h3>
+              <div className="slist">{running.map(row)}</div>
+            </>}
+            {finished.length > 0 && <>
+              <h3 className="gsec"><button aria-expanded={showDone} onClick={() => setShowDone(!showDone)}><Chevron open={showDone} />Finished<span className="gcount">{finished.length}</span></button></h3>
+              {showDone && <div className="slist">{finished.map(row)}</div>}
+            </>}
+          </>
         )}
       {manual && <form onSubmit={submit} className="newchat">
         <label className="sr" htmlFor="ws-agent">Agent</label>
