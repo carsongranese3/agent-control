@@ -5,6 +5,7 @@ directories:
 files:
   - out/**
   - package.json
+  - "!node_modules/node-pty/prebuilds/darwin-x64/**"   # unused Intel binaries make macOS warn "Support Ending for Intel-based Apps"
 asarUnpack:
   - node_modules/node-pty/**
 extraResources:
@@ -20,4 +21,4 @@ mac:
   target:
     - target: dir
       arch: arm64
-  identity: null   # unsigned: personal use
+  # identity: unset, so electron-builder signs with the keychain's certificate (or CSC_NAME), keeping macOS permissions across rebuilds
