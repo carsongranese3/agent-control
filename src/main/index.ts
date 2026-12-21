@@ -219,10 +219,12 @@ const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
 }
 
-async function startChat(root: unknown, repo: unknown, name: unknown): Promise<Result<Chat>> {
+async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: unknown): Promise<Result<Chat>> {
   const r = resolveIn(root, repo)
   if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
   if (name !== undefined && (typeof name !== 'string' || name.includes('\0'))) return err('INVALID_ARGUMENT', 'Invalid name')
+  // A first prompt goes to claude as its last positional arg: plain text only, never something claude would read as a flag.
+  if (prompt !== undefined && (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000 || /^\s*-|[\u0000-\u001f\u007f-\u009f]/.test(prompt))) return err('INVALID_ARGUMENT', 'Invalid prompt')
   const claude = findClaude(loginEnv.PATH)
   setState({ claudeFound: !!claude })
   if (!claude) return err('CLAUDE_MISSING', 'claude not found on PATH')
@@ -234,7 +236,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
     title: makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
     ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: 'input' })
   }
-  // Args array only, never a shell string. The chat name stays in the app; nothing is sent to claude.
+  // Args array only, never a shell string. The chat name stays in the app; only an optional first prompt is sent to claude.
   const args = status.on ? ['--settings', settingsFile] : []
   if (store.chrome) args.push('--chrome') // Settings: Chats use Chrome (the user's real Chrome and its sign-ins)
   const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
@@ -254,6 +256,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown): Promise<R
   }
   // api.md §3: our `open` shim first on PATH (and as $BROWSER) sends the chat's web URLs to its Browser tab.
   if (status.on) Object.assign(env, { PATH: `${shimDir}:${loginEnv.PATH ?? ''}`, BROWSER: join(shimDir, 'open') })
+  if (prompt !== undefined) args.push(prompt as string)
   try {
     chats.start({ autoTitle: chat.title === 'New chat', chat, file: claude, args, cwd: r.path, env })
   } catch (e) {
@@ -508,7 +511,7 @@ function registerIpc() {
   handle('roots:remove', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => removeRoot(id))
   handle('entries:setFolder', err('INVALID_ARGUMENT', 'Invalid sender'), (id, reset) => setEntryFolder(id, reset))
   handle('entries:items', [], (id: unknown) => {
-    if (id !== 'skills' && id !== 'agents' && id !== 'plugins') return []
+    if (id !== 'hq' && id !== 'skills' && id !== 'agents' && id !== 'plugins') return []
     const r = resolveIn(id, ENTRY_NAMES[id])
     return r.ok ? listEntryItems(id, r.path) : []
   })
@@ -539,7 +542,7 @@ function registerIpc() {
   }
   handle('git:commit', { ok: false, message: 'Invalid sender' }, gitWrite((p, m) => git.commit(p, m)))
   handle('git:push', { ok: false, message: 'Invalid sender' }, gitWrite((p) => git.push(p)))
-  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name) => startChat(root, repo, name))
+  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name, prompt) => startChat(root, repo, name, prompt))
   handle('chats:end', undefined, (id) => { if (isUuid(id)) chats.end(id) })
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())

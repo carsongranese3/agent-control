@@ -191,8 +191,28 @@ export function parseFrontmatter(text: string): { name: string | null; descripti
 const head = (file: string) => readBytes(file, 'start', 64 * 1024)?.text ?? ''
 const byName = (a: { name: string }, b: { name: string }) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())
 
+/** HQ area header lines (api.md §2 listEntryItems hq): `Purpose:` and `Last reviewed:` (a YYYY-MM-DD date or `never`). */
+export function parseAreaHeader(text: string): { description: string | null; reviewed: string | null } {
+  const line = (k: string) => new RegExp(`^${k}:[ \\t]*(.*)$`, 'mi').exec(text)?.[1] ?? ''
+  const r = line('Last reviewed').trim()
+  return { description: clean(line('Purpose')), reviewed: /^\d{4}-\d{2}-\d{2}$/.test(r) || r.toLowerCase() === 'never' ? r.toLowerCase() : null }
+}
+
+function hqItems(folder: string): EntryItem[] {
+  const out: EntryItem[] = []
+  for (const n of readdirSync(folder).filter((x) => !x.startsWith('.') && !isHidden(x)).slice(0, MAX_CANDIDATES)) {
+    const d = confine(folder, n, false)
+    if (!d.ok || !statSync(d.real).isDirectory()) continue // files and folders symlinked out of HQ are not areas
+    const c = confine(folder, `${n}/CLAUDE.md`, false)
+    const ok = c.ok && statSync(c.real).isFile()
+    out.push({ name: clean(n) ?? n, file: ok ? `${n}/CLAUDE.md` : null, group: null, ...(ok ? parseAreaHeader(head(c.real)) : { description: null, reviewed: null }) })
+  }
+  return out.sort(byName).slice(0, MAX_ITEMS)
+}
+
 export function listEntryItems(kind: unknown, folder: string): EntryItem[] {
   try {
+    if (kind === 'hq') return hqItems(folder)
     if (kind === 'plugins') return pluginItems(folder)
     if (kind !== 'skills' && kind !== 'agents') return []
     const out: EntryItem[] = []

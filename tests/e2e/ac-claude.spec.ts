@@ -259,7 +259,7 @@ test('Agents with team subfolders: teams page, team list with shared agents, Bac
   await expect(open('other')).toBeVisible()
 })
 
-test('HQ entry opens ~/hq as a project and starts chats there; a missing folder offers Choose HQ folder', async () => {
+test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~/hq; a missing folder offers Choose HQ folder', async () => {
   h = await launchWith({
     setup: (f) => {
       const d = join(f.tmp, 'hq'), real = join(f.tmp, 'Saved for Later'), area = join(d, 'saved-for-later')
@@ -270,11 +270,31 @@ test('HQ entry opens ~/hq as a project and starts chats there; a missing folder 
       mkdirSync(join(f.tmp, 'elsewhere'))
       mkdirSync(join(area, '.claude'), { recursive: true })
       writeFileSync(join(area, '.claude', 'settings.json'), JSON.stringify({ permissions: { additionalDirectories: [real] } }))
+      writeFileSync(join(area, 'CLAUDE.md'), '# Saved for Later\nPurpose: Notes I text myself.\nLast reviewed: never\n')
       symlinkSync(join(real, 'Gift Ideas'), join(area, 'Gift Ideas'))
       symlinkSync(join(f.tmp, 'elsewhere'), join(area, 'Elsewhere'))
     }
   })
   await rail().getByRole('button', { name: 'Open HQ' }).click()
+  await expect(h.page.locator('#board-h1')).toHaveText('HQ')
+  await expect(h.page.getByText('2 areas in')).toBeVisible()
+  const card = h.page.getByRole('button', { name: 'Open saved-for-later' })
+  await expect(card).toContainText('Notes I text myself.')
+  await expect(card).toContainText('Never reviewed')
+  await expect(card).toContainText('Due')
+  await expect(h.page.getByRole('button', { name: 'Open public-image' })).not.toContainText('Due')
+  await card.click() // opens HQ with the area's CLAUDE.md previewed
+  await expect(h.page.locator('#project-h1')).toHaveText('HQ')
+  await expect(h.page.locator('[data-preview]')).toContainText('Notes I text myself.')
+  await h.page.getByRole('button', { name: 'HQ', exact: true }).click() // Back to the HQ page
+  await expect(h.page.locator('#board-h1')).toHaveText('HQ')
+  await h.page.getByRole('button', { name: 'Run checkup' }).click()
+  await expect.poll(() => stubLog(h).length).toBe(1)
+  expect(stubLog(h)[0].cwd).toBe(join(h.tmp, 'hq'))
+  expect(stubLog(h)[0].argv.at(-1)).toBe('/checkup')
+  await expect(h.page.locator('#chat-h1')).toHaveText('Checkup')
+  await rail().getByRole('button', { name: 'Open HQ' }).click()
+  await h.page.getByRole('button', { name: 'Open all of HQ' }).click()
   await expect(h.page.locator('#project-h1')).toHaveText('HQ')
   await expect(h.page.locator('.md')).toContainText('One folder per area of my life.')
   await expandPanel(h, 'Files')
@@ -296,10 +316,38 @@ test('HQ entry opens ~/hq as a project and starts chats there; a missing folder 
   await box.press('Meta+s')
   await expect(h.page.getByRole('alert').filter({ hasText: "Can't save: linked folders are view-only." })).toBeVisible()
   await sessions(h).getByRole('button', { name: 'New chat in HQ' }).click()
-  await expect.poll(() => stubLog(h).length).toBe(1)
-  expect(stubLog(h)[0].cwd).toBe(join(h.tmp, 'hq'))
+  await expect.poll(() => stubLog(h).length).toBe(2)
+  expect(stubLog(h)[1].cwd).toBe(join(h.tmp, 'hq'))
   await closeApp(h)
 
   h = await launchWith()
   await expect(rail().getByRole('button', { name: 'Choose HQ folder' })).toBeVisible()
+})
+
+test('startChat prompt: validated; rejected prompts start nothing, a good one is the last argv', async () => {
+  h = await launchWith({ setup: (f) => { mkdirSync(join(f.tmp, 'hq', 'school'), { recursive: true }) } })
+  const bad = ['', '   ', '-p x', '  --dangerously-skip-permissions', 'a\nb', 'a\u0000b', 'a\u001bb', 'x'.repeat(2001), 42 as unknown as string]
+  for (const p of bad) expect(await h.page.evaluate((x) => window.agentControl.startChat('hq', 'HQ', 'c', x), p)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
+  await sleep(300)
+  expect(stubLog(h).length).toBe(0)
+  expect(await h.page.evaluate(() => window.agentControl.startChat('hq', 'HQ', 'c', 'x'.repeat(2000)))).toMatchObject({ ok: true })
+  await expect.poll(() => stubLog(h).length).toBe(1)
+})
+
+test('HQ page: an empty ~/hq still shows All of HQ; Esc in an area preview goes Back to the HQ page', async () => {
+  h = await launchWith({ setup: (f) => { mkdirSync(join(f.tmp, 'hq'), { recursive: true }) } })
+  await rail().getByRole('button', { name: 'Open HQ' }).click()
+  await expect(h.page.getByRole('button', { name: 'Open all of HQ' })).toBeVisible()
+  await expect(h.page.getByText('0 areas in')).toBeVisible()
+  await closeApp(h)
+  h = await launchWith({ setup: (f) => { const a = join(f.tmp, 'hq', 'school'); mkdirSync(a, { recursive: true }); writeFileSync(join(a, 'CLAUDE.md'), '# School\nPurpose: Classes.\nLast reviewed: 2000-01-01\n') } })
+  await rail().getByRole('button', { name: 'Open HQ' }).click()
+  await h.page.getByRole('button', { name: 'Open school' }).click()
+  await expect(h.page.locator('#project-h1')).toHaveText('HQ')
+  await expect(h.page.locator('[data-preview]')).toBeVisible()
+  await h.page.keyboard.press('Escape') // closes the preview
+  await expect(h.page.locator('[data-preview]')).toHaveCount(0)
+  await h.page.keyboard.press('Escape') // Back
+  await expect(h.page.locator('#board-h1')).toHaveText('HQ')
+  await expect(h.page.getByRole('button', { name: 'Open school' })).toContainText('Due')
 })

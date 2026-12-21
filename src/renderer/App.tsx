@@ -14,7 +14,7 @@ const api = window.agentControl
 interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; file?: string; prev: View }
 interface ChatV { kind: 'chat'; chatId: string; fresh: boolean; vt?: string; prev: View }
 type View = ProjView | ChatV | null
-export type Tab = 'chats' | 'projects' | 'github' | 'skills' | 'agents' | 'plugins' | 'settings'
+export type Tab = 'chats' | 'projects' | 'github' | 'hq' | 'skills' | 'agents' | 'plugins' | 'settings'
 
 const TABS: [Tab, string, string][] = [
   ['chats', 'Chats', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
@@ -31,7 +31,7 @@ const ENTRY: Record<string, [string, string]> = {
   agents: ['Agents', 'M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 010 6M18 14c2 .7 3 2.8 3 6M12 8a3.2 3.2 0 11-6.4 0 3.2 3.2 0 016.4 0z'],
   plugins: ['Plugins', 'M9 3v4M15 3v4M7 7h10v4a5 5 0 01-10 0zM12 16v5']
 }
-const isListed = (t: Tab) => t === 'skills' || t === 'agents' || t === 'plugins' // entries with a card page
+const isListed = (t: Tab) => t === 'hq' || t === 'skills' || t === 'agents' || t === 'plugins' // entries with a card page
 const isEntry = (root?: string) => !!root && Object.hasOwn(ENTRY, root)
 const icon = (d: string) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 
@@ -139,10 +139,10 @@ export default function App() {
     load()
   }
 
-  async function newChat(root: string, repo: string, name?: string) {
+  async function newChat(root: string, repo: string, name?: string, prompt?: string) {
     setError(null)
     setLastProj({ root, name: repo })
-    const r = await api.startChat(root, repo, name)
+    const r = await api.startChat(root, repo, name, prompt)
     if (!r.ok) {
       setError(r.error.code === 'REPO_GONE' ? 'That repo is gone.' : r.error.message)
       return false
@@ -205,7 +205,7 @@ export default function App() {
   }, [pages, chats, view, wsKey])
   // An ended chat's page is dropped.
   useEffect(() => setPages((p) => { const k = Object.keys(p).filter((id) => chats.some((c) => c.id === id)); return k.length === Object.keys(p).length ? p : Object.fromEntries(k.map((id) => [id, p[id]])) }), [chats])
-  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : isListed(tab) && view?.kind === 'project' ? `All ${tab}` : tab === 'projects' && view?.kind === 'project' ? 'All projects' : tab === 'github' && view?.kind === 'project' ? 'GitHub' : 'All chats'
+  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : isListed(tab) && view ? (tab === 'hq' ? 'HQ' : `All ${tab}`) : tab === 'projects' && view?.kind === 'project' ? 'All projects' : tab === 'github' && view?.kind === 'project' ? 'GitHub' : 'All chats'
 
   return (
     <div className="shell">
@@ -267,7 +267,8 @@ export default function App() {
           />
         ) : isListed(tab) ? (
           <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects} team={team} onTeam={(t) => go(() => setTeam(t), 'board-h1')}
-            onAllFiles={() => openProject(tab, ENTRY[tab][0])} onOpen={(f) => openProject(tab, ENTRY[tab][0], undefined, f ?? undefined)} />
+            onAllFiles={() => openProject(tab, ENTRY[tab][0])} onOpen={(f) => openProject(tab, ENTRY[tab][0], undefined, f ?? undefined)}
+            onCheckup={() => newChat('hq', 'HQ', 'Checkup', '/checkup')} />
         ) : tab === 'settings' ? (
           <Settings />
         ) : tab !== 'github' && (

@@ -101,3 +101,25 @@ describe('listEntryItems plugins', () => {
     expect(listEntryItems('plugins', tmp())).toEqual([])
   })
 })
+
+describe('listEntryItems hq', () => {
+  const d = tmp()
+  put(join(d, 'CLAUDE.md'), '# HQ')
+  put(join(d, 'school/CLAUDE.md'), '# School\nPath: /x\nPurpose:  Schoolwork  and records.\nCheckup tasks: none\nLast reviewed: never\n')
+  put(join(d, 'writing/CLAUDE.md'), '# Writing\nPurpose: Posts.\nLast reviewed: 2026-12-18\n')
+  put(join(d, 'odd/CLAUDE.md'), '# Odd\nLast reviewed: soon\n')
+  mkdirSync(join(d, 'bare'))
+  mkdirSync(join(d, '.claude'))
+  const out = tmp()
+  symlinkSync(out, join(d, 'linked-out'))
+  const items = listEntryItems('hq', d)
+  it('lists area folders only, sorted, skipping dot folders, files and folders linked out', () => {
+    expect(items.map((i) => i.name)).toEqual(['bare', 'odd', 'school', 'writing'])
+  })
+  it('reads Purpose and Last reviewed', () => {
+    expect(items.find((i) => i.name === 'school')).toEqual({ name: 'school', description: 'Schoolwork and records.', file: 'school/CLAUDE.md', group: null, reviewed: 'never' })
+    expect(items.find((i) => i.name === 'writing')?.reviewed).toBe('2026-12-18')
+    expect(items.find((i) => i.name === 'odd')).toMatchObject({ description: null, reviewed: null })
+    expect(items.find((i) => i.name === 'bare')).toEqual({ name: 'bare', description: null, file: null, group: null, reviewed: null })
+  })
+})

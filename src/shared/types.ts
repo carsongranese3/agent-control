@@ -128,6 +128,7 @@ export interface EntryItem {
   description: string | null   // plain text, max 300 chars
   file: string | null          // path relative to the entry folder, for readFile(<id>, <EntryName>, file); null = nothing to preview
   group: string | null         // agents only: the subfolder the .md is in (first path segment of `file`, also when symlinked out); null for top-level agents, skills, plugins
+  reviewed?: string | null     // hq only: the area's `Last reviewed:` (YYYY-MM-DD or 'never'); null when missing or unreadable
 }
 export type Result<T> =
   | { ok: true; value: T }
@@ -187,7 +188,7 @@ export interface AgentControlApi {
   addRoot(): Promise<Result<{ root: Root; added: boolean }>>   // added=false: duplicate, root is the existing one
   removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op
   setEntryFolder(id: string, reset?: boolean): Promise<Result<Root[]>> // folder dialog for a rail entry, or reset to its default; resolves to AppState.entries
-  listEntryItems(id: string): Promise<EntryItem[]>                     // 'skills' | 'agents' | 'plugins'; never rejects
+  listEntryItems(id: string): Promise<EntryItem[]>                     // 'hq' | 'skills' | 'agents' | 'plugins'; never rejects
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
   writeFile(root: string, repo: string, relPath: string, text: string): Promise<GitResult>
@@ -195,7 +196,7 @@ export interface AgentControlApi {
   gitStatus(root: string, repo: string): Promise<GitState>
   gitCommit(root: string, repo: string, message: string): Promise<GitResult>
   gitPush(root: string, repo: string): Promise<GitResult>
-  startChat(root: string, repo: string, name?: string): Promise<Result<Chat>>
+  startChat(root: string, repo: string, name?: string, prompt?: string): Promise<Result<Chat>>
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>
   listChats(): Promise<Chat[]>

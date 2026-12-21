@@ -192,6 +192,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .cmark { flex: none; width: 12px; text-align: center; font: 11px var(--mono); }
 .cmark.run { color: var(--working); } .cmark.ok { color: var(--git-add); } .cmark.bad { color: var(--git-del); }
 .cmark.stop { color: var(--faint); }
+.pill.due { border-color: var(--needs); color: var(--needs); }
 .pill.tag { flex: none; font-size: 11px; padding: 0 6px; }
 .subs { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--working); }
 .sreport { margin: 2px 10px 6px 28px; padding: 10px 12px; background: #14151A; border: 1px solid #24262D; border-radius: 6px; }
