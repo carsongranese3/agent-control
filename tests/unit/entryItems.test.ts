@@ -116,10 +116,10 @@ describe('listEntryItems hq', () => {
   it('lists area folders only, sorted, skipping dot folders, files and folders linked out', () => {
     expect(items.map((i) => i.name)).toEqual(['bare', 'odd', 'school', 'writing'])
   })
-  it('reads Purpose and Last reviewed', () => {
-    expect(items.find((i) => i.name === 'school')).toEqual({ name: 'school', description: 'Schoolwork and records.', file: 'school/CLAUDE.md', group: null, reviewed: 'never' })
-    expect(items.find((i) => i.name === 'writing')?.reviewed).toBe('2026-12-18')
-    expect(items.find((i) => i.name === 'odd')).toMatchObject({ description: null, reviewed: null })
-    expect(items.find((i) => i.name === 'bare')).toEqual({ name: 'bare', description: null, file: null, group: null, reviewed: null })
+  it('reads Purpose', () => {
+    expect(items.find((i) => i.name === 'school')).toEqual({ name: 'school', description: 'Schoolwork and records.', file: 'school/CLAUDE.md', group: null })
+    expect(items.find((i) => i.name === 'writing')?.description).toBe('Posts.')
+    expect(items.find((i) => i.name === 'odd')).toMatchObject({ description: null })
+    expect(items.find((i) => i.name === 'bare')).toEqual({ name: 'bare', description: null, file: null, group: null })
   })
 })

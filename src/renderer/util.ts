@@ -117,14 +117,3 @@ export function splitFrontmatter(text: string): { meta: [string, string][]; body
   }
   return meta.length ? { meta, body: text.slice(m[0].length) } : { meta: [], body: text }
 }
-
-/** HQ area card (api.md §2 listEntryItems hq): its review age and whether it is Due (never reviewed, or more than 14 days ago). */
-export function reviewAge(reviewed: string | null | undefined, now: Date): { label: string; due: boolean } | null {
-  if (reviewed === 'never') return { label: 'Never reviewed', due: true }
-  const m = reviewed ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(reviewed) : null
-  if (!m) return null
-  // Calendar days in local time, so "today" flips at midnight, not 24h after the review.
-  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(+m[1], +m[2] - 1, +m[3]).getTime()) / 864e5)
-  if (Number.isNaN(days)) return null
-  return { label: days <= 0 ? 'Reviewed today' : days === 1 ? 'Reviewed yesterday' : `Reviewed ${days} days ago`, due: days > 14 }
-}

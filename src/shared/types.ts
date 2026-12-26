@@ -128,7 +128,6 @@ export interface EntryItem {
   description: string | null   // plain text, max 300 chars
   file: string | null          // path relative to the entry folder, for readFile(<id>, <EntryName>, file); null = nothing to preview
   group: string | null         // agents only: the subfolder the .md is in (first path segment of `file`, also when symlinked out); null for top-level agents, skills, plugins
-  reviewed?: string | null     // hq only: the area's `Last reviewed:` (YYYY-MM-DD or 'never'); null when missing or unreadable
 }
 export type Result<T> =
   | { ok: true; value: T }

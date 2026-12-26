@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { EntryItem, Project } from '../shared/types'
 import { BackButton } from './ChatView'
-import { reviewAge } from './util'
 
 const api = window.agentControl
 
 // The HQ / Skills / Agents / Plugins page: one card per item, like the Projects tab (docs/api.md §2 listEntryItems).
 // Agents with team subfolders get a teams page first; `team` (kept in App so Back from an opened agent returns to it) picks one team's list.
-// HQ: an "All of HQ" card first, then one card per area with its review age; Run checkup starts an HQ chat running /checkup.
+// HQ: an "All of HQ" card first, then one card per area; Run checkup starts an HQ chat running /checkup.
 export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, onOpen, onCheckup }: {
   id: string; name: string; display: string; projects: Project[] | null; team: string | null; onTeam(t: string | null): void
   onAllFiles(): void; onOpen(file: string | null): void; onCheckup?(): void
@@ -22,7 +21,6 @@ export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, o
 
   const hq = id === 'hq'
   const [noun, nouns] = hq ? ['area', 'areas'] : [id.slice(0, -1), id]
-  const now = new Date()
   const isShared = (g: string | null) => g?.toLowerCase() === 'shared'
   const teams = items && id === 'agents' ? [...new Set(items.flatMap((i) => i.group ? [i.group] : []))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })) : []
   const inTeam = (t: string) => (items ?? []).filter((i) => i.group === t || (!isShared(t) && isShared(i.group)))
@@ -80,17 +78,12 @@ export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, o
                   <span className="desc">{plural(inTeam(t).length)}</span>
                 </button>
               ))}
-              {items.filter((it) => !it.group).map((it, i) => {
-                const age = hq ? reviewAge(it.reviewed, now) : null
-                return (
-                  <button className="proj" key={`${i}:${it.name}`} aria-label={`Open ${it.name}`} aria-describedby={age ? `age-${i}` : undefined} onClick={() => onOpen(it.file)}>
-                    <span className="pname">{it.name}</span>
-                    {age?.due && <span className="pills"><span className="pill due">Due</span></span>}
-                    {it.description && <span className="desc clamp">{it.description}</span>}
-                    {age && <span className="muted small" id={`age-${i}`}>{age.due ? `Due. ${age.label}` : age.label}</span>}
-                  </button>
-                )
-              })}
+              {items.filter((it) => !it.group).map((it, i) => (
+                <button className="proj" key={`${i}:${it.name}`} aria-label={`Open ${it.name}`} onClick={() => onOpen(it.file)}>
+                  <span className="pname">{it.name}</span>
+                  {it.description && <span className="desc clamp">{it.description}</span>}
+                </button>
+              ))}
             </div>
           )}
       </section>

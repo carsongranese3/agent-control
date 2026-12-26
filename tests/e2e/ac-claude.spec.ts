@@ -280,9 +280,7 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
   await expect(h.page.getByText('2 areas in')).toBeVisible()
   const card = h.page.getByRole('button', { name: 'Open saved-for-later' })
   await expect(card).toContainText('Notes I text myself.')
-  await expect(card).toContainText('Never reviewed')
-  await expect(card).toContainText('Due')
-  await expect(h.page.getByRole('button', { name: 'Open public-image' })).not.toContainText('Due')
+  await expect(card).not.toContainText(/reviewed|Due/) // review dates stay metadata for /checkup, not shown
   await card.click() // opens HQ with the area's CLAUDE.md previewed
   await expect(h.page.locator('#project-h1')).toHaveText('HQ')
   await expect(h.page.locator('[data-preview]')).toContainText('Notes I text myself.')
@@ -349,5 +347,4 @@ test('HQ page: an empty ~/hq still shows All of HQ; Esc in an area preview goes 
   await expect(h.page.locator('[data-preview]')).toHaveCount(0)
   await h.page.keyboard.press('Escape') // Back
   await expect(h.page.locator('#board-h1')).toHaveText('HQ')
-  await expect(h.page.getByRole('button', { name: 'Open school' })).toContainText('Due')
 })

@@ -191,12 +191,8 @@ export function parseFrontmatter(text: string): { name: string | null; descripti
 const head = (file: string) => readBytes(file, 'start', 64 * 1024)?.text ?? ''
 const byName = (a: { name: string }, b: { name: string }) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())
 
-/** HQ area header lines (api.md §2 listEntryItems hq): `Purpose:` and `Last reviewed:` (a YYYY-MM-DD date or `never`). */
-export function parseAreaHeader(text: string): { description: string | null; reviewed: string | null } {
-  const line = (k: string) => new RegExp(`^${k}:[ \\t]*(.*)$`, 'mi').exec(text)?.[1] ?? ''
-  const r = line('Last reviewed').trim()
-  return { description: clean(line('Purpose')), reviewed: /^\d{4}-\d{2}-\d{2}$/.test(r) || r.toLowerCase() === 'never' ? r.toLowerCase() : null }
-}
+/** An HQ area's `Purpose:` header line (api.md §2 listEntryItems hq). */
+const areaPurpose = (text: string) => clean(/^Purpose:[ \t]*(.*)$/mi.exec(text)?.[1] ?? '')
 
 function hqItems(folder: string): EntryItem[] {
   const out: EntryItem[] = []
@@ -205,7 +201,7 @@ function hqItems(folder: string): EntryItem[] {
     if (!d.ok || !statSync(d.real).isDirectory()) continue // files and folders symlinked out of HQ are not areas
     const c = confine(folder, `${n}/CLAUDE.md`, false)
     const ok = c.ok && statSync(c.real).isFile()
-    out.push({ name: clean(n) ?? n, file: ok ? `${n}/CLAUDE.md` : null, group: null, ...(ok ? parseAreaHeader(head(c.real)) : { description: null, reviewed: null }) })
+    out.push({ name: clean(n) ?? n, file: ok ? `${n}/CLAUDE.md` : null, description: ok ? areaPurpose(head(c.real)) : null, group: null })
   }
   return out.sort(byName).slice(0, MAX_ITEMS)
 }
