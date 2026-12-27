@@ -46,6 +46,19 @@ export function captureLoginEnv(): Promise<Record<string, string>> {
   })
 }
 
+/** `claude --version` output -> does it know the Interrupt hook (v2.1.335+)? Older ones open a Settings Warning at every start if a settings file names it. */
+export function knowsInterrupt(version: string): boolean {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version.trim())
+  if (!m) return false
+  const [a, b, c] = m.slice(1).map(Number)
+  return a > 2 || (a === 2 && (b > 1 || (b === 1 && c >= 335)))
+}
+
+/** Its `--version` output; '' on any error. */
+export const claudeVersion = (file: string, env: Record<string, string>) => new Promise<string>((resolve) => {
+  execFile(file, ['--version'], { env, timeout: 5_000 }, (e, out) => resolve(e ? '' : out)).stdin?.end()
+})
+
 export function findClaude(pathVar: string | undefined): string | null {
   for (const dir of (pathVar ?? '').split(':')) {
     if (!dir.startsWith('/')) continue

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import type { AppState, Chat, ErrorCode, Result, Root, TerminalInfo } from '../shared/types'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
-import { captureLoginEnv, findClaude, withoutClaudeSession } from './env'
+import { captureLoginEnv, claudeVersion, findClaude, knowsInterrupt, withoutClaudeSession } from './env'
 import { createGit } from './git'
 import { createGitHub } from './github'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
@@ -229,6 +229,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   setState({ claudeFound: !!claude })
   if (!claude) return err('CLAUDE_MISSING', 'claude not found on PATH')
 
+  if (status.on) await writeHooks(claude).catch((e) => console.error('[status] hooks file not updated:', (e as Error).message)) // claude may have updated itself since launch
   const id = randomUUID()
   const now = Date.now()
   const chat: Chat = {
@@ -278,8 +279,26 @@ function openFromChat(chatId: string, url: unknown) {
   if (!ok || !chats.get(chatId)) return console.error('[socket] dropped: bad open-url message')
   win?.webContents.send('browser:open', { chatId, url, show: store.showBrowser })
 }
+const hookSh = join(RES, 'hook', 'hook.sh')
+let hooksFor: string | undefined // the claude binary (real path + mtime) the hooks file was last written for
+/** The app-owned --settings file (api.md §3). Names Interrupt only if this claude knows it. */
+async function writeHooks(claude: string) {
+  const key = `${real(claude)}:${statSync(claude).mtimeMs}`
+  if (key === hooksFor) return
+  const v = await claudeVersion(claude, loginEnv)
+  if (key === hooksFor) return // a parallel call wrote it, and a chat may be reading it now
+  writeHooksFile(knowsInterrupt(v) ? [...HOOK_EVENTS, 'Interrupt'] : HOOK_EVENTS)
+  hooksFor = key
+}
+function writeHooksFile(events: string[]) {
+  const entry = [{ hooks: [{ type: 'command', command: `/bin/sh '${hookSh}'`, timeout: 5 }] }]
+  writeFileSync(settingsFile, JSON.stringify({
+    hooks: Object.fromEntries(events.map((e) => [e, entry])),
+    permissions: { ask: ['mcp__agent-control__terminal_read'] } // shell output can hold secrets; ask beats any allow rule (api.md §9)
+  }, null, 2), { mode: 0o600 })
+  chmodSync(settingsFile, 0o600)
+}
 async function setupStatus() {
-  const hookSh = join(RES, 'hook', 'hook.sh')
   if (hookSh.includes("'")) return setState({ status: { on: false, reason: 'Unsupported install path' } })
   try {
     const dir = app.getPath('userData')
@@ -306,14 +325,15 @@ async function setupStatus() {
       version: app.getVersion(),
       call: createCaller({
         registry, ensure: (m) => win?.webContents.send('browser:ensure', m.url ? { ...m, show: store.showBrowser } : m),
-        chatRef: (id) => { const c = chats.get(id); return c && c.status !== 'exited' ? { root: c.root, repo: c.repo } : undefined }
+        chatRef: (id) => { const c = chats.get(id); return c && c.status !== 'exited' ? { root: c.root, repo: c.repo } : undefined },
+        shells: (root, repo) => listTerminals(root, repo).map((t) => ({ id: t.id, title: t.title, lastOutput: shells.lastOutput(t.id), data: shells.scrollback(t.id).data }))
       })
     }).catch((e) => { console.error('[mcp] off:', (e as Error).message); return null })
-    const entry = [{ hooks: [{ type: 'command', command: `/bin/sh '${hookSh}'`, timeout: 5 }] }]
     settingsFile = join(dir, 'hooks-settings.json')
-    writeFileSync(settingsFile, JSON.stringify({ hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, entry])) }, null, 2), { mode: 0o600 })
-    chmodSync(settingsFile, 0o600)
+    writeHooksFile(HOOK_EVENTS)
     setState({ status: { on: true } })
+    const claude = findClaude(loginEnv.PATH) // status is on already; startChat waits for this check if it's still running
+    if (claude) writeHooks(claude).catch((e) => console.error('[status] hooks file not updated:', (e as Error).message))
   } catch (e) {
     console.error('[status] off:', e)
     setState({ status: { on: false, reason: (e as Error).message.slice(0, 120) } })
@@ -519,9 +539,9 @@ function registerIpc() {
   const grants = (root: unknown, p: string, rel: unknown) => root === 'hq' ? areaGrants(p, rel) : []
   handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel, grants(root, p, rel))))
   handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel, grants(root, p, rel))))
-  handle('files:write', { ok: false, message: 'Invalid sender' }, (root, repo, rel, text) => {
+  handle('files:write', { ok: false, message: 'Invalid sender' }, (root, repo, rel, text, base) => {
     const r = resolveIn(root, repo)
-    return r.ok ? writeFile(r.path, rel, text) : { ok: false, message: "Can't save: this project isn't available." }
+    return r.ok ? writeFile(r.path, rel, text, base) : { ok: false, message: "Can't save: this project isn't available." }
   })
   handle('files:url', null, (root, repo, rel) => {
     const r = resolveIn(root, repo)

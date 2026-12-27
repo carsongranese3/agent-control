@@ -179,6 +179,11 @@ test('V2-AC16/17/18/21 files tree, previews, terminal kept while previewing, Esc
   await expect(h.page.locator('#chat-h1')).toBeVisible()
   await tree.getByRole('treeitem', { name: 'a.txt' }).click()
   await h.page.getByRole('button', { name: 'Close preview' }).click()
+  await expect(h.page.locator('.xterm-helper-textarea')).toBeFocused() // it covered the chat
+  // opened from the tree by keyboard: back to its row
+  await tree.getByRole('treeitem', { name: 'a.txt' }).focus()
+  await h.page.keyboard.press('Enter')
+  await h.page.getByRole('button', { name: 'Close preview' }).click()
   await expect(tree.getByRole('treeitem', { name: 'a.txt' })).toBeFocused()
   await h.page.keyboard.press('Escape')
   await expect(h.page.locator('#board-h1')).toBeVisible()

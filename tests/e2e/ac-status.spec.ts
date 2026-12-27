@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { mkdirSync } from 'node:fs'
 import { createConnection } from 'node:net'
-import { api, card, closeApp, launchWith, sleep, T, type Harness } from './helpers'
+import { join } from 'node:path'
+import { api, card, closeApp, launchWith, sleep, T, tab, type Harness } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -64,6 +66,7 @@ test('AC20 one notification on entering Needs you; its click shows a hidden wind
   await h.app.evaluate(() => (globalThis as any).__agentControlTest.notifications[0].click())
   expect(await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())).toBe(true)
   await expect(h1()).toHaveText('notify me')
+  await expect(h.page.locator('.xterm-helper-textarea')).toBeFocused()
 })
 
 test('AC20b clicking a notification for a chat that no longer exists opens the board', async () => {
@@ -106,13 +109,24 @@ test('AC21a no notification when that chat is open AND the window is focused; on
   await expect.poll(async () => (await api.chats(h))[0].status).toBe('needs_you')
   await sleep(500)
   expect((await T(h)).notifications, 'viewed + focused: suppressed').toHaveLength(0)
+  // the chat is open, but its terminal is covered by another centre tab -> notification, and the Chats tab says so
+  await api.write(h, c.id, ':work\n')
+  await expect.poll(async () => (await api.chats(h))[0].status).toBe('working')
+  await h.page.getByRole('tab', { name: 'Project', exact: true }).click()
+  await expect(h.page.getByRole('tab', { name: 'Chats', exact: true })).toBeVisible()
+  await sleep(200) // setViewed lands
+  await api.write(h, c.id, ':perm\n')
+  await expect.poll(async () => (await T(h)).notifications.length).toBe(1)
+  await expect(h.page.getByRole('tab', { name: /^Chats needs you$/ })).toHaveAttribute('aria-selected', 'false')
+  await h.app.evaluate(() => (globalThis as any).__agentControlTest.notifications[0].click()) // brings the terminal up
+  await expect(h.page.getByRole('tab', { name: /^Chats/ })).toHaveAttribute('aria-selected', 'true')
   // board showing -> notification
   await api.write(h, c.id, ':work\n')
   await expect.poll(async () => (await api.chats(h))[0].status).toBe('working')
   await h.page.getByRole('button', { name: /All chats/ }).click()
   await expect(h.page.locator('#board-h1')).toBeVisible() // the view change (and its setViewed) lands before the next write
   await api.write(h, c.id, ':perm\n')
-  await expect.poll(async () => (await T(h)).notifications.length).toBe(1)
+  await expect.poll(async () => (await T(h)).notifications.length).toBe(2)
   // chat view open but window hidden -> notification
   await api.write(h, c.id, ':work\n')
   await expect.poll(async () => (await api.chats(h))[0].status).toBe('working')
@@ -120,7 +134,32 @@ test('AC21a no notification when that chat is open AND the window is focused; on
   await expect(h1()).toHaveText('q4')
   await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
   await api.write(h, c.id, ':perm\n')
-  await expect.poll(async () => (await T(h)).notifications.length).toBe(2)
+  await expect.poll(async () => (await T(h)).notifications.length).toBe(3)
+})
+
+test('Esc interrupt: the chat leaves Working at once, with no notification', async () => {
+  h = await launchWith({})
+  const c = await api.startWorking(h, 'alpha', 'esc')
+  await api.write(h, c.id, ':esc\n')
+  await expect(card(h, 'esc')).toContainText('Finished')
+  await sleep(500)
+  expect((await T(h)).notifications).toHaveLength(0)
+})
+
+test('Back is labelled by where it goes: a notification from another tab, and Claude opened from Settings', async () => {
+  h = await launchWith({ setup: (f) => mkdirSync(join(f.tmp, 'claude-home')) })
+  const c = await api.startWorking(h, 'alpha', 'elsewhere')
+  await tab(h, 'Projects')
+  await api.write(h, c.id, ':perm\n')
+  await expect.poll(async () => (await T(h)).notifications.length).toBe(1)
+  await h.app.evaluate(() => (globalThis as any).__agentControlTest.notifications[0].click())
+  await expect(h1()).toHaveText('elsewhere')
+  await h.page.getByRole('button', { name: /^All projects/ }).click()
+  await expect(h1()).toHaveText('Projects')
+  await h.page.getByRole('button', { name: 'Settings' }).click()
+  await h.page.getByRole('button', { name: 'Open Claude' }).click()
+  await h.page.getByRole('main').getByRole('button', { name: /^Settings/ }).click()
+  await expect(h1()).toHaveText('Settings')
 })
 
 test('AC22 tray title shows the Needs you count and is empty at 0', async () => {

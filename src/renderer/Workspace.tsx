@@ -7,7 +7,8 @@ import type { OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
 import { Chevron, GitPanel, useGit } from './GitPanel'
 import { GhMarkdown, Preview } from './Preview'
-import { clock, go, isNeeds, runCommand, sameProject, statusLabel, useNow, vtName } from './util'
+import { guard } from './Unsaved'
+import { chatFocusId, clock, go, guardKeys, isNeeds, runCommand, sameProject, statusLabel, useNow, vtName } from './util'
 
 const api = window.agentControl
 type CentreTab = 'project' | 'chats' | 'terminal' | 'browser'
@@ -18,7 +19,7 @@ interface Props {
   root: string
   repo: string
   chat?: Chat                    // set when a chat is in the centre
-  fresh: boolean
+  opened: unknown                // a new value on every open, the chat already here included
   vt?: string
   rootInfo?: Root
   project?: Project
@@ -44,11 +45,13 @@ function Sessions({ root, repo, chat, chats, blockedReason, subs, report, onOpen
   const [text, setText] = useState('')
   const mine = chats.filter((c) => sameProject(c, root, repo))
 
-  async function submit(e?: React.FormEvent) {
+  function submit(e?: React.FormEvent) {
     e?.preventDefault()
     if (blockedReason) return
-    onNew()
-    if (await onNewChat(root, repo, text.trim() || undefined)) setText('')
+    guard(async () => {
+      onNew()
+      if (await onNewChat(root, repo, text.trim() || undefined)) setText('')
+    })
   }
 
   return (
@@ -61,7 +64,7 @@ function Sessions({ root, repo, chat, chats, blockedReason, subs, report, onOpen
             const t = clock(c, now)
             return (
               <button key={c.id} className="srow" aria-label={`Open ${c.title}`} aria-current={chat?.id === c.id ? 'true' : undefined}
-                onClick={() => { onNew(); onOpenChat(c.id) }}>
+                onClick={() => guard(() => { onNew(); onOpenChat(c.id) })}>
                 <span className="dot" style={{ background: isNeeds(c) ? 'var(--needs)' : 'var(--working)' }} />
                 <span className="grow stitle">{c.title}</span>
                 <span className="muted small">{statusLabel(c)}</span>
@@ -75,7 +78,10 @@ function Sessions({ root, repo, chat, chats, blockedReason, subs, report, onOpen
         <label className="sr" htmlFor="ws-name">Chat name</label>
         <textarea id="ws-name" className="field prompt" rows={1} placeholder="Name this chat (optional)" autoComplete="off" maxLength={80}
           value={text} disabled={!!blockedReason} title={blockedReason ?? undefined} onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} />
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
+            else if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } // keep the text: Esc only leaves the field
+          }} />
         <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason} title={blockedReason ?? undefined}>New chat</button>
       </form>
       </section>
@@ -136,15 +142,17 @@ export function Workspace(p: Props) {
   const [filesOpen, setFilesOpen] = useState(false)
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
-  const openFile = (f: string, line?: number) => go(() => { setReport(null); setPreview(f); setPreviewLine(line) }, null)
+  const byKey = useRef(false) // the preview was opened from the file tree by keyboard: closing returns to that row
+  const showFile = (f: string, line?: number, fromTreeKey = false) => { byKey.current = fromTreeKey; go(() => { setPreview(f); setPreviewLine(line) }, null) }
+  const openFile = (f: string, line?: number, fromTreeKey = false) => f === preview ? setPreviewLine(line) : guard(() => { setReport(null); showFile(f, line, fromTreeKey) })
   const [run, setRun] = useState<string | null | undefined>(undefined) // undefined = loading, null = no start command found
-  const runRepo = async () => {
+  const runRepo = () => guard(async () => {
     if (!run) return
     setPreview(null); setReport(null); setTab('terminal')
     const id = await startShell(() => api.openTerminal(root, repo)) // the first shell; a fresh one if none is alive
     if (id) api.ptyWrite(id, run + '\r') // the pty buffers it until the shell reads
-  }
-  const openInBrowser = (url: string) => { setPreview(null); setReport(null); setTab('browser'); p.onBrowserOpen(url) }
+  })
+  const openInBrowser = (url: string) => guard(() => { setPreview(null); setReport(null); setTab('browser'); p.onBrowserOpen(url) })
   const runBtn = (
     <button className="btn ghost" aria-label={`Run ${repo}`} disabled={!p.project || !run} onClick={runRepo}
       title={run || (run === null || !p.project ? "Couldn't tell how to run this repo." : undefined)}>Run this repo</button>
@@ -154,6 +162,13 @@ export function Workspace(p: Props) {
   const [report, setReport] = useState<string | null>(null)
   const [reportOf, setReportOf] = useState(chat?.id)
   if (reportOf !== chat?.id) { setReportOf(chat?.id); setReport(null) }
+  // Opening the chat that is already here (notification, Sessions row) brings it out from behind another tab or a preview.
+  const [opened, setOpened] = useState(p.opened)
+  if (opened !== p.opened) { setOpened(p.opened); if (chat) { setTab('chats'); setPreview(null); setReport(null) } }
+  // Main holds back a chat's notification only while its terminal is really on screen (api.md §2 setViewedChat).
+  const viewed = chat && tab === 'chats' && !preview && !report ? chat.id : null
+  useEffect(() => { api.setViewedChat(viewed); return () => api.setViewedChat(null) }, [viewed])
+  // Both only arrive while nothing is unsaved: App holds them back.
   useEffect(() => { if (p.browserUrl) openInBrowser(p.browserUrl.url) }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (p.revealBrowser) { setPreview(null); setTab('browser'); p.onRevealed() } }, [p.revealBrowser]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -168,13 +183,11 @@ export function Workspace(p: Props) {
     return () => { live = false }
   }, [root, repo, p.projects])
 
-  const closePreview = () => {
-    const was = preview
-    go(() => setPreview(null), was ? 'ti:' + was : null)
-  }
+  const closePreview = () => guard(() => go(() => setPreview(null), chat && tab === 'chats' && !byKey.current ? chatFocusId(chat) : preview ? 'ti:' + preview : null))
+  const closeReport = () => go(() => setReport(null), chatFocusId(chat)) // a no-op focus while another tab hides the chat
   useEffect(() => {
     if (!preview && !report) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target as Element).closest?.('.xterm')) { if (preview) closePreview(); else setReport(null) } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target as Element).closest?.('.xterm')) { e.preventDefault() /* or this same Esc closes the question it opens */; if (preview) closePreview(); else closeReport() } }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
@@ -189,7 +202,7 @@ export function Workspace(p: Props) {
           {/* hidden, not unmounted, so expanded folders survive a collapse */}
           <div hidden={!filesOpen}>
             {!p.rootInfo ? <p className="muted small">This project's root was removed.</p>
-              : <FileTree root={root} repo={repo} selected={preview} gitStatus={gitStatus} onOpenFile={openFile} />}
+              : <FileTree root={root} repo={repo} selected={preview} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(f, undefined, key)} />}
           </div>
         </div></div>
         {p.rootInfo && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenFile={openFile} />}
@@ -199,10 +212,11 @@ export function Workspace(p: Props) {
         <div role="tablist" aria-label="Centre view" className="ctabs">
           {TABS.filter(([id]) => id !== 'chats' || chat || mine.length > 0).map(([id, label]) => (
             <button key={id} role="tab" aria-selected={tab === id} className="ctab"
-              onClick={() => { setPreview(null); setReport(null); if (id === 'chats' && !chat) p.onOpenChat(mine[mine.length - 1].id); else setTab(id) }}>{label}</button>
+              onClick={() => guard(() => { setPreview(null); setReport(null); if (id === 'chats' && !chat) p.onOpenChat(mine[mine.length - 1].id); else setTab(id); if (id === 'chats' && chat) requestAnimationFrame(() => { document.getElementById(chatFocusId(chat))?.focus(); guardKeys('Enter') }) })}>
+              {label}{id === 'chats' && chat && !viewed && isNeeds(chat) && <><span className="dot" style={{ background: 'var(--needs)' }} /><span className="sr">needs you</span></>}</button>
           ))}
         </div>
-        {report && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={() => setReport(null)}
+        {report && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
           onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />}
         {preview && <Preview root={root} repo={repo} path={preview} line={previewLine} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
         <div ref={p.browserSlot} hidden={tab !== 'browser' || !!preview || !!report} className="centre-body" />
@@ -263,7 +277,7 @@ export function Workspace(p: Props) {
         </div>
         <div hidden={tab !== 'chats' || !!preview || !!report} className="centre-body">
           {chat && (
-            <ChatView key={chat.id} chat={chat} fresh={p.fresh} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} actions={runBtn} onOpenFile={openFile}
+            <ChatView key={chat.id} chat={chat} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} actions={runBtn} onOpenFile={openFile}
               onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
           )}
         </div>
@@ -281,7 +295,7 @@ export function Workspace(p: Props) {
       </div>
 
       <Sessions root={root} repo={repo} chat={chat} chats={p.chats} blockedReason={blockedReason}
-        subs={subs} report={report} onOpenReport={(id) => { setPreview(null); setReport(id) }} onSubStarted={() => { setPreview(null); setReport(null); setTab('chats') }}
+        subs={subs} report={report} onOpenReport={(id) => guard(() => { setPreview(null); setReport(id) })} onSubStarted={() => guard(() => { setPreview(null); setReport(null); setTab('chats') })}
         onOpenChat={p.onOpenChat} onNewChat={p.onNewChat} onNew={() => { setPreview(null); setReport(null) }} />
     </div>
   )

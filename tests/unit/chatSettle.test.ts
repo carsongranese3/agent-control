@@ -5,7 +5,7 @@ vi.mock('node-pty', () => ({
   spawn: () => ({ pid: 42, onData: () => {}, onExit: (cb: typeof exitCb) => { exitCb = cb }, write: () => {}, resize: () => {}, kill: () => {} }),
 }))
 import { ChatManager } from '../../src/main/chats'
-import { RECHECK_MS, SETTLE_MS } from '../../src/main/status'
+import { INTERRUPT_QUIET_MS, RECHECK_MS, SETTLE_MS } from '../../src/main/status'
 
 const chat = () => ({ id: 'c1', repo: 'r', name: 'n', status: 'working', statusSince: 0, startedAt: 0 }) as never
 let shells: number[]
@@ -66,6 +66,45 @@ describe('ChatManager Stop settle', () => {
   it('StopFailure follows the same path', async () => {
     mgr.hook('c1', { event: 'StopFailure' }); await flush()
     expect(st().needsReason).toBe('finished')
+  })
+})
+
+describe('ChatManager Interrupt', () => {
+  const esc = { event: 'Interrupt', source: 'user' }
+  it("the user's own interrupt finishes the chat with no notification; another session's notifies", async () => {
+    mgr.hook('c1', { event: 'UserPromptSubmit' }); await flush()
+    mgr.hook('c1', esc); await flush()
+    expect(st()).toMatchObject({ status: 'needs_you', needsReason: 'finished' }); expect(needs).toBe(0)
+    mgr.hook('c1', { event: 'UserPromptSubmit' })
+    mgr.hook('c1', { event: 'Interrupt', source: 'session' }); await flush()
+    expect(needs).toBe(1)
+  })
+  it('stops the turn\'s own subagent, but waits for a background one, whose end notifies', async () => {
+    mgr.hook('c1', { event: 'SubagentStart', agentId: 'fg' })
+    mgr.hook('c1', { event: 'PreToolUse', agentId: 'fg', bash: { id: 'b', command: 'ls', background: false } })
+    mgr.hook('c1', { event: 'SubagentStart', agentId: 'bg' })
+    mgr.hook('c1', { event: 'PostToolUse', agentTool: { id: 't', type: 'x', agentId: 'bg', async: true } })
+    mgr.hook('c1', esc); await flush()
+    expect(mgr.subagents('c1').map((a) => a.state)).toEqual(['stopped', 'running'])
+    expect(st()).toMatchObject({ status: 'working', subagents: { running: 1 } }); expect(st().running).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(INTERRUPT_QUIET_MS)
+    mgr.hook('c1', { event: 'SubagentStop', agentId: 'bg' })
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + SETTLE_MS); expect(st().status).toBe('needs_you'); expect(needs).toBe(1)
+    mgr.hook('c1', { event: 'SubagentStop', agentId: 'fg', report: 'late' })
+    expect(mgr.subagents('c1')[0]).toMatchObject({ state: 'done', report: 'late' })
+  })
+  it('a command still dying when the user interrupts does not turn into a notification', async () => {
+    mgr.hook('c1', { event: 'UserPromptSubmit' }); await flush()
+    shells = [7]
+    mgr.hook('c1', esc); await flush(); expect(st().status).toBe('working')
+    shells = []
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + SETTLE_MS); expect(st().status).toBe('needs_you'); expect(needs).toBe(0)
+  })
+  it('Esc at a permission prompt with a background shell left goes back to Working', async () => {
+    mgr.hook('c1', { event: 'UserPromptSubmit' }); await flush()
+    mgr.hook('c1', { event: 'PermissionRequest', toolName: 'Bash' })
+    shells = [7]
+    mgr.hook('c1', esc); await flush(); expect(st().status).toBe('working')
   })
 })
 

@@ -6,7 +6,7 @@ import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
-import { escapeShellPath } from './util'
+import { escapeShellPath, guardKeys, isStrayKey } from './util'
 
 const api = window.agentControl
 const NO_GPU = new URLSearchParams(location.search).has('nogpu') // set by main only under test (e2e reads DOM rows)
@@ -42,8 +42,9 @@ function lines(term: XTerm, from: number, to: number) {
   return rows.map((r, i) => (i && !r.wrapped ? '\n' : '') + r.text).join('').replace(/\s+$/, '')
 }
 
-export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, project, onHandle, onCommands, label = 'Embedded claude terminal' }: {
+export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, project, onHandle, onCommands, inputId, label = 'Embedded claude terminal' }: {
   chatId: string; readOnly: boolean; autoFocus: boolean; onOpenUrl(url: string): void; label?: string
+  inputId?: string                               // DOM id of the input, so callers can focus it (util.ts chatFocusId); set only for chats, which also get the stray-key guard
   project?: { root: string; repo: string }       // enables file links (api.md §2 Terminal)
   onOpenFile?(path: string, line?: number): void
   onHandle?(h: TermHandle | null): void
@@ -157,6 +158,7 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, p
       const sb = await api.ptyScrollback(chatId)
       if (disposed || !host.current) return
       term.open(host.current)
+      if (inputId) term.textarea!.id = inputId
       if (!NO_GPU) try { // GPU renderer; on failure or a lost context xterm falls back to its DOM renderer
         const gl = new WebglAddon()
         gl.onContextLoss(() => gl.dispose())
@@ -167,12 +169,13 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, p
       term.write(sb.data)
       sbEnd = sb.end
       queue.forEach(([d, e]) => write(d, e))
-      if (autoFocus && !readOnly && !document.activeElement?.matches('input, textarea:not(.xterm-helper-textarea)')) term.focus() // never steal a field the user is typing in
+      if (autoFocus && !readOnly && !document.activeElement?.matches('input, textarea:not(.xterm-helper-textarea)')) { term.focus(); if (inputId) guardKeys('Enter') } // never steal a field the user is typing in
     })()
 
     const openFind = () => { setFind((f) => ({ ...f, open: true })); requestAnimationFrame(() => findInput.current?.select()) }
     cb.current.onHandle?.({ find: openFind, copyLastOutput: () => copyOutput([...cmds].reverse().find((c) => c.end)) })
     term.attachCustomKeyEventHandler((e) => {
+      if (inputId && e.type === 'keydown' && isStrayKey(e)) { e.preventDefault(); return false } // preventDefault: no keypress either
       if (e.type !== 'keydown' || !e.metaKey) return true
       // ⌘Esc is the keyboard-trap exit (WCAG 2.1.2); never reaches the pty.
       if (e.key === 'Escape') {
@@ -231,7 +234,7 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, p
   }
   return (
     <div className="termwrap">
-      <div className={over ? 'term dropping' : 'term'} role="group" aria-label={label}
+      <div className={over ? 'term dropping' : 'term'} role="group" aria-label={label} onMouseDownCapture={() => inputId && guardKeys()}
         onDragOver={(e) => { if (!readOnly && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }} onDrop={drop}>
         <div className="term-host" ref={host} />

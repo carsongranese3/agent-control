@@ -5,7 +5,8 @@ import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
 import hljs from 'highlight.js/lib/common'
 import type { FileContent } from '../shared/types'
-import { repoPath, splitFrontmatter } from './util'
+import { ask, setUnsaved } from './Unsaved'
+import { pollFocused, repoPath, splitFrontmatter } from './util'
 
 const api = window.agentControl
 const MSG = {
@@ -13,6 +14,8 @@ const MSG = {
   outside: "Can't show this: it points outside the repo.", invalid: "Can't read this file."
 } as const
 
+
+const sameFile = (a: FileContent, b: FileContent) => a.state === b.state && (a.state === 'text' ? a.text === (b as typeof a).text && a.truncated === (b as typeof a).truncated : a.state !== 'image' || a.data === (b as typeof a).data)
 
 const LANG: Record<string, string> = { tsx: 'typescript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', html: 'xml', htm: 'xml', rs: 'rust', yml: 'yaml', zsh: 'bash' }
 const HIGHLIGHT_MAX = 200_000
@@ -79,7 +82,7 @@ function RepoImg({ root, repo, dir, src, ...rest }: { root: string; repo: string
   return url ? <img src={url} {...rest} /> : <>{rest.alt}</>
 }
 
-// `back`: the view's Back button, kept on screen while a preview covers the Project pane (a Skills/Agents/Plugins card opens with one); hidden while edits are unsaved, since leaving would drop them.
+// `back`: the view's Back button, kept on screen while a preview covers the Project pane (a Skills/Agents/Plugins card opens with one).
 export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser, onOpenFile }: { root: string; repo: string; path: string; line?: number; back?: ReactNode; onClose(): void; onOpenInBrowser(url: string): void; onOpenFile(path: string): void }) {
   const [file, setFile] = useState<FileContent | null>(null)
   const [editing, setEditing] = useState(false)
@@ -88,23 +91,51 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
   const canEdit = file?.state === 'text' && !file.truncated
   const text = file?.state === 'text' ? draft ?? file.text : ''
   const dirty = file?.state === 'text' && draft !== null && draft !== file.text
-  const save = async () => {
-    if (file?.state !== 'text' || !dirty) return
-    const r = await api.writeFile(root, repo, path, draft!)
-    if (r.ok) { setErr(null); setFile({ ...file, text: draft! }) } else setErr(r.message)
+  const dirtyNow = useRef(dirty)
+  dirtyNow.current = dirty
+  const saving = useRef(false)
+  const reload = async () => { setFile(await api.readFile(root, repo, path).catch(() => ({ state: 'unreadable' as const }))); setDraft(null); setErr(null) }
+  /** True once the edits are on disk. */
+  const save = async (): Promise<boolean> => {
+    if (file?.state !== 'text' || !dirty) return true
+    if (saving.current) return false
+    saving.current = true
+    try {
+      let r = await api.writeFile(root, repo, path, draft!, file.text)
+      if (!r.ok && r.conflict) {
+        const a = await ask(`${path.split('/').pop()} changed on disk while you were editing.`, ['Reload', 'Overwrite'])
+        if (a === 'Reload') await reload()
+        if (a !== 'Overwrite') return false
+        r = await api.writeFile(root, repo, path, draft!)
+      }
+      if (r.ok) { setErr(null); setFile({ ...file, text: draft! }) } else setErr(r.message)
+      return r.ok
+    } catch { setErr("Can't save this file."); return false } finally { saving.current = false }
   }
+  useLayoutEffect(() => setUnsaved(dirty ? { path, save, discard: () => setDraft(null) } : null))
+  useLayoutEffect(() => () => setUnsaved(null), [])
   useEffect(() => {
     let live = true
     setFile(null)
     setEditing(false); setDraft(null); setErr(null)
     api.readFile(root, repo, path).then((f) => live && setFile(f)).catch(() => live && setFile({ state: 'unreadable' }))
-    return () => { live = false }
+    // A clean preview follows the file on disk; unsaved edits stay, and Save warns if it changed.
+    // shortcut: re-reads the whole file each time (up to 10 MB for an image); use a stat or fs.watch call if that shows.
+    const stop = pollFocused(() => {
+      if (dirtyNow.current) return
+      api.readFile(root, repo, path).then((f) => {
+        if (!live || dirtyNow.current) return
+        setFile((o) => (o && sameFile(o, f) ? o : f))
+        setDraft(null)
+      }).catch(() => {})
+    })
+    return () => { live = false; stop() }
   }, [root, repo, path])
 
   return (
     <div className="preview" data-preview data-unsaved={dirty || undefined}>
       <div className="toprow">
-        <span className="pactions">{!dirty && back}<span className="mono ppath" style={{ alignSelf: 'center' }}>{path}</span></span>
+        <span className="pactions">{back}<span className="mono ppath" style={{ alignSelf: 'center' }}>{path}</span></span>
         <span className="pactions">
           {/\.html?$/i.test(path) && (
             <button className="btn ghost" onClick={() => api.fileUrl(root, repo, path).then((u) => u && onOpenInBrowser(u))}>Open in browser</button>
@@ -114,7 +145,7 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
             : <button className="btn ghost" aria-label="Edit file" title="Edit file" onClick={() => setEditing(true)}>
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true"><path d="M11 2.5l2.5 2.5L5.5 13 2.5 13.5 3 10.5z" /></svg>
               </button>)}
-          {editing && <button className="btn ghost" disabled={!dirty} onClick={save}>Save</button>}
+          {editing && canEdit && <button className="btn ghost" disabled={!dirty} onClick={save}>Save</button>}
           {dirty && <span className="muted unsaved">• unsaved</span>}
           <button className="btn ghost" onClick={onClose}>Close preview <span className="kbd">esc</span></button>
         </span>
@@ -124,7 +155,7 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
         : file.state === 'image' ? <div className="pimgwrap"><img className="pimg" alt={path} src={`data:${file.mime};base64,${file.data}`} /></div>
         : file.state !== 'text' ? <p className="muted note">{MSG[file.state]}</p>
         : (
-          editing ? (
+          editing && canEdit ? (
             <textarea className="code editor" aria-label="File contents" spellCheck={false} value={text} autoFocus
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {

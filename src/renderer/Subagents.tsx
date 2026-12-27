@@ -97,7 +97,10 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
         <label className="sr" htmlFor="ws-task">Subagent task</label>
         <textarea id="ws-task" className="field prompt" rows={2} placeholder="What should it do?" autoComplete="off" maxLength={2000}
           value={task} disabled={!!off} title={off ?? undefined} onChange={(e) => setTask(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} />
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
+            else if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } // keep the text: Esc only leaves the field
+          }} />
         <button className="btn ghost solid" type="submit" aria-label={chat ? `New subagent in ${chat.title}` : 'New subagent'}
           disabled={!!off || !task.trim()} title={off ?? undefined}>New subagent</button>
       </form>}
@@ -106,8 +109,13 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
 }
 
 /** Centre view for one subagent: what it's running now, or its final report. Images never load (security review 2026-12-16). */
-export function SubagentReport({ chat, a, onClose, onOpenUrl }: { chat: Chat; a: ChatSubagent | undefined; onClose(): void; onOpenUrl(url: string): void }) {
+export function SubagentReport({ chat, a, onClose, onOpenUrl, onOpenFile }: { chat: Chat; a: ChatSubagent | undefined; onClose(): void; onOpenUrl(url: string): void; onOpenFile(path: string, line?: number): void }) {
   const now = useNow()
+  // Agents link files as src/a.ts, src/a.ts:12 or by absolute path (GhMarkdown drops the leading /); main resolves and confines them like a terminal link.
+  const openLink = async (f: string) => {
+    const l = await api.resolveTerminalLink(chat.root, chat.repo, f) ?? await api.resolveTerminalLink(chat.root, chat.repo, `/${f}`)
+    onOpenFile(l?.path ?? f, l?.line)
+  }
   return (
     <div className="preview" data-preview aria-label="Subagent report" role="region">
       <div className="toprow">
@@ -125,8 +133,8 @@ export function SubagentReport({ chat, a, onClose, onOpenUrl }: { chat: Chat; a:
             <p className="mono">{a.running ? `⏵ ${a.running.text} · ${elapsed(a.running.since, now)}` : 'Working…'}</p>
             <p className="muted small">Its report shows here when it finishes.</p>
           </>
-          : a.report ? <GhMarkdown root={chat.root} repo={chat.repo} path="" text={a.report} onOpenUrl={onOpenUrl} onOpenFile={() => {}} images={false} />
-          : <p className="muted note">{a.state === 'stopped' ? 'Stopped when the chat exited.' : 'No report.'}</p>}
+          : a.report ? <GhMarkdown root={chat.root} repo={chat.repo} path="" text={a.report} onOpenUrl={onOpenUrl} onOpenFile={openLink} images={false} />
+          : <p className="muted note">{a.state === 'stopped' ? chat.status === 'exited' ? 'Stopped when the chat exited.' : 'Interrupted.' : 'No report.'}</p>}
       </div>
     </div>
   )

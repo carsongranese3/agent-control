@@ -20,8 +20,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, Number(ms) || 0))
     process.stdout.write(e.GH_STUB_LISTS ? fs.readFileSync(e.GH_STUB_LISTS, 'utf8') : '{"data":{"viewer":{"lists":{"nodes":[]}}}}')
   } else if (argv[0] === 'repo' && argv[1] === 'clone' && argv[2] && argv[3]) {
     const [nwo, target] = [argv[2], argv[3]]
-    if ((e.GH_STUB_CLONE_FAIL || '').split(',').includes(nwo)) { console.error('fatal: repository not found'); process.exit(128) }
     await sleep(e.GH_STUB_CLONE_DELAY_MS)
+    if ((e.GH_STUB_CLONE_FAIL || '').split(',').includes(nwo)) { console.error('fatal: repository not found'); process.exit(128) }
     fs.mkdirSync(path.join(target, '.git'), { recursive: true })
     fs.writeFileSync(path.join(target, '.git', 'config'), `[remote "origin"]\n\turl = https://github.com/${nwo}.git\n`)
   } else process.exit(2)

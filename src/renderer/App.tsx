@@ -6,13 +6,14 @@ import { Board } from './Board'
 import { GitHub } from './GitHub'
 import { Entry } from './Entry'
 import { Settings } from './Settings'
-import { go } from './util'
+import { chatFocusId, go, guardKeys } from './util'
+import { AskDialog, guard, isUnsaved, useUnsaved } from './Unsaved'
 import { BrowserLayer, type BrowserRef, type EnsureReq, type OpenUrl } from './Browser'
 
 const api = window.agentControl
 // The three-pane view; `prev` is where Back goes (null = the tab's board/grid).
 interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; file?: string; prev: View }
-interface ChatV { kind: 'chat'; chatId: string; fresh: boolean; vt?: string; prev: View }
+interface ChatV { kind: 'chat'; chatId: string; vt?: string; prev: View }
 type View = ProjView | ChatV | null
 export type Tab = 'chats' | 'projects' | 'github' | 'hq' | 'skills' | 'agents' | 'plugins' | 'settings'
 
@@ -55,6 +56,8 @@ export default function App() {
   const [opens, setOpens] = useState<Record<string, OpenUrl>>({})
   const [ensures, setEnsures] = useState<Record<string, EnsureReq>>({})
   const [reveal, setReveal] = useState<string | null>(null) // project key whose Browser tab should come on screen (Settings: Show browsers)
+  const [toShow, setToShow] = useState<{ root: string; repo: string } | null>(null) // that project, waiting for unsaved edits to clear
+  const unsaved = useUnsaved()
   const slot = useRef<HTMLDivElement | null>(null)
   const addBrowser = (root: string, repo: string) => setBrowsers((b) => b.some((x) => x.key === `${root}/${repo}`) ? b : [...b, { key: `${root}/${repo}`, root, repo }])
   const chatsRef = useRef(chats)
@@ -76,19 +79,26 @@ export default function App() {
       api.onBrowserOpen(({ chatId, url, show }) => {
         setPages((p) => ({ ...p, [chatId]: url }))
         const c = chatsRef.current.find((x) => x.id === chatId)
-        if (show && c) showBrowser(c.root, c.repo)
+        if (show && c) setToShow({ root: c.root, repo: c.repo })
       }),
-      api.onOpenChat((id) =>
+      api.onOpenChat((id) => guard(() =>
         id && chatsRef.current.some((c) => c.id === id)
-          ? go(() => setView({ kind: 'chat', chatId: id, fresh: false, prev: null }), 'chat-h1')
-          : go(() => { setView(null); setTab('chats') }, 'board-h1'))
+          ? go(() => setView({ kind: 'chat', chatId: id, prev: null }), null)
+          : go(() => { setView(null); setTab('chats') }, 'board-h1')))
     ]
     api.listChats().then(setChats)
     return () => { window.removeEventListener('focus', load); offs.forEach((f) => f()) }
   }, [load])
 
-  const viewedChat = view?.kind === 'chat' ? view.chatId : null
-  useEffect(() => api.setViewedChat(viewedChat), [viewedChat])
+  // Every open sets a new view object: type straight away (v1 Q5). A terminal that is still mounting focuses itself.
+  useEffect(() => {
+    if (view?.kind !== 'chat') return
+    const t = setTimeout(() => { // after Workspace has brought the chat forward
+      document.getElementById(chatFocusId(chatsRef.current.find((c) => c.id === view.chatId)))?.focus()
+      guardKeys('Enter')
+    })
+    return () => clearTimeout(t)
+  }, [view])
 
   // The open chat vanished (self-exit 0, ended elsewhere): back to its project view (spec §11).
   useEffect(() => {
@@ -100,8 +110,10 @@ export default function App() {
 
   const back = useCallback(() => {
     if (!view) return
-    go(() => setView(view.prev), view.prev ? (view.prev.kind === 'project' ? 'project-h1' : 'chat-h1') : 'board-h1')
+    guard(() => go(() => setView(view.prev), view.prev ? (view.prev.kind === 'project' ? 'project-h1' : 'chat-h1') : 'board-h1'))
   }, [view])
+  // A rail item's page.
+  const openTab = (t: Tab) => guard(() => go(() => { setView(null); setTab(t); setTeam(null) }, 'board-h1'))
 
   // Esc goes Back only from outside the terminal (inside, claude uses it to interrupt).
   // An open preview or context menu takes the Esc first.
@@ -126,7 +138,8 @@ export default function App() {
     return () => { window.removeEventListener('click', close); window.removeEventListener('blur', close); window.removeEventListener('keydown', key) }
   }, [entryMenu])
 
-  async function setEntryFolder(id: string, reset?: boolean) {
+  const setEntryFolder = (id: string, reset?: boolean) => (wsRoot === id ? guard : (f: () => void) => f())(() => pickEntryFolder(id, reset))
+  async function pickEntryFolder(id: string, reset?: boolean) {
     setError(null)
     setEntryMenu(null)
     const r = await api.setEntryFolder(id, reset)
@@ -152,29 +165,32 @@ export default function App() {
     const prev = view?.kind === 'project' ? view : view?.kind === 'chat' ? view.prev : null
     go(() => {
       setChats((cs) => (cs.some((c) => c.id === chat.id) ? cs : [...cs, chat]))
-      setView({ kind: 'chat', chatId: chat.id, fresh: true, prev })
+      setView({ kind: 'chat', chatId: chat.id, prev })
     }, null)
     return true
   }
 
   const end = (id: string) => { api.endChat(id) }
   const dismiss = (id: string) => { api.dismissChat(id) }
-  const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, fresh: false, prev: null }), 'chat-h1')
+  const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, prev: null }), null)
   const openFromWs = (chatId: string) =>
-    go(() => setView({ kind: 'chat', chatId, fresh: false, prev: view?.kind === 'chat' ? view.prev : view }), 'chat-h1')
-  // Settings: Show browsers Claude opens. Brings that project on screen (unless it already is) and its Browser tab up.
-  const showBrowser = (root: string, repo: string) => {
-    if (document.querySelector('[data-unsaved]')) return // never unmount or close a preview with unsaved edits
+    go(() => setView({ kind: 'chat', chatId, prev: view?.kind === 'chat' ? view.prev : view }), null)
+  // Settings: Show browsers Claude opens. Brings that project on screen (unless it already is) and its Browser tab up,
+  // once no preview has unsaved edits it would close.
+  useEffect(() => {
+    if (!toShow || unsaved) return
+    const { root, repo } = toShow
     const key = `${root}/${repo}`
-    go(() => setView((v) => {
+    setView((v) => {
       const c = v?.kind === 'chat' ? chatsRef.current.find((x) => x.id === v.chatId) : undefined
       const cur = v?.kind === 'project' ? `${v.root}/${v.repo}` : c ? `${c.root}/${c.repo}` : null
       return cur === key ? v : { kind: 'project', root, repo, prev: null }
-    }), null)
+    })
     setReveal(key)
-  }
+    setToShow(null)
+  }, [toShow, unsaved])
   const openProject = (root: string, repo: string, vt?: string, file?: string) =>
-    go(() => setView({ kind: 'project', root, repo, vt, file, prev: null }), 'project-h1')
+    guard(() => go(() => setView({ kind: 'project', root, repo, vt, file, prev: null }), 'project-h1'))
 
   const noSb = tab === 'github' || tab === 'settings' || isListed(tab)
   const roots = appState?.roots ?? []
@@ -182,6 +198,12 @@ export default function App() {
   const sel = roots.some((r) => r.id === selRoot) ? selRoot : 'default'
   const noClaude = appState ? !appState.claudeFound : false
   const current = view?.kind === 'chat' ? chats.find((c) => c.id === view.chatId) : undefined
+  // The open chat vanished under unsaved edits: stay in its project (same Workspace, so the preview stays mounted).
+  const lastChat = useRef(current)
+  if (current) lastChat.current = current
+  else if (view?.kind === 'chat' && lastChat.current?.id === view.chatId && isUnsaved()) {
+    setView(view.prev ?? { kind: 'project', root: lastChat.current.root, repo: lastChat.current.repo, prev: null })
+  }
   const wsRoot = view?.kind === 'project' ? view.root : current?.root
   const wsRepo = view?.kind === 'project' ? view.repo : current?.repo
 
@@ -190,7 +212,7 @@ export default function App() {
     const key = `${m.root}/${m.repo}`
     addBrowser(m.root, m.repo)
     setEnsures((e) => ({ ...e, [key]: { ...m, n: (e[key]?.n ?? 0) + 1 } }))
-    if (m.show) showBrowser(m.root, m.repo)
+    if (m.show) setToShow({ root: m.root, repo: m.repo })
   }), [])
   const openUrl = (url: string) => wsKey && setOpens((o) => ({ ...o, [wsKey]: { url, n: (o[wsKey]?.n ?? 0) + 1 } }))
 
@@ -198,21 +220,23 @@ export default function App() {
   const wsKey = wsRoot !== undefined && wsRepo !== undefined ? `${wsRoot}/${wsRepo}` : null
   useEffect(() => {
     if (!view) return setWsUrl(null)
+    if (unsaved) return // the page would close the preview: it waits
     const ids = Object.keys(pages).filter((id) => chats.some((c) => c.id === id && wsKey === `${c.root}/${c.repo}`))
     if (!ids.length || !wsKey) return
     setWsUrl((o) => ({ key: wsKey, url: pages[ids[ids.length - 1]], n: (o?.n ?? 0) + 1 }))
     setPages((p) => Object.fromEntries(Object.entries(p).filter(([id]) => !ids.includes(id))))
-  }, [pages, chats, view, wsKey])
+  }, [pages, chats, view, wsKey, unsaved])
   // An ended chat's page is dropped.
   useEffect(() => setPages((p) => { const k = Object.keys(p).filter((id) => chats.some((c) => c.id === id)); return k.length === Object.keys(p).length ? p : Object.fromEntries(k.map((id) => [id, p[id]])) }), [chats])
-  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : isListed(tab) && view ? (tab === 'hq' ? 'HQ' : `All ${tab}`) : tab === 'projects' && view?.kind === 'project' ? 'All projects' : tab === 'github' && view?.kind === 'project' ? 'GitHub' : 'All chats'
+  // Where `back` goes: the project view the chat was opened from, else the tab's page.
+  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : tab === 'hq' ? 'HQ' : tab === 'github' ? 'GitHub' : tab === 'settings' ? 'Settings' : `All ${tab}`
 
   return (
     <div className="shell">
       <nav aria-label="Sections" className="rail">
         {TABS.map(([t, name, d]) => (
           <button key={t} className="rail-item" aria-current={tab === t && !isEntry(wsRoot) ? 'page' : undefined}
-            onClick={() => go(() => { setView(null); setTab(t); setTeam(null) }, 'board-h1')}>
+            onClick={() => openTab(t)}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>{name}
           </button>
         ))}
@@ -224,16 +248,16 @@ export default function App() {
             <button key={e.id} className="rail-item" aria-label={there ? `Open ${name}` : `Choose ${name} folder`}
               title={there ? `${e.display} (right-click to change)` : `No folder at ${e.display}. Click to choose one.`}
               aria-current={(isEntry(wsRoot) ? wsRoot === e.id : tab === e.id) ? 'page' : undefined} aria-haspopup="menu"
-              onClick={() => !there ? setEntryFolder(e.id) : isListed(e.id as Tab) ? go(() => { setView(null); setTab(e.id as Tab); setTeam(null) }, 'board-h1') : openProject(e.id, name)}
+              onClick={() => !there ? setEntryFolder(e.id) : isListed(e.id as Tab) ? openTab(e.id as Tab) : openProject(e.id, name)}
               onContextMenu={(ev) => { ev.preventDefault(); setEntryMenu({ x: ev.clientX || 64, y: ev.clientY, entry: e }) }}>
               {icon(d)}{name}
             </button>
           )
         })}
         <button className="rail-item" aria-current={tab === 'github' && !isEntry(wsRoot) ? 'page' : undefined}
-          onClick={() => go(() => { setView(null); setTab('github'); setTeam(null) }, 'board-h1')}>{icon(GITHUB_ICON)}GitHub</button>
+          onClick={() => openTab('github')}>{icon(GITHUB_ICON)}GitHub</button>
         <button className="rail-item rail-end" aria-current={tab === 'settings' && !isEntry(wsRoot) ? 'page' : undefined}
-          onClick={() => go(() => { setView(null); setTab('settings'); setTeam(null) }, 'board-h1')}>{icon(GEAR_ICON)}Settings</button>
+          onClick={() => openTab('settings')}>{icon(GEAR_ICON)}Settings</button>
       </nav>
       {entryMenu && (
         <div role="menu" aria-label={`${ENTRY[entryMenu.entry.id][0]} folder`} className="ctxmenu" style={{ left: entryMenu.x, top: entryMenu.y }}>
@@ -256,14 +280,14 @@ export default function App() {
         {error && <p className="banner warn" role="alert">{error}</p>}
         {view && wsRoot !== undefined && wsRepo !== undefined ? (
           <Workspace
-            key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current}
-            fresh={view.kind === 'chat' && view.fresh} vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined}
+            key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current} opened={view}
+            vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined}
             browserUrl={wsUrl?.key === wsKey ? wsUrl : null} browserSlot={slot} onBrowserOpen={openUrl}
             revealBrowser={reveal === wsKey} onRevealed={() => setReveal(null)}
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
-            onEnd={() => { if (current) { go(() => setView(null), 'board-h1'); current.status === 'exited' ? dismiss(current.id) : end(current.id) } }}
+            onEnd={() => { if (current) guard(() => { go(() => setView(null), 'board-h1'); current.status === 'exited' ? dismiss(current.id) : end(current.id) }) }}
           />
         ) : isListed(tab) ? (
           <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects} team={team} onTeam={(t) => go(() => setTeam(t), 'board-h1')}
@@ -281,6 +305,7 @@ export default function App() {
           onOpenProject={(repo, vt) => openProject('default', repo, vt)} onCloned={load} />
       </main>
       <BrowserLayer browsers={browsers} activeKey={wsKey} slot={slot} opens={opens} ensures={ensures} />
+      <AskDialog />
     </div>
   )
 }

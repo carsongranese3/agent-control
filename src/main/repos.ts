@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, ftruncateSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
-import type { DirEntry, DirListing, EntryItem, FileContent, GitResult, Project, TerminalLink } from '../shared/types'
+import type { DirEntry, DirListing, EntryItem, FileContent, Project, TerminalLink, WriteResult } from '../shared/types'
 import { readBytes, readProjectDocs } from './docs'
 
 export function validRepoName(n: unknown): n is string {
@@ -138,9 +138,10 @@ export function readFile(repoPath: string, rel: unknown, granted: readonly strin
 
 const MAX_WRITE = 1_048_576
 
-/** Saves text over an existing regular text file (api.md §2 writeFile). Never creates; never throws. */
-export function writeFile(repoPath: string, rel: unknown, text: unknown): GitResult {
+/** Saves text over an existing regular text file (api.md §2 writeFile). `base`: the text the edit started from; if the file no longer holds it, nothing is written (`conflict`). Never creates; never throws. */
+export function writeFile(repoPath: string, rel: unknown, text: unknown, base?: unknown): WriteResult {
   if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_WRITE) return { ok: false, message: "Can't save: the text is too large (1 MiB limit)." }
+  if (base !== undefined && typeof base !== 'string') return { ok: false, message: "Can't save: invalid text." }
   const c = confine(repoPath, rel, false)
   if (!c.ok) return { ok: false, message: c.state === 'gone' ? "Can't save: this file no longer exists." : c.state === 'outside' ? "Can't save: linked folders are view-only." : "Can't save: invalid path." }
   if (IMAGE_MIME[extname(c.real).slice(1).toLowerCase()]) return { ok: false, message: "Can't save: images can't be edited." }
@@ -151,6 +152,12 @@ export function writeFile(repoPath: string, rel: unknown, text: unknown): GitRes
     if (!fstatSync(fd).isFile()) return { ok: false, message: "Can't save: not a regular file." }
     const head = Buffer.alloc(8192)
     if (head.subarray(0, readSync(fd, head, 0, 8192, 0)).includes(0)) return { ok: false, message: "Can't save: binary files can't be edited." }
+    if (base !== undefined) {
+      const { size } = fstatSync(fd)
+      const now = Buffer.alloc(Math.min(size, MAX_WRITE)) // no saved or editable text is bigger, so a bigger file has changed
+      readSync(fd, now, 0, now.length, 0)
+      if (size > MAX_WRITE || now.toString('utf8') !== base) return { ok: false, conflict: true, message: "Can't save: the file changed on disk." }
+    }
     const buf = Buffer.from(text, 'utf8')
     ftruncateSync(fd, 0)
     writeSync(fd, buf, 0, buf.length, 0)

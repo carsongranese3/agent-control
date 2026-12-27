@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { GitChange, GitCommit, GitState } from '../shared/types'
 import { gitClass } from './FileTree'
+import { pollFocused } from './util'
 
 const api = window.agentControl
-const POLL_MS = 5000
+const drafts = new Map<string, string>() // `${root}/${repo}` -> its unsent commit message, until quit
 
 /** Git state for the project view: on mount, on window focus, every 5s while focused, and on demand. */
 export function useGit(root: string, repo: string) {
@@ -12,10 +13,7 @@ export function useGit(root: string, repo: string) {
   useEffect(() => {
     setGit(null)
     refresh()
-    const tick = () => { if (document.hasFocus()) refresh() }
-    const id = setInterval(tick, POLL_MS)
-    window.addEventListener('focus', refresh)
-    return () => { clearInterval(id); window.removeEventListener('focus', refresh) }
+    return pollFocused(refresh)
   }, [refresh])
   return { git, refresh }
 }
@@ -56,10 +54,10 @@ export function GitPanel({ root, repo, git, refresh, onOpenFile }: {
   const [open, setOpen] = useState(false)
   const [changesOpen, setChangesOpen] = useState(true)
   const [graphOpen, setGraphOpen] = useState(true)
-  const [message, setMessage] = useState('')
+  const [message, setText] = useState(() => drafts.get(`${root}/${repo}`) ?? '')
+  const setMessage = (m: string) => { drafts.set(`${root}/${repo}`, m); setText(m) }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => { setMessage(''); setError(null) }, [root, repo])
 
   if (!git || git.state === 'gone' || git.state === 'invalid') return null
   if (git.state !== 'ok' && git.state === 'not-git') return <section className="gitpanel" aria-label="Source control"><p className="muted small gpad">Not a git repository</p></section>
@@ -68,7 +66,8 @@ export function GitPanel({ root, repo, git, refresh, onOpenFile }: {
   const hasChanges = git.changes.length > 0
   const publish = !hasChanges && !git.upstream && !!git.branch && git.hasRemote
   const push = !hasChanges && !publish && git.ahead > 0
-  const label = hasChanges ? 'Commit' : publish ? 'Publish Branch' : push ? `Push ↑${git.ahead}` : 'Commit'
+  const staged = git.changes.filter((c) => c.staged).length // gitCommit takes only these if there are any, else everything
+  const label = hasChanges ? (staged ? `Commit ${staged} staged` : `Commit all ${git.changes.length}`) : publish ? 'Publish Branch' : push ? `Push ↑${git.ahead}` : 'Commit'
   const disabled = busy || (!hasChanges && !publish && !push) || (hasChanges && !message.trim())
 
   async function run() {
@@ -85,10 +84,10 @@ export function GitPanel({ root, repo, git, refresh, onOpenFile }: {
   const onChange = (c: GitChange) => (
     <li key={`${c.path}:${c.staged}`}>
       <button className={`gchange ${gitClass(c.status)}`} disabled={c.status === 'D'} onClick={() => onOpenFile(c.path)}
-        title={c.path} aria-label={`${c.path}, ${c.status}`}>
+        title={c.path} aria-label={`${c.path}, ${c.status}${c.staged ? ', staged' : ''}`}>
         <span className="gname">{base(c.path)}</span>
         {dir(c.path) && <span className="gdir">{dir(c.path)}</span>}
-        <span className="tstat" aria-hidden="true">{c.status}</span>
+        <span className="tstat" aria-hidden="true">{c.staged && <span className="pill tag">staged</span>} {c.status}</span>
       </button>
     </li>
   )

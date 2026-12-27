@@ -1,13 +1,15 @@
 import * as pty from 'node-pty'
 import type { Chat, ChatCommand, ChatSubagent } from '../shared/types'
-import { applyStatus, applySubagent, applyTool, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState } from './status'
+import { applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState } from './status'
 import { backgroundShells } from './procs'
 
 // shortcut: scrollback capped by characters, not lines (trimmed from the front); switch to a line ring if memory matters
 const MAX_SCROLLBACK = 2_000_000
 
-interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; exited: boolean
-  cmds: ChatCommand[]; subs: SubState; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number }
+interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; lastOutput: number; exited: boolean
+  cmds: ChatCommand[]; subs: SubState; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number
+  interrupted?: { at: number; byUser: boolean } } // the turn ended by an Interrupt, not a Stop
+
 /** Background shell pids under a chat's claude pid, minus the baseline. Injectable for tests. */
 export type Probe = (pid: number, baseline: ReadonlySet<number>) => Promise<number[]>
 interface Handlers {
@@ -40,11 +42,12 @@ export class ChatManager {
 
   start(o: StartOpts): Chat {
     const proc = pty.spawn(o.file, o.args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: o.cwd, env: o.env })
-    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, seq: 0, lastHook: 0 }
+    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, seq: 0, lastHook: 0 }
     this.entries.set(o.chat.id, e)
     proc.onData((d) => {
       e.buf += d
       e.end += d.length
+      e.lastOutput = Date.now()
       // Trim only after 12.5% overshoot: trimming on every chunk copied the whole 2M buffer per chunk and pinned main.
       if (e.buf.length > MAX_SCROLLBACK + (MAX_SCROLLBACK >> 3)) e.buf = e.buf.slice(e.buf.length - MAX_SCROLLBACK)
       this.h.onData(o.chat.id, d, e.end)
@@ -75,8 +78,10 @@ export class ChatManager {
     const ev = hook.event
     if (applySubagent(e.subs, hook, Date.now())) this.subsChanged(e)
     this.tools(e, hook)
-    if (ev === 'Stop' || ev === 'StopFailure') {
+    if (ev === 'Interrupt') this.stopForeground(e)
+    if (ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') {
       this.cancel(e)
+      if (ev === 'Interrupt') e.interrupted = { at: e.lastHook, byUser: hook.source === 'user' }
       void this.settle(e)
       return true
     }
@@ -110,10 +115,18 @@ export class ChatManager {
     if (!e.exited) this.h.onChange()
   }
 
-  private apply(e: Entry, next: ReturnType<typeof mapHook>) {
+  /** An interrupt kills the turn's own subagents, and Claude Code may send no SubagentStop for them: left running they would hold Finished back. */
+  private stopForeground(e: Entry) {
+    const was = e.subs.list.filter((a) => a.state === 'running')
+    if (!stopSubagents(e.subs, Date.now(), true)) return
+    for (const a of was) if (a.state !== 'running') this.tools(e, { event: 'SubagentStop', agentId: a.id }) // drops its running commands
+    this.subsChanged(e)
+  }
+
+  private apply(e: Entry, next: ReturnType<typeof mapHook>, quiet = false) {
     const { changed, entered } = applyStatus(e.chat, next, Date.now())
     if (changed) this.h.onChange()
-    if (entered) this.h.onNeedsYou({ ...e.chat })
+    if (entered && !quiet) this.h.onNeedsYou({ ...e.chat })
   }
 
   private cancel(e: Entry) {
@@ -121,6 +134,7 @@ export class ChatManager {
     clearTimeout(e.timer)
     e.timer = undefined
     e.waitStart = undefined
+    e.interrupted = undefined
   }
 
   /** After a Stop: Finished once nothing is in flight (and, if we had to wait, nothing has happened for the settle delay). */
@@ -131,7 +145,9 @@ export class ChatManager {
     const now = Date.now()
     if (busy) e.waitStart ??= now
     const step = settleStep({ busy, waiting: e.waitStart !== undefined, waitedMs: now - (e.waitStart ?? now), quietMs: now - e.lastHook })
-    if (step === 'finish') { this.cancel(e); return this.apply(e, { status: 'needs_you', reason: 'finished' }) }
+    const i = e.interrupted
+    if (step === 'finish') { this.cancel(e); return this.apply(e, { status: 'needs_you', reason: 'finished' }, i?.byUser && now - i.at < INTERRUPT_QUIET_MS) }
+    if (i && e.chat.needsReason === 'permission') this.apply(e, { status: 'working' }) // Esc at the prompt: it's gone, background work isn't
     e.timer = setTimeout(() => void this.settle(e), RECHECK_MS)
   }
 
@@ -143,6 +159,7 @@ export class ChatManager {
     this.h.onChange()
   }
 
+  lastOutput(id: string) { return this.entries.get(id)?.lastOutput ?? 0 } // ms of its last output, for terminal_read (api.md §9)
   scrollback(id: string) { const e = this.entries.get(id); return e ? { data: e.buf, end: e.end } : { data: '', end: 0 } }
   write(id: string, data: string) { const e = this.entries.get(id); if (e && !e.exited) e.proc.write(data) }
   resize(id: string, cols: number, rows: number) {

@@ -26,7 +26,7 @@ Status and a live clock (elapsed time, shown only while Working; v2), title, rep
 
 ## Signature interaction
 
-**Card to terminal morph.** A View Transition: `document.startViewTransition(() => setState(...))`. The clicked card's `view-transition-name: card-<id>` matches the open chat's header card. It takes .38s with `cubic-bezier(.2,.8,.2,1)`, and is skipped under `prefers-reduced-motion: reduce`. After `transition.finished`, focus moves to the heading (`tabindex="-1"`). With the React renderer, the update inside the callback must have committed before the callback resolves (use `flushSync`).
+**Card to terminal morph.** A View Transition: `document.startViewTransition(() => setState(...))`. The clicked card's `view-transition-name: card-<id>` matches the open chat's header card. It takes .38s with `cubic-bezier(.2,.8,.2,1)`, and is skipped under `prefers-reduced-motion: reduce`. After `transition.finished`, focus moves to the heading (`tabindex="-1"`); opening a live chat focuses its terminal instead (2026-12-26). With the React renderer, the update inside the callback must have committed before the callback resolves (use `flushSync`).
 It recurs on **Back** (morphs back to the card), **Open <repo>** from a project card (`proj-<rootId>-<name>` morphs into the project view header), and **Hand off**.
 
 Small motion elsewhere: running subagent bars march (1s linear), working dots pulse (1.2s), and the terminal caret blinks. All of it is off under reduced motion.

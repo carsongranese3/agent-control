@@ -357,3 +357,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 
 /* The line a terminal file link pointed at, in the code preview. */
 .codeline { position: absolute; left: 0; right: 0; background: #F2B84B1F; border-left: 2px solid var(--needs); pointer-events: none; }
+.ask { width: 380px; max-width: calc(100vw - 32px); padding: 18px; color: inherit; background: var(--surface); border: 1px solid #3A3D46; border-radius: 12px; box-shadow: 0 8px 24px #0008; }
+.ask::backdrop { background: #0008; }
+.ask h2 { margin: 0 0 16px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ctab .dot { margin-left: 6px; vertical-align: 1px; }

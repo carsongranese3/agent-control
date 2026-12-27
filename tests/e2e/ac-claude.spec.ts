@@ -314,6 +314,7 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
   await box.press('Meta+s')
   await expect(h.page.getByRole('alert').filter({ hasText: "Can't save: linked folders are view-only." })).toBeVisible()
   await sessions(h).getByRole('button', { name: 'New chat in HQ' }).click()
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click() // the edits that couldn't be saved
   await expect.poll(() => stubLog(h).length).toBe(2)
   expect(stubLog(h)[1].cwd).toBe(join(h.tmp, 'hq'))
   await closeApp(h)

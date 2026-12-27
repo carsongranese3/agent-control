@@ -3,7 +3,7 @@ import { sep } from 'node:path'
 import type { Chat, ChatCommand, ChatSubagent, NeedsReason } from '../shared/types'
 
 export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
-  agentType?: string; report?: string
+  agentType?: string; report?: string; source?: string
   bash?: { id: string; command: string; description?: string; background: boolean; output?: string }
   agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean } }
 export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; message?: string } | null
@@ -11,7 +11,7 @@ export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsR
 /** Not a Claude Code hook: sent by resources/bin/open when a chat opens a web URL (api.md §3). */
 export const OPEN_URL = 'AgentControlOpenUrl'
 const ALLOWED = new Set(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
-  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', OPEN_URL])
+  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', OPEN_URL])
 const INPUT_TYPES = new Set(['idle_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isUuid = (s: unknown): s is string => typeof s === 'string' && UUID.test(s)
@@ -32,6 +32,7 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (p.tool_name === 'Bash') hook.bash = bashOf(p)
   const at = s(p.agent_type)?.trim().slice(0, 100)
   if (at) hook.agentType = at
+  if (event === 'Interrupt') hook.source = s(p.source)
   if (event === 'SubagentStop') { const r = s(p.last_assistant_message)?.slice(0, REPORT_MAX); if (r?.trim()) hook.report = r }
   if (p.tool_name === 'Agent' || p.tool_name === 'Task') hook.agentTool = agentToolOf(p) // 'Task' = older Claude Code
   return { chatId, hook }
@@ -65,11 +66,11 @@ function agentToolOf(p: Record<string, unknown>): Hook['agentTool'] {
 
 export const REPORT_MAX = 16_384
 const MAX_DONE = 100, MAX_RUNNING = 32
-/** Mutates a chat's command log (oldest first). Returns true if it changed. Pre adds, Post/PostFailure close; Stop/StopFailure/UserPromptSubmit
+/** Mutates a chat's command log (oldest first). Returns true if it changed. Pre adds, Post/PostFailure close; Stop/StopFailure/Interrupt/UserPromptSubmit
  *  drop the running ones except a subagent's (background subagents outlive the turn), SubagentStop drops that subagent's, Exit drops all. */
 export function applyTool(cmds: ChatCommand[], h: Hook, now: number): boolean {
   const ev = h.event
-  if (ev === 'Stop' || ev === 'StopFailure' || ev === 'UserPromptSubmit' || ev === 'Exit' || (ev === 'SubagentStop' && h.agentId)) {
+  if (ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt' || ev === 'UserPromptSubmit' || ev === 'Exit' || (ev === 'SubagentStop' && h.agentId)) {
     const drop = (c: ChatCommand) => ev === 'Exit' || (ev === 'SubagentStop' ? c.agentId === h.agentId : !c.agentId)
     const keep = cmds.filter((c) => c.endedAt !== undefined || !drop(c))
     if (keep.length === cmds.length) return false
@@ -113,7 +114,7 @@ const MAX_SUBS_RUNNING = 256, MAX_SUBS_DONE = 50, MAX_PENDING = 32
 /** Mutates a chat's subagent state. Returns true if `list` changed. */
 export function applySubagent(st: SubState, h: Hook, now: number): boolean {
   const ev = h.event, t = h.agentTool
-  if (ev === 'Stop' || ev === 'StopFailure') { st.pending.length = 0; return false }
+  if (ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') { st.pending.length = 0; return false }
   if (t && ev === 'PreToolUse' && !h.agentId) { // only the chat's own Agent calls; a subagent's nested ones are not described
     if (st.pending.length < MAX_PENDING && !st.pending.some((x) => x.tool === t.id)) st.pending.push({ tool: t.id, type: t.type, description: t.description })
     return false
@@ -140,7 +141,7 @@ export function applySubagent(st: SubState, h: Hook, now: number): boolean {
   }
   if (ev === 'SubagentStop' && h.agentId) {
     const a = st.list.find((x) => x.id === h.agentId)
-    if (!a || a.state !== 'running') return false
+    if (!a || a.state === 'done') return false // 'stopped' by an interrupt: its late SubagentStop still brings the report
     a.state = 'done'
     a.endedAt = now
     if (h.report) a.report = h.report
@@ -151,10 +152,10 @@ export function applySubagent(st: SubState, h: Hook, now: number): boolean {
   return false
 }
 
-/** The chat process is gone: its running subagents will never stop on their own. */
-export function stopSubagents(st: SubState, now: number): boolean {
+/** The chat process is gone: its running subagents will never stop on their own. `foreground`: an interrupt, which background ones outlive. */
+export function stopSubagents(st: SubState, now: number, foreground = false): boolean {
   let changed = false
-  for (const a of st.list) if (a.state === 'running') { a.state = 'stopped'; a.endedAt = now; changed = true }
+  for (const a of st.list) if (a.state === 'running' && !(foreground && a.background)) { a.state = 'stopped'; a.endedAt = now; changed = true }
   st.pending.length = 0
   return changed
 }
@@ -176,7 +177,7 @@ export function mapHook(h: Hook): Next {
       if (h.notificationType === 'permission_prompt') return { status: 'needs_you', reason: 'permission', message: h.message }
       if (h.notificationType && INPUT_TYPES.has(h.notificationType)) return { status: 'needs_you', reason: 'input', message: h.message }
       return null
-    case 'Stop': case 'StopFailure':
+    case 'Stop': case 'StopFailure': case 'Interrupt':
       return { status: 'needs_you', reason: 'finished' }
     default:
       return null
@@ -241,6 +242,7 @@ export function readTranscriptTitle(path: string, projectsDir: string): string |
 // ---- "Finished" = everything finished (decisions 2026-11-27)
 export const SETTLE_MS = 5_000
 export const RECHECK_MS = 3_000
+export const INTERRUPT_QUIET_MS = 15_000 // a chat that finishes this soon after the user interrupted it sends no notification
 export const CAP_MS = 60 * 60_000 // shortcut: after 60 min of waiting the chat goes Finished anyway, tune if long builds hit it
 
 /** After a Stop: finish now, or keep waiting. `waiting` = an earlier check found work in flight. */

@@ -173,6 +173,20 @@ describe('writeFile', () => {
     bad('a.md', 'x'.repeat(1_048_577))
     expect(writeFile(d, 'a.md', 'x'.repeat(1_048_576)).ok).toBe(true)
   })
+  it('with a base: saves only over the text the edit started from; without one it overwrites', () => {
+    const now = () => readFileSync(join(d, 'c.md'), 'utf8')
+    writeFileSync(join(d, 'c.md'), 'one é')
+    expect(writeFile(d, 'c.md', 'two', 'one é')).toEqual({ ok: true })
+    writeFileSync(join(d, 'c.md'), 'theirs')
+    expect(writeFile(d, 'c.md', 'mine', 'two')).toMatchObject({ ok: false, conflict: true })
+    expect(writeFile(d, 'c.md', 'mine', 5).ok).toBe(false)
+    expect(now()).toBe('theirs')
+    expect(writeFile(d, 'c.md', 'mine')).toEqual({ ok: true })
+    expect(now()).toBe('mine')
+    const big = 'x'.repeat(400_000) // past the 256 KB preview limit: still saves again and again
+    expect(writeFile(d, 'c.md', big, 'mine').ok).toBe(true)
+    expect(writeFile(d, 'c.md', big + 'y', big).ok).toBe(true)
+  })
 })
 
 describe('HQ area grants', () => {

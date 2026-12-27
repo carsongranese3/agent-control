@@ -37,6 +37,7 @@ export function GitHub({ active, show, rootDisplay, list: sel, onList, onOpenPro
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [live, setLive] = useState('')
   const seq = useRef(0)
+  const seen = useRef(new Set<string>()) // failures that have been on screen; they go when you leave the tab, the rest stay
 
   const load = useCallback(async () => {
     const n = ++seq.current
@@ -46,18 +47,24 @@ export function GitHub({ active, show, rootDisplay, list: sel, onList, onOpenPro
     if (r.state === 'ok') setOkList(r)
   }, [])
 
-  // Opening the tab: re-list and forget old clone notes. Window focus: re-list, only while active.
+  // Opening the tab: re-list and forget old clone notes. Leaving it: forget failures you saw. Window focus: re-list, only while active.
   useEffect(() => {
     if (!active) return
-    setFailed({}); setNotes({})
+    setNotes({})
     load()
     window.addEventListener('focus', load)
-    return () => window.removeEventListener('focus', load)
+    return () => {
+      window.removeEventListener('focus', load)
+      const gone = new Set(seen.current)
+      seen.current.clear()
+      setFailed((f) => Object.fromEntries(Object.entries(f).filter(([id]) => !gone.has(id))))
+    }
   }, [active, load])
 
   async function clone(r: GitHubRepo) {
     const id = r.nameWithOwner
     setFailed(({ [id]: _, ...f }) => f)
+    seen.current.delete(id)
     setBusy((b) => new Set(b).add(id))
     const res = await api.cloneGitHubRepo(id)
     setBusy((b) => { const n = new Set(b); n.delete(id); return n })
@@ -80,6 +87,7 @@ export function GitHub({ active, show, rootDisplay, list: sel, onList, onOpenPro
   const card = (r: GitHubRepo) => {
     const id = r.nameWithOwner
     const cloning = busy.has(id) || r.cloning
+    const markSeen = () => { if (failed[id]) seen.current.add(id) }
     const pills = (
       <span className="pills">
         {r.isPrivate && <span className="pill">private</span>}
@@ -109,12 +117,12 @@ export function GitHub({ active, show, rootDisplay, list: sel, onList, onOpenPro
     return (
       <article key={r.nameWithOwner} className="proj ghcard" aria-busy={cloning || undefined}>
         {body}
-        {r.blocked ? <p className="muted small ghnote">{blockedNote(r, rootDisplay)}</p> : (
+        {r.blocked ? <p className="muted small ghnote" ref={markSeen}>{blockedNote(r, rootDisplay)}</p> : (
           <button className="btn ghost solid ghclone" disabled={cloning} aria-label={cloning ? `Cloning ${r.name}` : `Clone ${r.name}`} onClick={() => clone(r)}>
   {cloning ? 'Cloning…' : 'Clone'}
           </button>
         )}
-        {failed[id] && !r.blocked && <p className="small ghfail" role="alert">Clone failed: {failed[id]}</p>}
+        {failed[id] && !r.blocked && <p className="small ghfail" role="alert" ref={markSeen}>Clone failed: {failed[id]}</p>}
       </article>
     )
   }
@@ -167,6 +175,7 @@ export function GitHub({ active, show, rootDisplay, list: sel, onList, onOpenPro
                 <button className="proj" key={i} aria-label={`Open list ${title}`} onClick={() => onList(title)}>
                   <span className="pname">{title}</span>
                   <span className="desc">{repoCount(repos.length)} · {repos.filter((r) => r.local !== null).length} local</span>
+                  {repos.some((r) => failed[r.nameWithOwner] && !r.blocked) && <span className="small ghfail">Clone failed</span>}
                 </button>
               ))}
             </div>

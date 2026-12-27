@@ -4,6 +4,7 @@
 const fs = require('fs')
 const { spawnSync } = require('child_process')
 const argv = process.argv.slice(2)
+if (argv[0] === '--version') { console.log(`${process.env.STUB_VERSION || '2.1.335'} (Claude Code)`); process.exit(0) } // the app asks before naming the Interrupt hook
 fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv, cwd: process.cwd(), chatId: process.env.AGENT_CONTROL_CHAT_ID, pid: process.pid, headless: process.env.PLAYWRIGHT_MCP_HEADLESS, show: process.env.AGENT_CONTROL_SHOW_BROWSER }) + '\n')
 
 const si = argv.indexOf('--settings')
@@ -17,7 +18,8 @@ const cmds = {
   ':work': () => fire('UserPromptSubmit'),
   ':perm': () => fire('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }),
   ':idle': () => fire('Notification', { notification_type: 'idle_prompt' }),
-  ':stop': () => fire('Stop')
+  ':stop': () => fire('Stop'),
+  ':esc': () => fire('Interrupt', { source: 'user', reason: 'stop' })
 }
 console.log('MCP_ARGS ' + JSON.stringify(argv))
 console.log('stub claude ready')

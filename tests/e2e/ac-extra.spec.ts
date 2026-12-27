@@ -8,20 +8,31 @@ let h: Harness
 test.afterEach(async () => { await closeApp(h) })
 const mode = (p: string) => statSync(p).mode & 0o777
 
-test('SEC data dir is 0700, socket and settings file are 0600; settings hold only hooks, 10 events, timeout 5, no matcher', async () => {
+test('SEC data dir is 0700, socket and settings file are 0600; settings hold only hooks (11 events) and the terminal_read ask rule, timeout 5, no matcher', async () => {
   h = await launchWith({})
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   expect(mode(h.userData)).toBe(0o700)
   expect(mode(join(h.userData, 'ac.sock'))).toBe(0o600)
   expect(mode(join(h.userData, 'hooks-settings.json'))).toBe(0o600)
+  await api.start(h, 'alpha') // waits for the claude version check
   const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
-  expect(Object.keys(s)).toEqual(['hooks'])
-  expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
+  expect(Object.keys(s)).toEqual(['hooks', 'permissions'])
+  expect(s.permissions).toEqual({ ask: ['mcp__agent-control__terminal_read'] })
+  expect(Object.keys(s.hooks).sort()).toEqual(['Interrupt', 'Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
   for (const g of Object.values<any>(s.hooks)) {
     expect(g).toHaveLength(1)
     expect(g[0].matcher).toBeUndefined()
     expect(g[0].hooks).toEqual([{ type: 'command', command: expect.stringMatching(/^\/bin\/sh '.*\/resources\/hook\/hook\.sh'$/), timeout: 5 }])
   }
+})
+
+test('a Claude Code older than 2.1.335 gets no Interrupt hook (it would warn about the unknown name at every start)', async () => {
+  h = await launchWith({ env: { STUB_VERSION: '2.1.334' } })
+  await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
+  await api.start(h, 'alpha') // waits for the claude version check
+  const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
+  expect(Object.keys(s.hooks)).toHaveLength(10)
+  expect(s.hooks.Interrupt).toBeUndefined()
 })
 
 test('SEC hook.sh finds the chat id and socket through the pty env (end-to-end wiring)', async () => {

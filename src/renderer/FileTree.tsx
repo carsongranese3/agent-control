@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DirListing, GitFileStatus } from '../shared/types'
+import { pollFocused } from './util'
 
 const api = window.agentControl
 
@@ -18,7 +19,7 @@ function folderStatus(gitStatus: Record<string, GitFileStatus>, dir: string): Gi
   return found.includes('git-mod') ? 'M' : found.includes('git-add') ? 'A' : found.includes('git-del') ? 'D' : undefined
 }
 
-export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: { root: string; repo: string; selected: string | null; onOpenFile(path: string): void; gitStatus?: Record<string, GitFileStatus> }) {
+export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: { root: string; repo: string; selected: string | null; onOpenFile(path: string, byKey?: boolean): void; gitStatus?: Record<string, GitFileStatus> }) {
   const [lists, setLists] = useState<Record<string, DirListing>>({})
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [focus, setFocus] = useState('')
@@ -27,15 +28,13 @@ export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: {
   const ref = useRef<HTMLUListElement>(null)
 
   const load = useCallback((dir: string) =>
-    api.listDir(root, repo, dir).then((l) => setLists((s) => ({ ...s, [dir]: l }))).catch(() => setLists((s) => ({ ...s, [dir]: { state: 'unreadable' } }))),
+    api.listDir(root, repo, dir).then((l) => setLists((s) => JSON.stringify(s[dir]) === JSON.stringify(l) ? s : { ...s, [dir]: l })).catch(() => setLists((s) => ({ ...s, [dir]: { state: 'unreadable' } }))),
   [root, repo])
 
-  // Top level on mount; expanded dirs are re-listed on window focus (spec §7.5).
+  // Top level on mount; expanded dirs are re-listed on window focus (spec §7.5) and every few seconds, so new files show.
   useEffect(() => {
     load('')
-    const refresh = () => ['', ...live.current.open].forEach(load)
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
+    return pollFocused(() => ['', ...live.current.open].forEach(load))
   }, [load])
 
   const toggle = (path: string, to?: boolean) => {
@@ -120,8 +119,8 @@ export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: {
         const parent = r.path.includes('/') ? r.path.slice(0, r.path.lastIndexOf('/')) : null
         if (parent !== null) go(nav.find((n) => n.path === parent))
       },
-      Enter: () => (r.kind === 'dir' ? toggle(r.path) : onOpenFile(r.path)),
-      ' ': () => (r.kind === 'dir' ? toggle(r.path) : onOpenFile(r.path))
+      Enter: () => (r.kind === 'dir' ? toggle(r.path) : onOpenFile(r.path, true)),
+      ' ': () => (r.kind === 'dir' ? toggle(r.path) : onOpenFile(r.path, true))
     }
     if (keys[e.key]) { e.preventDefault(); keys[e.key]() }
   }

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, card, closeApp, launchWith, startUI, stubLog, tab, type Harness, newChatIn, cardNewChat } from './helpers'
+import { api, card, closeApp, launchWith, startUI, stubLog, tab, type Harness, newChatIn, cardNewChat, sleep } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
@@ -127,6 +127,7 @@ test('AC21b every new-chat entry point focuses the terminal and keys reach the s
   const typeAndCheck = async (word: string) => {
     await expect(termInput()).toBeFocused()
     await h.page.keyboard.type(word)
+    await sleep(600) // Enter is ignored for 500 ms after the automatic focus (v1 Q5)
     await h.page.keyboard.press('Enter')
     await expect(term()).toContainText(`echo: ${word}`)
   }
@@ -138,8 +139,8 @@ test('AC21b every new-chat entry point focuses the terminal and keys reach the s
   await tab(h, 'Projects')
   await cardNewChat(h, 'gamma')
   await typeAndCheck('viacard')
-  // an existing chat opened from the board focuses the h1, not the terminal (Q5)
+  // so does an existing chat opened from the board (Q5, changed 2026-12-26)
   await tab(h, 'Chats')
   await card(h, 'go').getByRole('button', { name: /go/ }).first().click()
-  await expect(h.page.locator('#chat-h1')).toBeFocused()
+  await typeAndCheck('viaboard')
 })

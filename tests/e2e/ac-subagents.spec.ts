@@ -12,11 +12,12 @@ test('board line while a subagent runs; Sessions pane lists them, the centre sho
     mkdirSync(d, { recursive: true })
     writeFileSync(join(d, 'rev-agent.md'), '---\nname: rev-agent\ndescription: reviews\n---\n')
     writeFileSync(join(d, 'CLAUDE.md'), '# team notes')
+    writeFileSync(join(f.reposRoot, 'alpha', 'a.ts'), 'const one = 1\nconst two = 2\n')
     writeFileSync(join(d, 'half.md'), '---\nname: half\n---\n')
   } })
   const c = await api.startWorking(h, 'alpha', 'subs')
   const w = card(h, 'subs')
-  await api.write(h, c.id, ':sub qa-agent 3000 ## Verdict\\n**GO** <script>window.pwned=1</script><img src=x onerror="window.pwned=1"> ![leak-alt](https://example.invalid/x.png)\n')
+  await api.write(h, c.id, `:sub qa-agent 3000 ## Verdict\\n**GO** <script>window.pwned=1</script><img src=x onerror="window.pwned=1"> ![leak-alt](https://example.invalid/x.png) [the file](./a.ts:2) [abs](${join(h.reposRoot, 'alpha', 'a.ts')})\n`)
   await expect(w.locator('.subs')).toHaveAttribute('aria-label', '1 subagent running')
   await expect(w.locator('.subs')).toContainText(/^⎇ qa-agent · \d+:\d\d$/)
   await api.write(h, c.id, ':subbg Explore\n')
@@ -37,6 +38,7 @@ test('board line while a subagent runs; Sessions pane lists them, the centre sho
   // the subagent's command is tagged in Commands
   await rep.getByRole('button', { name: /^Close/ }).click()
   await expect(rep).toHaveCount(0)
+  await expect(h.page.locator('.xterm-helper-textarea')).toBeFocused()
   const cmds = h.page.getByRole('region', { name: 'Commands' })
   await cmds.getByRole('button', { name: /^Commands/ }).click()
   await expect(cmds.locator('.pill.tag')).toHaveText(['Explore', 'qa-agent']) // newest first
@@ -59,6 +61,12 @@ test('board line while a subagent runs; Sessions pane lists them, the centre sho
   await expect(rep.locator('img')).toHaveCount(0) // reports never load images (security review: exfiltration by URL)
   await expect(rep).toContainText('leak-alt')
   expect(await h.page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined()
+  for (const link of ['the file', 'abs']) { // file links open the preview over the report
+    await rep.getByRole('link', { name: link }).click()
+    await expect(h.page.locator('.preview pre.code')).toContainText('const two = 2')
+    await h.page.keyboard.press('Escape')
+    await expect(rep.getByRole('heading', { name: 'Verdict' })).toBeVisible()
+  }
   await h.page.keyboard.press('Escape')
   await expect(rep).toHaveCount(0)
 

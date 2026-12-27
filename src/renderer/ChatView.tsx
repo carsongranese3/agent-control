@@ -7,7 +7,6 @@ import { elapsed, statusLabel, useNow, vtName } from './util'
 
 interface Props {
   chat: Chat
-  fresh: boolean
   vt?: string
   backLabel: string
   onBack(): void
@@ -69,7 +68,7 @@ function Commands({ chatId }: { chatId: string }) {
   )
 }
 
-export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl, onOpenFile, actions }: Props) {
+export function ChatView({ chat, vt, backLabel, onBack, onEnd, onOpenUrl, onOpenFile, actions }: Props) {
   const exited = chat.status === 'exited'
   const project = useMemo(() => ({ root: chat.root, repo: chat.repo }), [chat.root, chat.repo])
   return (
@@ -85,7 +84,7 @@ export function ChatView({ chat, fresh, vt, backLabel, onBack, onEnd, onOpenUrl,
       {exited && <p className="banner" role="status">This chat exited (code {chat.exitCode ?? '?'}).</p>}
       <Commands chatId={chat.id} />
       <div className="chatbody">
-        <Terminal chatId={chat.id} readOnly={exited} autoFocus={fresh} onOpenUrl={onOpenUrl} onOpenFile={onOpenFile} project={project} />
+        <Terminal chatId={chat.id} readOnly={exited} autoFocus inputId="chat-term" onOpenUrl={onOpenUrl} onOpenFile={onOpenFile} project={project} />
       </div>
     </div>
   )

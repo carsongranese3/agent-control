@@ -9,6 +9,23 @@ export const isFinished = (c: Chat) => c.status === 'needs_you' && c.needsReason
 /** Backslash-escape a path for a shell prompt, like iTerm: anything but plain path characters, incl. unicode spaces (U+202F in screenshot names). */
 export const escapeShellPath = (p: string) => p.replace(/\p{Cc}/gu, '').replace(/[^\p{L}\p{M}\p{N}_\-.,:/@%+=~]|\p{Zs}/gu, '\\$&')
 
+/** What takes focus when a chat comes on screen: its terminal's input, or the heading once it has exited. */
+export const chatFocusId = (c?: Chat) => (c?.status === 'exited' ? 'chat-h1' : 'chat-term')
+
+// The key that opened a chat (or closed what covered it) may still be down, or be pressed again, when the terminal takes focus:
+// Enter would answer a permission prompt, Esc would interrupt claude. Only one chat terminal is on screen, so one guard is enough.
+const GUARD_MS = 500
+let guard: { at: number; keys: string[] } | null = null
+/** Call right after focusing the chat terminal for the user; no keys = the user went there themselves. */
+export const guardKeys = (...keys: string[]) => { guard = keys.length ? { at: performance.now(), keys } : null }
+/** Should the chat terminal swallow this keydown? Until a fresh press of the key, at least GUARD_MS after the focus. */
+export function isStrayKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'metaKey'>): boolean {
+  if (!guard?.keys.includes(e.key) || (e.key === 'Escape' && e.metaKey)) return false // ⌘Esc always leaves
+  if (e.repeat || performance.now() - guard.at < GUARD_MS) return true
+  guard = null
+  return false
+}
+
 export function statusLabel(c: Chat): string {
   if (c.status === 'exited') return `Exited (code ${c.exitCode ?? '?'})`
   if (c.status === 'working') return 'Working'
@@ -45,7 +62,11 @@ export function when(d: Decision | undefined): string {
 export const vtName = (prefix: string, key: string) => `${prefix}-${key.replace(/[^a-zA-Z0-9_-]/g, '_')}`
 
 export function go(update: () => void, focusId: string | null) {
-  const done = () => focusId && document.getElementById(focusId)?.focus()
+  const done = () => {
+    if (!focusId) return
+    document.getElementById(focusId)?.focus()
+    if (focusId === 'chat-term') guardKeys('Enter', 'Escape') // a preview or report over the chat closed
+  }
   // flushSync so the DOM is committed before the transition snapshots the new state.
   const run = () => flushSync(update)
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -64,6 +85,14 @@ export function useNow() {
     return () => clearInterval(t)
   }, [])
   return now
+}
+
+const POLL_MS = 5000
+/** Runs `fn` on window focus and every 5s while focused (files and git have no change events). Returns the stop function. */
+export function pollFocused(fn: () => void) {
+  const id = setInterval(() => { if (document.hasFocus()) fn() }, POLL_MS)
+  window.addEventListener('focus', fn)
+  return () => { clearInterval(id); window.removeEventListener('focus', fn) }
 }
 
 export const sameProject = (c: Chat, root: string, repo: string) => c.root === root && c.repo === repo

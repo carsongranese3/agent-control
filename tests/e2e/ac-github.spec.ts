@@ -182,6 +182,21 @@ test('GH-AC10 failed clone shows an alert and brings Clone back', async () => {
   expect(existsSync(join(h.reposRoot, 'secret'))).toBe(false)
 })
 
+test('a clone that fails while you are on another tab is still shown when you come back; once seen, it goes', async () => {
+  h = await launchGh({ GH_STUB_CLONE_FAIL: 'me/secret', GH_STUB_CLONE_DELAY_MS: '700' })
+  await tab(h, 'GitHub')
+  await h.page.getByRole('button', { name: 'Clone secret' }).click()
+  await tab(h, 'Projects')
+  await expect.poll(() => cloneCalls().length).toBe(1)
+  await sleep(1500) // it fails out of sight
+  await tab(h, 'GitHub')
+  await expect(gh('secret').getByRole('alert')).toHaveText('Clone failed: fatal: repository not found')
+  await tab(h, 'Projects')
+  await tab(h, 'GitHub')
+  await expect(gh('secret')).toBeVisible()
+  await expect(gh('secret').getByRole('alert')).toHaveCount(0)
+})
+
 test('GH-AC11 two rapid clones of one repo: one runs, the other is CLONE_IN_PROGRESS', async () => {
   h = await launchGh({ GH_STUB_CLONE_DELAY_MS: '800' })
   await tab(h, 'GitHub')

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { parseMarkedEnv, withoutClaudeSession } from '../../src/main/env'
+import { knowsInterrupt, parseMarkedEnv, withoutClaudeSession } from '../../src/main/env'
 
 const S = '@@AGENT_CONTROL_ENV_START@@', E = '@@AGENT_CONTROL_ENV_END@@'
+describe('knowsInterrupt', () => {
+  it.each([['2.1.335 (Claude Code)\n', true], ['2.1.334 (Claude Code)', false], ['2.0.400', false], ['2.2.0', true], ['3.0.0', true], ['1.9.999', false], ['', false], ['oops', false]])('%s -> %s', (v, ok) => expect(knowsInterrupt(v)).toBe(ok))
+})
 describe('parseMarkedEnv', () => {
   it('parses NUL-separated env between markers, ignoring rc noise', () => {
     const out = `welcome banner\n\n${S}\nPATH=/a:/b\0HOME=/h\0MULTI=x\ny=z\0\n${E}\nbye`

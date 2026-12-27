@@ -79,9 +79,9 @@ test('editor: caret, highlight, image, git panel, commit, browser tab', async ()
 
   // commit with the keyboard
   const msg = h.page.getByRole('textbox', { name: 'Commit message' })
-  await expect(h.page.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled()
+  await expect(h.page.getByRole('button', { name: 'Commit all 1', exact: true })).toBeDisabled()
   await msg.fill('second commit')
-  await expect(h.page.getByRole('button', { name: 'Commit', exact: true })).toBeEnabled()
+  await expect(h.page.getByRole('button', { name: 'Commit all 1', exact: true })).toBeEnabled()
   await msg.press('Meta+Enter')
   await expect(h.page.getByRole('list', { name: 'Commits' })).toContainText('second commit')
   await expect(h.page.getByRole('button', { name: 'notes.txt, M' })).toHaveCount(0)

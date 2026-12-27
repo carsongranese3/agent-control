@@ -59,7 +59,7 @@ export interface ChatSubagent {
   type: string                 // agent_type, max 100 chars; 'subagent' if absent
   description?: string         // the Agent tool's description, max 200 chars; absent when unknown
   background: boolean          // launched with run_in_background (the tool returned status async_launched)
-  state: 'running' | 'done' | 'stopped'   // stopped = the chat exited while it ran
+  state: 'running' | 'done' | 'stopped'   // stopped = the chat exited, or its turn was interrupted, while it ran
   startedAt: number            // epoch ms (SubagentStart)
   endedAt?: number             // absent while running
   report?: string              // its final message (SubagentStop last_assistant_message), markdown, first 16,384 chars; absent when none
@@ -122,6 +122,7 @@ export type GitState =
   | { state: 'ok'; branch: string | null; upstream: string | null; ahead: number; behind: number; hasRemote: boolean; changes: GitChange[]; commits: GitCommit[] }
   | { state: 'not-git' | 'gone' | 'invalid' | 'unavailable' }
 export type GitResult = { ok: true } | { ok: false; message: string }
+export type WriteResult = { ok: true } | { ok: false; message: string; conflict?: true }   // conflict: the file no longer holds `base`; nothing was written
 // docs/api.md §2 Roots: a card on the Skills / Agents / Plugins page
 export interface EntryItem {
   name: string
@@ -190,7 +191,7 @@ export interface AgentControlApi {
   listEntryItems(id: string): Promise<EntryItem[]>                     // 'hq' | 'skills' | 'agents' | 'plugins'; never rejects
   listDir(root: string, repo: string, relDir: string): Promise<DirListing>
   readFile(root: string, repo: string, relPath: string): Promise<FileContent>
-  writeFile(root: string, repo: string, relPath: string, text: string): Promise<GitResult>
+  writeFile(root: string, repo: string, relPath: string, text: string, base?: string): Promise<WriteResult>  // base: the text the edit started from; omitted = overwrite whatever is there
   fileUrl(root: string, repo: string, relPath: string): Promise<string | null>   // agent-file:// URL for the browser webview; null if invalid
   gitStatus(root: string, repo: string): Promise<GitState>
   gitCommit(root: string, repo: string, message: string): Promise<GitResult>
