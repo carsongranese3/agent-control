@@ -282,24 +282,24 @@ test('browser full screen: button fills the window; Esc from the app or from ins
   const win = () => p.evaluate(() => [window.innerWidth, window.innerHeight])
   const box = async () => { const b = (await p.locator('.browser').boundingBox())!; return [Math.round(b.width), Math.round(b.height)] }
 
-  await p.getByRole('button', { name: 'Full screen' }).click()
+  await p.getByRole('button', { name: 'Full screen', exact: true }).click()
   await expect.poll(box).toEqual(await win())
   await p.keyboard.press('Escape') // focus is in the app
-  await expect(p.getByRole('button', { name: 'Full screen' })).toBeVisible()
+  await expect(p.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible()
   await expect(p.getByRole('tab', { name: 'Browser' })).toBeVisible() // not Back
 
-  await p.getByRole('button', { name: 'Full screen' }).click()
+  await p.getByRole('button', { name: 'Full screen', exact: true }).click()
   await expect(p.getByRole('button', { name: 'Exit full screen' })).toBeVisible()
   await h.app.evaluate(({ webContents }) => {
     const g = webContents.getAllWebContents().find((w) => w.getType() === 'webview')!
     g.focus(); g.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
   })
-  await expect(p.getByRole('button', { name: 'Full screen' })).toBeVisible()
+  await expect(p.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible()
   await expect(p.getByRole('tab', { name: 'Browser' })).toBeVisible()
 
-  await p.getByRole('button', { name: 'Full screen' }).click()
+  await p.getByRole('button', { name: 'Full screen', exact: true }).click()
   await p.getByRole('button', { name: 'Exit full screen' }).click()
-  await expect(p.getByRole('button', { name: 'Full screen' })).toBeVisible()
+  await expect(p.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible()
 })
 
 test('browser: blob:/data: subframes render (artifact viewers); a web page still cannot frame agent-file', async () => {
