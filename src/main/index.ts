@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, statSync, unl
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { AppState, Chat, ErrorCode, Result, Root, TerminalInfo } from '../shared/types'
+import { DEVICES, type AppState, type Chat, type ErrorCode, type Result, type Root, type TerminalInfo } from '../shared/types'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
 import { captureLoginEnv, claudeVersion, findClaude, knowsInterrupt, withoutClaudeSession } from './env'
@@ -13,7 +13,8 @@ import { createGitHub } from './github'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
-import { emulate, isDeviceId } from './devices'
+import { deviceOf, emulate, isDeviceId } from './devices'
+import { cancelPick, isPicking, pick, plain, pointMessage, type Picked } from './point'
 import { createCaller, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, showBrowserPrompt, watchConsole, type McpServer } from './mcp'
 import { startSocket } from './socket'
 import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
@@ -67,6 +68,7 @@ const T = {
   loginItemCalls: [] as Array<{ openAtLogin: boolean }>,
   quitDialog: { answer: 'cancel' as 'quit' | 'cancel', shown: [] as string[] },
   folderDialog: { answer: null as string | null, shown: 0 },
+  terminalAsk: { answer: null as 'allow' | 'deny' | null, shown: [] as string[], waitMs: 5 * 60_000, coolMs: 60_000 }, // null = not answered yet
   github: { desktopInstalled: true, opened: [] as string[] },
   chatPids: () => chats.pids(),
   shellPids: () => shells.pids(),
@@ -93,34 +95,41 @@ const inNeedsLane = (c: Chat) => c.status === 'needs_you' || c.status === 'exite
 const LABEL = { permission: 'Asking permission', finished: 'Finished', input: 'Waiting for input' }
 const label = (c: Chat) => (c.status === 'exited' ? `Exited (code ${c.exitCode})` : LABEL[c.needsReason ?? 'input'])
 
+function notify(chat: Chat, title: string, body: string) {
+  const click = () => { showWindow(); win?.webContents.send('chats:open', chats.get(chat.id) ? chat.id : null) }
+  if (TEST) return void T.notifications.push({ id: randomUUID(), chatId: chat.id, title, body, withdrawn: false, click })
+  const n = new Notification({ title, body })
+  n.on('click', click)
+  live.get(chat.id)?.close()
+  live.set(chat.id, n)
+  n.show()
+}
+
 const chats: ChatManager = new ChatManager({
   onChange() {
     win?.webContents.send('chats:changed', chats.list())
     const n = chats.list().filter(inNeedsLane).length
     tray?.setTitle(n > 0 ? String(n) : '')
     T.trayTitle = n > 0 ? String(n) : ''
+    flushHeld()
   },
   onCommandsChanged: (chatId) => win?.webContents.send('chats:commandsChanged', chatId),
   onSubagentsChanged: (chatId) => win?.webContents.send('chats:subagentsChanged', chatId),
   onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
   onNeedsYou(chat) {
-    if (chat.status === 'exited') dropMcp(chat.id)
+    if (chat.status === 'exited') { failedBrowsers.set(chat.id, chat.browserId); dropMcp(chat.id); dropAsks(chat.id); dropPoints(chat.id) }
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return // Q4: user is looking at it
     const title = chat.status === 'exited' ? `${chat.repo} chat exited` : `${chat.repo} needs you`
     const body = `${label(chat)}: ${chat.title}`
-    const click = () => { showWindow(); win?.webContents.send('chats:open', chats.get(chat.id) ? chat.id : null) }
-    if (TEST) {
-      T.notifications.push({ id: randomUUID(), chatId: chat.id, title, body, withdrawn: false, click })
-      return
-    }
-    const n = new Notification({ title, body })
-    n.on('click', click)
-    live.get(chat.id)?.close()
-    live.set(chat.id, n)
-    n.show()
+    notify(chat, title, body)
   },
   onRemoved(chatId) {
     dropMcp(chatId)
+    quietUntil.delete(chatId)
+    usedBrowsers.delete(failedBrowsers.get(chatId) ?? '') // the renderer gives it back to the project if this was its only chat
+    failedBrowsers.delete(chatId)
+    dropAsks(chatId)
+    dropPoints(chatId)
     if (TEST) T.notifications.filter((n) => n.chatId === chatId).forEach((n) => (n.withdrawn = true))
     live.get(chatId)?.close()
     live.delete(chatId)
@@ -168,7 +177,7 @@ function spawnShell(root: unknown, repo: unknown, splitOf?: unknown): Result<{ i
   const key = `${root}/${repo}`
   const n = (shellSeq.get(key) ?? 0) + 1
   try {
-    shells.start({ chat: { id, root: root as string, repo: repo as string, title: 'Terminal', startedAt: now, statusSince: now, status: 'working' },
+    shells.start({ chat: { id, root: root as string, repo: repo as string, browserId: '', title: 'Terminal', startedAt: now, statusSince: now, status: 'working' },
       file: shell, args, cwd: r.path, env })
   } catch (e) { return err('SPAWN_FAILED', String((e as Error).message)) }
   shellSeq.set(key, n)
@@ -219,7 +228,7 @@ const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
 }
 
-async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: unknown): Promise<Result<Chat>> {
+async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: unknown, browserId?: unknown): Promise<Result<Chat>> {
   const r = resolveIn(root, repo)
   if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
   if (name !== undefined && (typeof name !== 'string' || name.includes('\0'))) return err('INVALID_ARGUMENT', 'Invalid name')
@@ -232,11 +241,16 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   if (status.on) await writeHooks(claude).catch((e) => console.error('[status] hooks file not updated:', (e as Error).message)) // claude may have updated itself since launch
   const id = randomUUID()
   const now = Date.now()
+  const repoName = isEntry(root) ? ENTRY_NAMES[root] : r.path.split('/').pop()!
+  // api.md §9: takes over the project Browser it was given, never one a chat owns or another project's.
+  const b = isUuid(browserId) ? registry.get(browserId) : undefined
+  const takes = isUuid(browserId) && !usedBrowsers.has(browserId) && (!b || (b.root === root && b.repo === repoName))
   const chat: Chat = {
-    id, root: root as string, repo: isEntry(root) ? ENTRY_NAMES[root] : r.path.split('/').pop()!, startedAt: now, statusSince: now,
+    id, root: root as string, repo: repoName, browserId: takes ? browserId as string : randomUUID(), startedAt: now, statusSince: now,
     title: makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
     ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: 'input' })
   }
+  usedBrowsers.add(chat.browserId)
   // Args array only, never a shell string. The chat name stays in the app; only an optional first prompt is sent to claude.
   const args = status.on ? ['--settings', settingsFile] : []
   if (store.chrome) args.push('--chrome') // Settings: Chats use Chrome (the user's real Chrome and its sign-ins)
@@ -244,12 +258,12 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   // Settings: Show browsers Claude opens. Off: the Playwright plugin (mostly used by subagents) tests in a hidden browser. Agents read the flag.
   env.AGENT_CONTROL_SHOW_BROWSER = store.showBrowser ? '1' : '0'
   env.PLAYWRIGHT_MCP_HEADLESS = store.showBrowser ? 'false' : 'true'
-  // api.md §9: the chat's own bearer token in a 0600 config file, so its claude can drive this project's Browser.
+  // api.md §9: the chat's own bearer token in a 0600 config file, so its claude can drive its own Browser.
   if (status.on && mcp) {
     const file = join(mcpDir, `${id}.json`)
     const token = mcp.addChat(id)
     try {
-      writeFileSync(file, JSON.stringify({ mcpServers: { 'agent-control': { type: 'http', url: `http://127.0.0.1:${mcp.port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }), { mode: 0o600 })
+      writeFileSync(file, JSON.stringify({ mcpServers: { 'agent-control': { type: 'http', url: `http://127.0.0.1:${mcp.port}/mcp`, headers: { Authorization: `Bearer ${token}` }, timeout: MCP_TIMEOUT_MS } } }), { mode: 0o600 })
       chmodSync(file, 0o600)
       args.push('--mcp-config', file, '--append-system-prompt', (store.chrome ? SYSTEM_PROMPT_CHROME : SYSTEM_PROMPT) + showBrowserPrompt(store.showBrowser))
       env.AGENT_CONTROL = '1'
@@ -262,9 +276,110 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
     chats.start({ autoTitle: chat.title === 'New chat', chat, file: claude, args, cwd: r.path, env })
   } catch (e) {
     dropMcp(id)
+    usedBrowsers.delete(chat.browserId)
     return err('SPAWN_FAILED', String((e as Error).message))
   }
   return { ok: true, value: chats.get(id) ? { ...chats.get(id)! } : chat }
+}
+
+const usedBrowsers = new Set<string>() // every browserId a chat has had this session: one is never handed to a second chat
+const failedBrowsers = new Map<string, string>() // chat id -> browserId, of exited chats: theirs may be, once dismissed
+
+const MCP_TIMEOUT_MS = 330_000 // Claude Code gives up on a tool call after 60 s by default (checked on 2.1.358); the Allow box waits up to 5 minutes
+
+// ---- terminal_read's Allow box (specs/chat-browser.md C). One at a time; no answer, a closed box or an ended chat is a no.
+let asking: Promise<unknown> = Promise.resolve()
+const asks = new Map<string, Set<AbortController>>()
+const dropAsks = (chatId: string) => asks.get(chatId)?.forEach((c) => c.abort())
+const quietUntil = new Map<string, number>() // chat id -> no box before this: a steered chat can't keep the window covered until Allow is clicked
+function askTerminal(chatId: string, title: string, gone?: AbortSignal): Promise<boolean> {
+  const ctl = new AbortController()
+  gone?.addEventListener('abort', () => ctl.abort())
+  const mine = asks.get(chatId) ?? new Set()
+  asks.set(chatId, mine.add(ctl))
+  const run = asking.then(async () => {
+    const c = chats.get(chatId)
+    if (!c || c.status === 'exited' || ctl.signal.aborted || Date.now() < (quietUntil.get(chatId) ?? 0)) return false
+    const timer = setTimeout(() => ctl.abort(), T.terminalAsk.waitMs)
+    try {
+      const ok = (await showAsk(c, title, ctl.signal)) && !ctl.signal.aborted
+      if (!ok) quietUntil.set(chatId, Date.now() + (gone?.aborted ? Math.min(5000, T.terminalAsk.coolMs) : T.terminalAsk.coolMs)) // shorter when Claude itself stopped waiting
+      return ok
+    } finally { clearTimeout(timer) }
+  }).catch((e) => { console.error('[terminal_read] not asked:', (e as Error).message); return false })
+    .finally(() => { mine.delete(ctl); if (!mine.size && asks.get(chatId) === mine) asks.delete(chatId) })
+  asking = run
+  return run
+}
+async function showAsk(c: Chat, title: string, signal: AbortSignal): Promise<boolean> {
+  const name = (s: string) => plain(s, 80).replaceAll('"', "'") // a title can come from Claude: it must not rewrite the question
+  const message = `Let "${name(c.title)}" read the terminal "${name(title)}" in ${c.repo}?`
+  if (!win?.isVisible() || !win.isFocused()) notify(c, `${c.repo} needs you`, `Wants to read a terminal: ${c.title}`)
+  if (TEST) {
+    T.terminalAsk.shown.push(message)
+    while (!T.terminalAsk.answer && !signal.aborted) await new Promise((r) => setTimeout(r, 25))
+    return T.terminalAsk.answer === 'allow'
+  }
+  // A box needs a window on screen to hang from: without one it blocks the whole app and can't be closed (Electron, macOS).
+  const w = win
+  const onScreen = () => !!w && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
+  while (!onScreen()) { if (!w || signal.aborted) return false; await new Promise((r) => setTimeout(r, 250)) }
+  if (signal.aborted) return false
+  const r = await dialog.showMessageBox(w!, { type: 'question', message, detail: 'Claude will see its recent output, including any passwords or keys printed there.',
+    buttons: ["Don't Allow", 'Allow'], defaultId: 0, cancelId: 0, signal })
+  return r.response === 1
+}
+
+// ---- Point (specs/chat-browser.md B): what the user picked, waiting for their note; and notes waiting for a permission prompt to be answered.
+let pointsDir = ''
+const pointed = new Map<string, { tabId: number; url: string; device?: string; picked: Picked; png: Buffer }>() // chat id -> last pick
+type Note = [message: string, screenshot: string] | 'enter' // 'enter': typed, but a prompt came up before it could be submitted
+const held = new Map<string, Note[]>() // by chat id
+const chatOfBrowser = (id: string) => chats.list().find((c) => c.browserId === id && c.status !== 'exited' && c.status !== 'unknown') // status off: a permission prompt can't be seen
+const blocked = (id: string) => chats.get(id)?.needsReason === 'permission' // it would take typed text and Enter as its answer
+function dropPoints(chatId: string) {
+  pointed.delete(chatId)
+  held.delete(chatId)
+  if (pointsDir) try { rmSync(join(pointsDir, chatId), { recursive: true, force: true }) } catch { /* cleared again at launch */ }
+}
+function flushHeld() {
+  for (const [id, list] of held) if (!blocked(id)) { held.delete(id); typeNotes(id, list) }
+}
+const typing = new Map<string, Promise<void>>() // by chat id: one note at a time, or a second would land before the first's Enter
+function typeNotes(id: string, list: Note[]) {
+  const p = (typing.get(id) ?? Promise.resolve()).then(() => typeAll(id, list)).finally(() => { if (typing.get(id) === p) typing.delete(id) })
+  typing.set(id, p)
+}
+async function typeAll(id: string, list: Note[]) {
+  const hold = (rest: Note[]) => { // in order, but an Enter still owed goes first: it submits the note already typed
+    const [first, ...more] = held.get(id) ?? []
+    held.set(id, first === 'enter' ? [first, ...rest, ...more] : [...rest, ...(first ? [first] : []), ...more])
+  }
+  for (const [i, n] of list.entries()) {
+    if (blocked(id)) return hold(list.slice(i))
+    if (n === 'enter') { chats.write(id, '\r'); continue }
+    const [message, file] = n
+    chats.write(id, message + ' ')
+    chats.write(id, `\x1b[200~${file}\x1b[201~`) // pasted, like a file dropped on the terminal: Claude Code attaches an image
+    await new Promise((r) => setTimeout(r, 600)) // it reads the file first; Enter in the same chunk would also count as part of the paste
+    if (blocked(id)) return hold(['enter', ...list.slice(i + 1)])
+    chats.write(id, '\r')
+  }
+}
+function sendPoint(chatId: string, tabId: number, note: unknown): 'sent' | 'held' | 'failed' {
+  const p = pointed.get(chatId)
+  if (!p || p.tabId !== tabId || !plain(note, 2000)) return 'failed'
+  const dir = join(pointsDir, chatId)
+  const file = join(dir, `${randomUUID()}.png`)
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(file, p.png, { mode: 0o600 })
+  } catch (e) { console.error('[point] screenshot not saved:', (e as Error).message); return 'failed' }
+  pointed.delete(chatId)
+  const item: Note = [pointMessage(note as string, p.picked, { id: tabId, url: p.url, device: p.device }), file]
+  if (blocked(chatId)) { held.set(chatId, [...(held.get(chatId) ?? []), item]); return 'held' }
+  typeNotes(chatId, [item])
+  return 'sent'
 }
 
 function dropMcp(chatId: string) {
@@ -294,7 +409,7 @@ function writeHooksFile(events: string[]) {
   const entry = [{ hooks: [{ type: 'command', command: `/bin/sh '${hookSh}'`, timeout: 5 }] }]
   writeFileSync(settingsFile, JSON.stringify({
     hooks: Object.fromEntries(events.map((e) => [e, entry])),
-    permissions: { ask: ['mcp__agent-control__terminal_read'] } // shell output can hold secrets; ask beats any allow rule (api.md §9)
+    permissions: { allow: ['mcp__agent-control__terminal_read'] } // the app asks itself, for every read (askTerminal), so Claude Code needn't too
   }, null, 2), { mode: 0o600 })
   chmodSync(settingsFile, 0o600)
 }
@@ -325,7 +440,8 @@ async function setupStatus() {
       version: app.getVersion(),
       call: createCaller({
         registry, ensure: (m) => win?.webContents.send('browser:ensure', m.url ? { ...m, show: store.showBrowser } : m),
-        chatRef: (id) => { const c = chats.get(id); return c && c.status !== 'exited' ? { root: c.root, repo: c.repo } : undefined },
+        chatRef: (id) => { const c = chats.get(id); return c && c.status !== 'exited' ? { root: c.root, repo: c.repo, browserId: c.browserId } : undefined },
+        askTerminal,
         shells: (root, repo) => listTerminals(root, repo).map((t) => ({ id: t.id, title: t.title, lastOutput: shells.lastOutput(t.id), data: shells.scrollback(t.id).data }))
       })
     }).catch((e) => { console.error('[mcp] off:', (e as Error).message); return null })
@@ -369,7 +485,11 @@ function createWindow(hidden: boolean) {
   })
   win.webContents.on('did-attach-webview', (_e, guest) => {
     // Esc typed inside the page never reaches the renderer; forward it so it can leave full screen (the page still gets it).
-    guest.on('before-input-event', (_ev, i) => { if (i.type === 'keyDown' && i.key === 'Escape') win?.webContents.send('browser:escape') })
+    guest.on('before-input-event', (ev, i) => {
+      if (i.type !== 'keyDown' || i.key !== 'Escape') return
+      if (isPicking(guest)) ev.preventDefault() // it cancels Point, nothing in the page
+      win?.webContents.send('browser:escape')
+    })
     watchConsole(guest)
     lockDown(guest, true)
   })
@@ -447,11 +567,11 @@ app.on('before-quit', (e) => {
   const nc = `${n} ${n === 1 ? 'chat' : 'chats'}`
   const mc = `${m} ${m === 1 ? 'clone' : 'clones'}`
   const message = m === 0 ? `Quit and end ${nc}?` : n === 0 ? `Quit and cancel ${mc}?` : `Quit, end ${nc} and cancel ${mc}?`
-  const finish = (quit: boolean) => { if (quit) { quitting = true; chats.killAll(); shells.killAll(); void gh.cancelAll().then(() => app.quit()) } }
+  const finish = (quit: boolean) => { if (quit) { quitting = true; for (const id of asks.keys()) dropAsks(id); chats.killAll(); shells.killAll(); void gh.cancelAll().then(() => app.quit()) } }
   if (TEST) { T.quitDialog.shown.push(message); finish(T.quitDialog.answer === 'quit'); return }
   dialog.showMessageBox({ type: 'question', message, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 }).then((r) => finish(r.response === 0))
 })
-app.on('will-quit', () => { mcp?.close(); if (mcpDir) try { rmSync(mcpDir, { recursive: true, force: true }) } catch { /* best effort */ } chats.killAll(); shells.killAll(); void gh.cancelAll(true) })
+app.on('will-quit', () => { mcp?.close(); for (const d of [mcpDir, pointsDir]) if (d) try { rmSync(d, { recursive: true, force: true }) } catch { /* best effort */ } chats.killAll(); shells.killAll(); void gh.cancelAll(true) })
 app.on('activate', showWindow)
 
 // ---- IPC (sender must be our own window)
@@ -562,7 +682,7 @@ function registerIpc() {
   }
   handle('git:commit', { ok: false, message: 'Invalid sender' }, gitWrite((p, m) => git.commit(p, m)))
   handle('git:push', { ok: false, message: 'Invalid sender' }, gitWrite((p) => git.push(p)))
-  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name, prompt) => startChat(root, repo, name, prompt))
+  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name, prompt, browserId) => startChat(root, repo, name, prompt, browserId))
   handle('chats:end', undefined, (id) => { if (isUuid(id)) chats.end(id) })
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
@@ -592,22 +712,47 @@ function registerIpc() {
   listen('pty:write', (id, data) => { if (isUuid(id) && typeof data === 'string') pty(id).write(id, data) })
   listen('pty:resize', (id, c, r) => { if (isUuid(id)) pty(id).resize(id, c, r) })
   // api.md §9: the renderer reports its Browser tabs; main drives the guests. Every id is validated, the guest must be ours.
-  const tabRef = (m: any): m is { root: string; repo: string; tabId: number } =>
-    !!m && typeof m === 'object' && Number.isInteger(m.tabId) && m.tabId >= 1 && m.tabId <= 1e9 && resolveIn(m.root, m.repo).ok
+  const tabRef = (m: any): m is { browserId: string; tabId: number } =>
+    !!m && typeof m === 'object' && isUuid(m.browserId) && Number.isInteger(m.tabId) && m.tabId >= 1 && m.tabId <= 1e9
+  const guestOf = (m: unknown) => { const wc = tabRef(m) ? registry.get(m.browserId)?.tabs.get(m.tabId) : undefined; return wc && !wc.isDestroyed() ? wc : undefined }
   listen('browser:register', (m) => {
-    if (!tabRef(m) || !Number.isInteger((m as any).webContentsId)) return
-    const wc = webContents.fromId((m as any).webContentsId)
-    if (!wc || wc.isDestroyed() || wc.getType() !== 'webview' || wc.hostWebContents !== win?.webContents) return
-    registry.register(m.root, m.repo, m.tabId, wc)
-  })
-  listen('browser:unregister', (m) => { if (tabRef(m)) registry.unregister(m.root, m.repo, m.tabId) })
-  listen('browser:active', (m) => { if (tabRef(m)) registry.setActive(m.root, m.repo, m.tabId) })
-  listen('browser:emulate', (m) => {
     if (!tabRef(m)) return
-    const { device, landscape } = m as { device?: unknown; landscape?: unknown }
+    const { root, repo, webContentsId } = m as { root?: unknown; repo?: unknown; webContentsId?: unknown }
+    if (!Number.isInteger(webContentsId) || !resolveIn(root, repo).ok) return
+    const wc = webContents.fromId(webContentsId as number)
+    if (!wc || wc.isDestroyed() || wc.getType() !== 'webview' || wc.hostWebContents !== win?.webContents) return
+    const owner = chats.list().find((c) => c.browserId === m.browserId)
+    if (owner && (owner.root !== root || owner.repo !== repo)) return
+    registry.register(m.browserId, root as string, repo as string, m.tabId, wc)
+  })
+  listen('browser:unregister', (m) => { if (tabRef(m)) registry.unregister(m.browserId, m.tabId) })
+  listen('browser:active', (m) => { if (tabRef(m)) registry.setActive(m.browserId, m.tabId) })
+  listen('browser:emulate', (m) => {
+    const { device, landscape } = (m ?? {}) as { device?: unknown; landscape?: unknown }
     if ((device !== null && !isDeviceId(device)) || typeof landscape !== 'boolean') return
-    const wc = registry.get(m.root, m.repo)?.tabs.get(m.tabId)
-    if (wc && !wc.isDestroyed()) emulate(wc, device, landscape).catch((e) => console.error('[devices] emulation failed:', (e as Error).message))
+    const wc = guestOf(m)
+    if (wc) emulate(wc, device, landscape).catch((e) => console.error('[devices] emulation failed:', (e as Error).message))
+  })
+  handle('browser:point', null, async (m) => {
+    const wc = guestOf(m)
+    const chat = wc && chatOfBrowser(m.browserId)
+    if (!wc || !chat) return null
+    pointed.delete(chat.id)
+    const r = await pick(wc)
+    if (!r || wc.isDestroyed() || !chatOfBrowser(m.browserId)) return null
+    const d = deviceOf(wc)
+    pointed.set(chat.id, { ...r, tabId: m.tabId, url: wc.getURL(), device: d && `${DEVICES[d.id].name}${d.landscape ? ', landscape' : ''}` })
+    return { what: r.picked.what }
+  })
+  listen('browser:pointCancel', (m) => {
+    const wc = guestOf(m)
+    if (wc) cancelPick(wc)
+    const chat = tabRef(m) && chatOfBrowser(m.browserId)
+    if (chat) pointed.delete(chat.id)
+  })
+  handle('browser:pointSend', 'failed', (m, note) => {
+    const chat = tabRef(m) && chatOfBrowser(m.browserId)
+    return chat ? sendPoint(chat.id, m.tabId, note) : 'failed'
   })
   handle('github:list', { state: 'error', message: 'Invalid sender' }, () => gh.list())
   handle('github:clone', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => gh.clone(id))
@@ -633,6 +778,8 @@ function registerIpc() {
 
 app.whenReady().then(async () => {
   store = new RootStore(join(app.getPath('userData'), 'roots.json'), real(REPOS_ROOT))
+  pointsDir = join(app.getPath('userData'), 'points')
+  rmSync(pointsDir, { recursive: true, force: true }) // left by a crash
   registerIpc()
   const web = session.fromPartition(BROWSER_PARTITION)
   // Only folder access (File System Access API) for the user's own localhost apps; everything else stays denied.

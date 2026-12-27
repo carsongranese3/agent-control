@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { DEVICES, type BrowserEnsure, type DeviceId } from '../shared/types'
+import { DEVICES, type BrowserEnsure, type Chat, type DeviceId } from '../shared/types'
 
 interface BTab { id: number; src: string | null; url: string; title: string; dev: Dev }  // dev: this tab's own device (§9 Devices)
 
@@ -8,7 +8,7 @@ export interface OpenUrl { url: string; n: number }   // n makes a repeat of the
 export type EnsureReq = BrowserEnsure & { n: number }  // api.md §9 ensure; n makes a repeat a new request
 type Dev = { id: DeviceId; landscape: boolean } | null  // null = Desktop
 const DEVICE_IDS = Object.keys(DEVICES) as DeviceId[]
-export interface BrowserRef { key: string; root: string; repo: string }
+export interface BrowserRef { id: string; root: string; repo: string; chatId: string | null; exited?: boolean }  // chatId null = the project Browser, until a chat takes it over; exited: that chat failed
 
 /** "localhost:3000" -> http://localhost:3000, "example.com" -> https://example.com, anything else (spaces, no dot) -> a Google search; other schemes are refused. */
 export function normalizeUrl(raw: string): string | null {
@@ -24,14 +24,14 @@ const host = (u: string) => { try { return new URL(u).host } catch { return '' }
 const tabName = (t: BTab) => t.title || host(t.url) || 'New tab'
 
 /** One tab's page. Stays mounted (hidden) while another tab is active, so its page keeps running. */
-function Page({ root, repo, tab, active, style, reg, onNav, onTitle }: { root: string; repo: string; tab: BTab; active: boolean; style?: React.CSSProperties; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
+function Page({ browserId, root, repo, tab, active, style, reg, onNav, onTitle }: { browserId: string; root: string; repo: string; tab: BTab; active: boolean; style?: React.CSSProperties; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
   const el = useRef<WebviewEl>(null)
   const activeRef = useRef(active)
   activeRef.current = active
   const devRef = useRef(tab.dev)
   devRef.current = tab.dev
   const attached = useRef(false)
-  const emulateNow = () => window.agentControl.browserEmulate({ root, repo, tabId: tab.id, device: devRef.current?.id ?? null, landscape: devRef.current?.landscape ?? false })
+  const emulateNow = () => window.agentControl.browserEmulate({ browserId, tabId: tab.id, device: devRef.current?.id ?? null, landscape: devRef.current?.landscape ?? false })
   useEffect(() => {
     const w = el.current!
     reg(tab.id, w)
@@ -42,8 +42,8 @@ function Page({ root, repo, tab, active, style, reg, onNav, onTitle }: { root: s
         const id = w.getWebContentsId()
         if (id === sent) return
         sent = id
-        window.agentControl.browserRegister({ root, repo, tabId: tab.id, webContentsId: id })
-        if (activeRef.current) window.agentControl.browserActive({ root, repo, tabId: tab.id })
+        window.agentControl.browserRegister({ browserId, root, repo, tabId: tab.id, webContentsId: id })
+        if (activeRef.current) window.agentControl.browserActive({ browserId, tabId: tab.id })
         attached.current = true
         if (devRef.current) emulateNow() // §9 Devices: a tab opened (or re-attached) with a device gets it once its guest exists
       } catch { /* not attached yet */ }
@@ -54,14 +54,14 @@ function Page({ root, repo, tab, active, style, reg, onNav, onTitle }: { root: s
     w.addEventListener('did-navigate', nav)
     w.addEventListener('did-navigate-in-page', nav)
     w.addEventListener('page-title-updated', title)
-    return () => { reg(tab.id, null); w.removeEventListener('dom-ready', ready); window.agentControl.browserUnregister({ root, repo, tabId: tab.id }); w.removeEventListener('did-navigate', nav); w.removeEventListener('did-navigate-in-page', nav); w.removeEventListener('page-title-updated', title) }
+    return () => { reg(tab.id, null); w.removeEventListener('dom-ready', ready); window.agentControl.browserUnregister({ browserId, tabId: tab.id }); w.removeEventListener('did-navigate', nav); w.removeEventListener('did-navigate-in-page', nav); w.removeEventListener('page-title-updated', title) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // §9 Devices: this tab's device changed (picker, Rotate or browser_open); a not-yet-attached tab gets it from ready()
   useEffect(() => { if (attached.current) emulateNow() }, [tab.dev?.id, tab.dev?.landscape]) // eslint-disable-line react-hooks/exhaustive-deps
   return <webview ref={el as React.Ref<HTMLElement>} className="bview" hidden={!active} style={active ? style : undefined} src={tab.src!} partition="persist:browser" />
 }
 
-export function Browser({ root, repo, open, ensure }: { root: string; repo: string; open: OpenUrl | null; ensure: EnsureReq | null }) {
+export function Browser({ id: browserId, root, repo, chat, shown, open, ensure }: { id: string; root: string; repo: string; chat: Chat | undefined; shown: boolean; open: OpenUrl | null; ensure: EnsureReq | null }) {
   const views = useRef(new Map<number, WebviewEl>())
   const nextId = useRef(2)
   const [tabs, setTabs] = useState<BTab[]>([{ id: 1, src: null, url: '', title: '', dev: null }])
@@ -76,14 +76,49 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
   const activeRef = useRef(active.id)
   activeRef.current = active.id
 
-  // Full screen: Esc from the app (capture, so it doesn't also go Back) or from inside the page leaves it.
+  // Point (specs/chat-browser.md B): 'pick' while the user chooses an element or area, then what they picked, then a note held behind a permission prompt.
+  const [point, setPoint] = useState<{ tabId: number; step: 'pick' | 'note' | 'held'; what: string } | null>(null)
+  const [note, setNote] = useState('')
+  const [pointErr, setPointErr] = useState(false)
+  const pointBtn = useRef<HTMLButtonElement>(null)
+  const picks = useRef(0)
+  const noPoint = !chat ? 'Open a chat first' : chat.status === 'exited' ? 'This chat exited' : chat.status === 'unknown' ? "Chat status is off, so the app can't tell when it's safe to type" : !active.src ? 'Open a page first' : null
+  const startPoint = async () => {
+    const tabId = active.id, n = ++picks.current
+    setPointErr(false); setNote('')
+    setPoint({ tabId, step: 'pick', what: '' })
+    const r = await window.agentControl.browserPoint({ browserId, tabId }).catch(() => null)
+    if (n === picks.current) setPoint(r && { tabId, step: 'note', what: r.what })
+  }
+  const endPoint = () => {
+    picks.current++
+    if (point && point.step !== 'held') window.agentControl.browserPointCancel({ browserId, tabId: point.tabId })
+    setPoint(null)
+  }
+  const sendNote = async () => {
+    if (!point || !note.trim()) return
+    const n = ++picks.current // a second Enter finds the note already sent
+    const r = await window.agentControl.browserPointSend({ browserId, tabId: point.tabId }, note).catch(() => 'failed' as const)
+    if (n !== picks.current) return
+    if (r === 'failed') return setPointErr(true)
+    setPoint(r === 'held' ? { ...point, step: 'held' } : null)
+    pointBtn.current?.focus()
+  }
+  // Another tab or a gone page: over. Out of sight, choosing ends, but a note being written waits. A held note is sent once the prompt is answered.
+  useEffect(() => { if (point && point.step !== 'held' && (noPoint || point.tabId !== active.id || (!shown && point.step === 'pick'))) endPoint() }, [shown, noPoint, active.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (point?.step === 'held' && chat?.needsReason !== 'permission') setPoint(null) }, [point, chat?.needsReason])
+  useEffect(() => { if (!shown) setFull(false) }, [shown])
+
+  // Esc from the app (capture, so it doesn't also go Back) or from inside the page ends Point first, then leaves full screen.
+  const pointing = !!point && point.step !== 'held'
   useEffect(() => {
-    if (!full) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); setFull(false) } }
+    if (!shown || (!full && !pointing)) return // out of sight, Esc belongs to the chat's terminal
+    const esc = () => { if (pointing) { endPoint(); pointBtn.current?.focus() } else setFull(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); esc() } }
     window.addEventListener('keydown', onKey, true)
-    const off = window.agentControl.onBrowserEscape(() => setFull(false))
+    const off = window.agentControl.onBrowserEscape(esc)
     return () => { window.removeEventListener('keydown', onKey, true); off() }
-  }, [full])
+  }, [full, point, shown]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => setText(active.url), [active.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -152,7 +187,7 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
   }, [ensure]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // api.md §9: tell main which tab is selected (Page also sends it right after its first register).
-  useEffect(() => { if (active.src) window.agentControl.browserActive({ root, repo, tabId: active.id }) }, [active.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (active.src) window.agentControl.browserActive({ browserId, tabId: active.id }) }, [active.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className={full ? 'browser full' : 'browser'}>
@@ -164,6 +199,7 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
           </div>
         ))}
         <button type="button" className="btn ghost btab-new" aria-label="New tab" onClick={() => add()}>+</button>
+        {chat && <span className="bchat muted small" title={`This Browser belongs to ${chat.title}`}>{chat.title}</span>}
       </div>
       <form className="btoolbar" onSubmit={(e) => { e.preventDefault(); const u = normalizeUrl(text); if (u) go(u) }}>
         <button type="button" className="btn ghost" aria-label="Back" disabled={!active.src} onClick={() => wv()?.goBack()}>‹</button>
@@ -172,6 +208,8 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
         <input className="field burl" aria-label="Address" placeholder="Search Google or type a URL" autoComplete="off" spellCheck={false}
           value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } }} />
+        <button ref={pointBtn} type="button" className="btn ghost bpoint-btn" aria-pressed={pointing} disabled={!!noPoint}
+          title={noPoint ?? 'Click something on the page, or drag over an area, and tell Claude what to change'} onClick={() => (pointing ? endPoint() : startPoint())}>Point</button>
         <select className="field bdev" aria-label="Device" value={dev?.id ?? ''} onChange={(e) => setDev(e.target.value ? { id: e.target.value as DeviceId, landscape: false } : null)}>
           <option value="">Desktop</option>
           {DEVICE_IDS.map((id) => <option key={id} value={id}>{DEVICES[id].name}</option>)}
@@ -181,9 +219,23 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
         <button type="button" className="btn ghost" aria-label={full ? 'Exit full screen' : 'Full screen'} aria-pressed={full}
           title={full ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setFull((f) => !f)}>{full ? '⤡' : '⤢'}</button>
       </form>
+      {point && (
+        <form className="bpoint" aria-label="Point" onSubmit={(e) => { e.preventDefault(); sendNote() }}>
+          {point.step === 'pick' ? <span className="muted small grow" role="status">Click what you want to change, or drag over an area. Esc cancels.</span>
+            : point.step === 'held' ? <span className="muted small grow" role="status">Your note goes to {chat?.title} once you answer its permission prompt.</span>
+            : <>
+              <span className="mono small bwhat" title={point.what}>{point.what}</span>
+              <input className="field grow" aria-label="What should change?" placeholder="What should change?" autoFocus autoComplete="off" maxLength={2000}
+                value={note} onChange={(e) => { setNote(e.target.value); setPointErr(false) }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }} />
+              <button type="submit" className="btn ghost solid" disabled={!note.trim()}>Send</button>
+              {pointErr && <span className="small" role="alert">Couldn't send it. Point again.</span>}
+            </>}
+        </form>
+      )}
       <div ref={stage} className={dev ? 'bstage dev' : 'bstage'}>
       {tabs.map((t) => t.src && (
-        <Page key={t.id} root={root} repo={repo} tab={t} active={t.id === active.id} style={frame} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
+        <Page key={t.id} browserId={browserId} root={root} repo={repo} tab={t} active={t.id === active.id} style={frame} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
           onNav={(id, url) => { patch(id, { url }); if (id === activeRef.current) setText(url) }} onTitle={(id, title) => patch(id, { title })} />
       ))}
       {!active.src && <p className="muted note">Enter a URL</p>}
@@ -193,11 +245,11 @@ export function Browser({ root, repo, open, ensure }: { root: string; repo: stri
 }
 
 /**
- * Every project's Browser, kept mounted for the app session (webviews must never be remounted or reparented: that reloads the page).
- * The on-screen project's Browser is laid over the Workspace's Browser slot; the others sit off-viewport, never display:none (api.md §9).
+ * Every chat's Browser, and that of each project without a chat, kept mounted (webviews must never be remounted or reparented: that reloads the page).
+ * The one on screen is laid over the Workspace's Browser slot; the others sit off-viewport, never display:none (api.md §9).
  * shortcut: the slot rect is polled every frame (cheap, no layout-change event covers every move), upgrade if profiling shows cost.
  */
-export function BrowserLayer({ browsers, activeKey, slot, opens, ensures }: { browsers: BrowserRef[]; activeKey: string | null; slot: React.RefObject<HTMLElement | null>; opens: Record<string, OpenUrl>; ensures: Record<string, EnsureReq> }) {
+export function BrowserLayer({ browsers, chats, visible, activeKey, slot, opens, ensures }: { browsers: BrowserRef[]; chats: Chat[]; visible: boolean; activeKey: string | null; slot: React.RefObject<HTMLElement | null>; opens: Record<string, OpenUrl>; ensures: Record<string, EnsureReq> }) {
   const layers = useRef(new Map<string, HTMLDivElement>())
   const last = useRef('')
   useEffect(() => {
@@ -221,8 +273,8 @@ export function BrowserLayer({ browsers, activeKey, slot, opens, ensures }: { br
   return (
     <>
       {browsers.map((b) => (
-        <div key={b.key} className="blayer" data-parked="" ref={(d) => { d ? layers.current.set(b.key, d) : layers.current.delete(b.key) }}>
-          <Browser root={b.root} repo={b.repo} open={opens[b.key] ?? null} ensure={ensures[b.key] ?? null} />
+        <div key={b.id} className="blayer" data-parked="" ref={(d) => { d ? layers.current.set(b.id, d) : layers.current.delete(b.id) }}>
+          <Browser id={b.id} root={b.root} repo={b.repo} chat={chats.find((c) => c.browserId === b.id)} shown={visible && b.id === activeKey} open={opens[b.id] ?? null} ensure={ensures[b.id] ?? null} />
         </div>
       ))}
     </>

@@ -50,16 +50,18 @@ export default function App() {
   const [team, setTeam] = useState<string | null>(null) // the drilled-into Agents team or GitHub list; reset by every rail click
   const [selRoot, setSelRoot] = useState('default')
   const [pages, setPages] = useState<Record<string, string>>({}) // chat id -> page it opened, not yet shown
-  const [wsUrl, setWsUrl] = useState<(OpenUrl & { key: string }) | null>(null)
-  // One Browser per project, created on first use and kept until quit (api.md §9).
+  const [wsUrl, setWsUrl] = useState<(OpenUrl & { key: string }) | null>(null) // key = the Browser it is for
+  // One Browser per chat, kept until the chat goes, and one for a project without chats, which its next chat takes over (api.md §9).
   const [browsers, setBrowsers] = useState<BrowserRef[]>([])
   const [opens, setOpens] = useState<Record<string, OpenUrl>>({})
   const [ensures, setEnsures] = useState<Record<string, EnsureReq>>({})
-  const [reveal, setReveal] = useState<string | null>(null) // project key whose Browser tab should come on screen (Settings: Show browsers)
-  const [toShow, setToShow] = useState<{ root: string; repo: string } | null>(null) // that project, waiting for unsaved edits to clear
+  const [browserOn, setBrowserOn] = useState(false) // the Workspace is showing its Browser tab
+  const [reveal, setReveal] = useState<string | null>(null) // Browser that should come on screen (Settings: Show browsers)
+  const [toShow, setToShow] = useState<string | null>(null) // the chat it belongs to, waiting for unsaved edits to clear
   const unsaved = useUnsaved()
   const slot = useRef<HTMLDivElement | null>(null)
-  const addBrowser = (root: string, repo: string) => setBrowsers((b) => b.some((x) => x.key === `${root}/${repo}`) ? b : [...b, { key: `${root}/${repo}`, root, repo }])
+  const addBrowser = (b: BrowserRef) => setBrowsers((l) => l.some((x) => x.id === b.id) ? l : [...l, b])
+  const lastOpen = useRef<Record<string, string>>({}) // project key -> the chat last opened there
   const chatsRef = useRef(chats)
   chatsRef.current = chats
 
@@ -78,8 +80,7 @@ export default function App() {
       api.onAppStateChanged(setAppState),
       api.onBrowserOpen(({ chatId, url, show }) => {
         setPages((p) => ({ ...p, [chatId]: url }))
-        const c = chatsRef.current.find((x) => x.id === chatId)
-        if (show && c) setToShow({ root: c.root, repo: c.repo })
+        if (show) setToShow(chatId)
       }),
       api.onOpenChat((id) => guard(() =>
         id && chatsRef.current.some((c) => c.id === id)
@@ -155,7 +156,7 @@ export default function App() {
   async function newChat(root: string, repo: string, name?: string, prompt?: string) {
     setError(null)
     setLastProj({ root, name: repo })
-    const r = await api.startChat(root, repo, name, prompt)
+    const r = await api.startChat(root, repo, name, prompt, browsers.find((b) => !b.chatId && b.root === root && b.repo === repo)?.id)
     if (!r.ok) {
       setError(r.error.code === 'REPO_GONE' ? 'That repo is gone.' : r.error.message)
       return false
@@ -175,20 +176,6 @@ export default function App() {
   const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, prev: null }), null)
   const openFromWs = (chatId: string) =>
     go(() => setView({ kind: 'chat', chatId, prev: view?.kind === 'chat' ? view.prev : view }), null)
-  // Settings: Show browsers Claude opens. Brings that project on screen (unless it already is) and its Browser tab up,
-  // once no preview has unsaved edits it would close.
-  useEffect(() => {
-    if (!toShow || unsaved) return
-    const { root, repo } = toShow
-    const key = `${root}/${repo}`
-    setView((v) => {
-      const c = v?.kind === 'chat' ? chatsRef.current.find((x) => x.id === v.chatId) : undefined
-      const cur = v?.kind === 'project' ? `${v.root}/${v.repo}` : c ? `${c.root}/${c.repo}` : null
-      return cur === key ? v : { kind: 'project', root, repo, prev: null }
-    })
-    setReveal(key)
-    setToShow(null)
-  }, [toShow, unsaved])
   const openProject = (root: string, repo: string, vt?: string, file?: string) =>
     guard(() => go(() => setView({ kind: 'project', root, repo, vt, file, prev: null }), 'project-h1'))
 
@@ -207,25 +194,53 @@ export default function App() {
   const wsRoot = view?.kind === 'project' ? view.root : current?.root
   const wsRepo = view?.kind === 'project' ? view.repo : current?.repo
 
-  useEffect(() => { if (wsRoot !== undefined && wsRepo !== undefined) addBrowser(wsRoot, wsRepo) }, [wsRoot, wsRepo]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => api.onBrowserEnsure((m) => {
-    const key = `${m.root}/${m.repo}`
-    addBrowser(m.root, m.repo)
-    setEnsures((e) => ({ ...e, [key]: { ...m, n: (e[key]?.n ?? 0) + 1 } }))
-    if (m.show) setToShow({ root: m.root, repo: m.repo })
-  }), [])
-  const openUrl = (url: string) => wsKey && setOpens((o) => ({ ...o, [wsKey]: { url, n: (o[wsKey]?.n ?? 0) + 1 } }))
-
-  // A page a chat opened shows in its project's Browser tab once that project is on screen; until then the card says Page waiting.
   const wsKey = wsRoot !== undefined && wsRepo !== undefined ? `${wsRoot}/${wsRepo}` : null
+  if (current && wsKey) lastOpen.current[wsKey] = current.id
+  // Whose Browser is on screen: the open chat's, else (project view) the chat last opened there, else the newest; without chats, the project's own.
+  const mine = chats.filter((c) => c.root === wsRoot && c.repo === wsRepo)
+  const shownChat = current ?? mine.find((c) => wsKey && c.id === lastOpen.current[wsKey]) ?? mine[mine.length - 1]
+  const shownBrowser = !wsKey ? null : shownChat ? shownChat.browserId : browsers.find((b) => !b.chatId && b.root === wsRoot && b.repo === wsRepo)?.id ?? null
+  useEffect(() => {
+    if (wsRoot === undefined || wsRepo === undefined) return
+    if (shownChat) addBrowser({ id: shownChat.browserId, root: wsRoot, repo: wsRepo, chatId: shownChat.id })
+    else if (!shownBrowser) addBrowser({ id: crypto.randomUUID(), root: wsRoot, repo: wsRepo, chatId: null })
+  }, [wsRoot, wsRepo, shownChat?.id, shownBrowser]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A chat takes its Browser over when it starts, and its pages go when it does; but the project's only chat, dismissed after it failed, gives it back.
+  useEffect(() => setBrowsers((l) => {
+    const next = l.map((b) => {
+      const c = chats.find((x) => x.browserId === b.id)
+      if (c) return b.chatId === c.id && !!b.exited === (c.status === 'exited') ? b : { ...b, chatId: c.id, exited: c.status === 'exited' }
+      return b.exited && !chats.some((x) => x.root === b.root && x.repo === b.repo) ? { ...b, chatId: null, exited: false } : b
+    }).filter((b) => !b.chatId || chats.some((c) => c.id === b.chatId))
+    return next.length === l.length && next.every((b, i) => b === l[i]) ? l : next
+  }), [chats, browsers])
+  useEffect(() => api.onBrowserEnsure((m) => {
+    const c = chatsRef.current.find((x) => x.browserId === m.browserId)
+    if (!c) return // ended meanwhile
+    addBrowser({ id: m.browserId, root: c.root, repo: c.repo, chatId: c.id })
+    setEnsures((e) => ({ ...e, [m.browserId]: { ...m, n: (e[m.browserId]?.n ?? 0) + 1 } }))
+    if (m.show) setToShow(c.id)
+  }), [])
+  const openUrl = (url: string) => shownBrowser && setOpens((o) => ({ ...o, [shownBrowser]: { url, n: (o[shownBrowser]?.n ?? 0) + 1 } }))
+  // Settings: Show browsers Claude opens. Brings that chat on screen (unless its Browser's view already is) and its Browser tab up,
+  // once no preview has unsaved edits it would close.
+  useEffect(() => {
+    if (!toShow || unsaved) return
+    const c = chats.find((x) => x.id === toShow)
+    setToShow(null)
+    if (!c) return
+    if (!view || shownChat?.id !== c.id) setView({ kind: 'chat', chatId: c.id, prev: null })
+    setReveal(c.browserId)
+  }, [toShow, unsaved]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A page a chat opened shows in its Browser tab once that Browser is the one on screen; until then the chat says Page waiting.
   useEffect(() => {
     if (!view) return setWsUrl(null)
     if (unsaved) return // the page would close the preview: it waits
-    const ids = Object.keys(pages).filter((id) => chats.some((c) => c.id === id && wsKey === `${c.root}/${c.repo}`))
-    if (!ids.length || !wsKey) return
-    setWsUrl((o) => ({ key: wsKey, url: pages[ids[ids.length - 1]], n: (o?.n ?? 0) + 1 }))
-    setPages((p) => Object.fromEntries(Object.entries(p).filter(([id]) => !ids.includes(id))))
-  }, [pages, chats, view, wsKey, unsaved])
+    if (!shownChat || !pages[shownChat.id]) return
+    setWsUrl((o) => ({ key: shownChat.browserId, url: pages[shownChat.id], n: (o?.n ?? 0) + 1 }))
+    setPages(({ [shownChat.id]: _, ...rest }) => rest)
+  }, [pages, chats, view, shownChat?.id, unsaved]) // eslint-disable-line react-hooks/exhaustive-deps
   // An ended chat's page is dropped.
   useEffect(() => setPages((p) => { const k = Object.keys(p).filter((id) => chats.some((c) => c.id === id)); return k.length === Object.keys(p).length ? p : Object.fromEntries(k.map((id) => [id, p[id]])) }), [chats])
   // Where `back` goes: the project view the chat was opened from, else the tab's page.
@@ -282,8 +297,8 @@ export default function App() {
           <Workspace
             key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current} opened={view}
             vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined}
-            browserUrl={wsUrl?.key === wsKey ? wsUrl : null} browserSlot={slot} onBrowserOpen={openUrl}
-            revealBrowser={reveal === wsKey} onRevealed={() => setReveal(null)}
+            browserUrl={wsUrl && wsUrl.key === shownBrowser ? wsUrl : null} onBrowserUrlShown={() => setWsUrl(null)} pages={pages} browserSlot={slot} onBrowserOpen={openUrl}
+            onBrowserShown={setBrowserOn} revealBrowser={!!reveal && reveal === shownBrowser} onRevealed={() => setReveal(null)}
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
@@ -304,7 +319,7 @@ export default function App() {
           list={tab === 'github' ? team : null} onList={(l) => go(() => setTeam(l), 'board-h1')}
           onOpenProject={(repo, vt) => openProject('default', repo, vt)} onCloned={load} />
       </main>
-      <BrowserLayer browsers={browsers} activeKey={wsKey} slot={slot} opens={opens} ensures={ensures} />
+      <BrowserLayer browsers={browsers} chats={chats} visible={browserOn} activeKey={shownBrowser} slot={slot} opens={opens} ensures={ensures} />
       <AskDialog />
     </div>
   )

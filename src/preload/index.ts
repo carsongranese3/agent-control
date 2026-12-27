@@ -26,7 +26,7 @@ const api: AgentControlApi = {
   gitStatus: (root: string, repo: string) => ipcRenderer.invoke('git:status', root, repo),
   gitCommit: (root: string, repo: string, message: string) => ipcRenderer.invoke('git:commit', root, repo, message),
   gitPush: (root: string, repo: string) => ipcRenderer.invoke('git:push', root, repo),
-  startChat: (root: string, repo: string, name?: string, prompt?: string) => ipcRenderer.invoke('chats:start', root, repo, name, prompt),
+  startChat: (root: string, repo: string, name?: string, prompt?: string, browserId?: string) => ipcRenderer.invoke('chats:start', root, repo, name, prompt, browserId),
   endChat: (id: string) => ipcRenderer.invoke('chats:end', id),
   dismissChat: (id: string) => ipcRenderer.invoke('chats:dismiss', id),
   listChats: () => ipcRenderer.invoke('chats:list'),
@@ -72,6 +72,9 @@ const api: AgentControlApi = {
   browserRegister: (m) => ipcRenderer.send('browser:register', m),
   browserUnregister: (m) => ipcRenderer.send('browser:unregister', m),
   browserActive: (m) => ipcRenderer.send('browser:active', m),
-  browserEmulate: (m) => ipcRenderer.send('browser:emulate', m)
+  browserEmulate: (m) => ipcRenderer.send('browser:emulate', m),
+  browserPoint: (m) => ipcRenderer.invoke('browser:point', m),
+  browserPointCancel: (m) => ipcRenderer.send('browser:pointCancel', m),
+  browserPointSend: (m, note) => ipcRenderer.invoke('browser:pointSend', m, note)
 }
 contextBridge.exposeInMainWorld('agentControl', api)

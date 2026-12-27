@@ -28,10 +28,13 @@ interface Props {
   noClaude: boolean
   backLabel: string
   initialPreview?: string        // file shown in the Preview pane on open
-  browserUrl?: OpenUrl | null    // a page one of this project's chats opened (api.md §3)
+  browserUrl?: OpenUrl | null    // a page the chat whose Browser is on screen opened (api.md §3)
+  onBrowserUrlShown(): void
+  pages: Record<string, string>  // chat id -> page it opened, not yet shown
   browserSlot: React.RefObject<HTMLDivElement | null>  // where the App-level Browser is laid over (hidden unless the Browser tab shows)
   onBrowserOpen(url: string): void
-  revealBrowser?: boolean        // Settings: Show browsers Claude opens; a chat opened a page here, so show the Browser tab
+  onBrowserShown(on: boolean): void  // the Browser tab is what the centre shows
+  revealBrowser?: boolean        // Settings: Show browsers Claude opens; that chat opened a page, so show the Browser tab
   onRevealed(): void
   onBack(): void
   onEnd(): void
@@ -39,7 +42,7 @@ interface Props {
   onNewChat(root: string, repo: string, name?: string): Promise<boolean>
 }
 
-function Sessions({ root, repo, chat, chats, blockedReason, subs, report, onOpenChat, onNewChat, onNew, onOpenReport, onSubStarted }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'onOpenChat' | 'onNewChat'> & {
+function Sessions({ root, repo, chat, chats, pages, blockedReason, subs, report, onOpenChat, onNewChat, onNew, onOpenReport, onSubStarted }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'pages' | 'onOpenChat' | 'onNewChat'> & {
   blockedReason: string | null; subs: ReturnType<typeof useSubagents>; report: string | null; onNew(): void; onOpenReport(id: string): void; onSubStarted(): void }) {
   const now = useNow()
   const [text, setText] = useState('')
@@ -67,7 +70,7 @@ function Sessions({ root, repo, chat, chats, blockedReason, subs, report, onOpen
                 onClick={() => guard(() => { onNew(); onOpenChat(c.id) })}>
                 <span className="dot" style={{ background: isNeeds(c) ? 'var(--needs)' : 'var(--working)' }} />
                 <span className="grow stitle">{c.title}</span>
-                <span className="muted small">{statusLabel(c)}</span>
+                <span className="muted small">{pages[c.id] ? 'Page waiting' : statusLabel(c)}</span>
                 {t && <span className="mono muted small">{t}</span>}
               </button>
             )
@@ -169,8 +172,11 @@ export function Workspace(p: Props) {
   const viewed = chat && tab === 'chats' && !preview && !report ? chat.id : null
   useEffect(() => { api.setViewedChat(viewed); return () => api.setViewedChat(null) }, [viewed])
   // Both only arrive while nothing is unsaved: App holds them back.
-  useEffect(() => { if (p.browserUrl) openInBrowser(p.browserUrl.url) }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (p.browserUrl) { openInBrowser(p.browserUrl.url); p.onBrowserUrlShown() } }, [p.browserUrl]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (p.revealBrowser) { setPreview(null); setTab('browser'); p.onRevealed() } }, [p.revealBrowser]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const browserOn = tab === 'browser' && !preview && !report
+  useEffect(() => { p.onBrowserShown(browserOn); return () => p.onBrowserShown(false) }, [browserOn]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refetch whenever the project list refreshes (mount + window focus).
   useEffect(() => {
@@ -219,7 +225,7 @@ export function Workspace(p: Props) {
         {report && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
           onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />}
         {preview && <Preview root={root} repo={repo} path={preview} line={previewLine} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
-        <div ref={p.browserSlot} hidden={tab !== 'browser' || !!preview || !!report} className="centre-body" />
+        <div ref={p.browserSlot} hidden={!browserOn} className="centre-body" />
         <div hidden={tab !== 'terminal' || !!preview || !!report} className="centre-body">
           {terms && terms.length > 0 ? (
             <div className="tview">
@@ -294,7 +300,7 @@ export function Workspace(p: Props) {
         </div>
       </div>
 
-      <Sessions root={root} repo={repo} chat={chat} chats={p.chats} blockedReason={blockedReason}
+      <Sessions root={root} repo={repo} chat={chat} chats={p.chats} pages={p.pages} blockedReason={blockedReason}
         subs={subs} report={report} onOpenReport={(id) => guard(() => { setPreview(null); setReport(id) })} onSubStarted={() => guard(() => { setPreview(null); setReport(null); setTab('chats') })}
         onOpenChat={p.onOpenChat} onNewChat={p.onNewChat} onNew={() => { setPreview(null); setReport(null) }} />
     </div>

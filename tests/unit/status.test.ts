@@ -6,7 +6,7 @@ import type { Chat, ChatCommand } from '../../src/shared/types'
 import { applyStatus, applySubagent, applyTool, runningOf, stopSubagents, subagentsOf, REPORT_MAX, type Hook, type SubState, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
 
 const ID = '123e4567-e89b-42d3-a456-426614174000'
-const chat = (o: Partial<Chat> = {}): Chat => ({ id: ID, root: 'default', repo: 'a', title: 't', status: 'working', statusSince: 1, startedAt: 1, ...o })
+const chat = (o: Partial<Chat> = {}): Chat => ({ id: ID, root: 'default', repo: 'a', browserId: 'b', title: 't', status: 'working', statusSince: 1, startedAt: 1, ...o })
 const wire = (id: string, body: unknown) => Buffer.from(`${id}\n${typeof body === 'string' ? body : JSON.stringify(body)}`)
 
 describe('parseWire', () => {

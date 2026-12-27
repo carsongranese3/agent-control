@@ -8,7 +8,7 @@ let h: Harness
 test.afterEach(async () => { await closeApp(h) })
 const mode = (p: string) => statSync(p).mode & 0o777
 
-test('SEC data dir is 0700, socket and settings file are 0600; settings hold only hooks (11 events) and the terminal_read ask rule, timeout 5, no matcher', async () => {
+test('SEC data dir is 0700, socket and settings file are 0600; settings hold only hooks (11 events) and the terminal_read allow rule, timeout 5, no matcher', async () => {
   h = await launchWith({})
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   expect(mode(h.userData)).toBe(0o700)
@@ -17,7 +17,7 @@ test('SEC data dir is 0700, socket and settings file are 0600; settings hold onl
   await api.start(h, 'alpha') // waits for the claude version check
   const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
   expect(Object.keys(s)).toEqual(['hooks', 'permissions'])
-  expect(s.permissions).toEqual({ ask: ['mcp__agent-control__terminal_read'] })
+  expect(s.permissions).toEqual({ allow: ['mcp__agent-control__terminal_read'] }) // the app's own box asks
   expect(Object.keys(s.hooks).sort()).toEqual(['Interrupt', 'Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
   for (const g of Object.values<any>(s.hooks)) {
     expect(g).toHaveLength(1)

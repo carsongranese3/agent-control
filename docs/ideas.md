@@ -115,7 +115,7 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 # Round 2
 
-**Best of this round:** Send to chat, Stuck chat alert, Point at the page, Dev server status.
+**Best of this round:** Send to chat, Stuck chat alert, Dev server status.
 
 ## Talking to chats
 
@@ -145,8 +145,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Browser and testing
 
-- **Point at the page** · L
-  Click an element in the Browser tab and say what's wrong with it. The chat gets a screenshot, the element and your note. Great for "move this" and "wrong colour".
 - **Dev server status** · M
   A dot on **Run this repo** showing whether it is running, with **Stop** and **Restart**, and its address opening in the Browser tab.
 - **Phone and desktop side by side** · M
@@ -195,7 +193,7 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 - **Shortcut list** · S
   Press ⌘/ to see every shortcut. Worth it once there are more than a few.
 - **App updates itself on quit** · S
-  The install-on-quit script already does this from Claude Code. Add a small "New version ready · Restart" note in the app.
+  The install-on-quit script already does this from Claude Code, with a popup once it's installed. Add a small "New version ready · Restart" note in the app.
 
 ## Bold ones
 
@@ -270,7 +268,7 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 - **First-time user test** · M
   An agent uses your app as someone new to it, such as a grandparent, and reports where it got stuck, with screenshots.
 - **Talk through the page** · L
-  Record yourself clicking and talking; the chat gets a numbered list of comments with screenshots. Build Point at the page first.
+  Record yourself clicking and talking; the chat gets a numbered list of comments with screenshots. Builds on Point.
 - **Try it on my phone** · S
   A QR code that opens the running app on your real phone. Anyone on the same Wi-Fi could open it too, so keep it off until clicked.
 - **Taste check** · S

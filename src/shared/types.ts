@@ -28,6 +28,7 @@ export interface Chat {
   id: string                   // UUID v4
   root: string                 // Root.id it was started in; kept even if the root is later removed
   repo: string                 // project name (may no longer be in the projects list, AC28)
+  browserId: string            // UUID of the chat's own Browser (§9), its for life
   title: string                // chat name, newlines -> spaces, trimmed, max 80 chars then '…'; unnamed chats take Claude Code's session title (custom-title, else ai-title) once written, else 'New chat'
   status: ChatStatus
   needsReason?: NeedsReason    // present only when status === 'needs_you'
@@ -161,11 +162,11 @@ export interface GitHubCloneResult {
   desktopMessage?: string      // present only when desktop === 'failed'
 }
 
-// docs/api.md §9: browser tools for chats (root = Root.id, repo = project name; ids, never paths)
-export type BrowserTabRef = { root: string; repo: string; tabId: number }
+// docs/api.md §9: browser tools for chats. browserId = a Browser's UUID: Chat.browserId, or the project Browser's until a chat takes it over
+export type BrowserTabRef = { browserId: string; tabId: number }
 export type BrowserActive = BrowserTabRef
 // device: 'desktop' or a DEVICES key (browser_open; main validates it); absent = leave the tab's device alone
-export type BrowserEnsure = { root: string; repo: string; url?: string; newTab?: boolean; tabId?: number; device?: DeviceId | 'desktop'; landscape?: boolean; show?: boolean }  // show (main → renderer, only with url): Settings Show browsers is on, so bring that Browser on screen
+export type BrowserEnsure = { browserId: string; url?: string; newTab?: boolean; tabId?: number; device?: DeviceId | 'desktop'; landscape?: boolean; show?: boolean }  // show (main → renderer, only with url): Settings Show browsers is on, so bring that Browser on screen
 
 // docs/api.md §9 Devices: the Browser tab's device picker. Portrait CSS px; main emulates them over the DevTools protocol.
 export interface Device { name: string; w: number; h: number; dpr: number; ua: string; platform: string }
@@ -196,7 +197,7 @@ export interface AgentControlApi {
   gitStatus(root: string, repo: string): Promise<GitState>
   gitCommit(root: string, repo: string, message: string): Promise<GitResult>
   gitPush(root: string, repo: string): Promise<GitResult>
-  startChat(root: string, repo: string, name?: string, prompt?: string): Promise<Result<Chat>>
+  startChat(root: string, repo: string, name?: string, prompt?: string, browserId?: string): Promise<Result<Chat>>  // browserId: the project Browser this chat takes over (§9)
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>
   listChats(): Promise<Chat[]>
@@ -234,9 +235,12 @@ export interface AgentControlApi {
   cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
   onBrowserOpen(cb: (m: { chatId: string; url: string; show: boolean }) => void): Unsubscribe  // a chat ran `open <http(s) url>`
   onBrowserEscape(cb: () => void): Unsubscribe                           // Esc pressed inside the Browser webview
-  onBrowserEnsure(cb: (m: BrowserEnsure) => void): Unsubscribe           // §9: a chat's browser tool needs this project's Browser (mount hidden, open url)
-  browserRegister(m: BrowserTabRef & { webContentsId: number }): void    // §9: a tab's webview attached
+  onBrowserEnsure(cb: (m: BrowserEnsure) => void): Unsubscribe           // §9: a chat's browser tool needs its Browser (mount hidden, open url)
+  browserRegister(m: BrowserTabRef & { root: string; repo: string; webContentsId: number }): void    // §9: a tab's webview attached
   browserUnregister(m: BrowserTabRef): void                              // §9: tab closed
-  browserActive(m: BrowserActive): void                                  // §9: the project's selected tab
+  browserActive(m: BrowserActive): void                                  // §9: that Browser's selected tab
   browserEmulate(m: BrowserEmulate): void                                // §9 Devices: emulate a device in that tab, or Desktop (device null)
+  browserPoint(m: BrowserTabRef): Promise<{ what: string } | null>       // §9 Point: the user clicks an element; null = cancelled or the page went away
+  browserPointCancel(m: BrowserTabRef): void                             // ends the pick and forgets what was picked
+  browserPointSend(m: BrowserTabRef, note: string): Promise<'sent' | 'held' | 'failed'>  // types the note into the chat that owns the Browser; held = until its permission prompt is answered
 }
