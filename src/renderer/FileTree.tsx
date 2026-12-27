@@ -19,13 +19,19 @@ function folderStatus(gitStatus: Record<string, GitFileStatus>, dir: string): Gi
   return found.includes('git-mod') ? 'M' : found.includes('git-add') ? 'A' : found.includes('git-del') ? 'D' : undefined
 }
 
-export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: { root: string; repo: string; selected: string | null; onOpenFile(path: string, byKey?: boolean): void; gitStatus?: Record<string, GitFileStatus> }) {
+const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+
+export function FileTree({ root, repo, startFile = '', selected, onOpenFile, gitStatus = {} }: { root: string; repo: string; startFile?: string; selected: string | null; onOpenFile(path: string, byKey?: boolean): void; gitStatus?: Record<string, GitFileStatus> }) {
   const [lists, setLists] = useState<Record<string, DirListing>>({})
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [focus, setFocus] = useState('')
-  const live = useRef({ open, lists })
-  live.current = { open, lists }
-  const ref = useRef<HTMLUListElement>(null)
+  // HQ: clicking a folder shows only what's in it, with a way back up; elsewhere folders expand in place.
+  const drill = root === 'hq'
+  const [base, setBase] = useState(drill ? parentOf(startFile) : '') // the folder shown; an area's card starts in its folder
+  const landOn = useRef<string | null>(null) // row to focus once the new folder is listed; '' = its first
+  const live = useRef({ open, lists, base })
+  live.current = { open, lists, base }
+  const box = useRef<HTMLDivElement>(null)
 
   const load = useCallback((dir: string) =>
     api.listDir(root, repo, dir).then((l) => setLists((s) => JSON.stringify(s[dir]) === JSON.stringify(l) ? s : { ...s, [dir]: l })).catch(() => setLists((s) => ({ ...s, [dir]: { state: 'unreadable' } }))),
@@ -33,8 +39,8 @@ export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: {
 
   // Top level on mount; expanded dirs are re-listed on window focus (spec §7.5) and every few seconds, so new files show.
   useEffect(() => {
-    load('')
-    return pollFocused(() => ['', ...live.current.open].forEach(load))
+    load(live.current.base)
+    return pollFocused(() => [...new Set(['', live.current.base, ...live.current.open])].forEach(load))
   }, [load])
 
   const toggle = (path: string, to?: boolean) => {
@@ -44,6 +50,16 @@ export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: {
     setOpen((s) => { const n = new Set(s); next ? n.add(path) : n.delete(path); return n })
     if (next) load(path)
   }
+
+  const enter = (path: string) => (drill ? show(path) : toggle(path))
+  const show = (dir: string, land = '') => { landOn.current = land; setBase(dir); load(dir) }
+  const up = () => show(parentOf(base), base)
+  useEffect(() => {
+    if (landOn.current === null || !lists[base]) return
+    const to = landOn.current && document.getElementById('ti:' + landOn.current)
+    ;(to || box.current?.querySelector<HTMLElement>('[role="treeitem"]') || box.current?.querySelector('button'))?.focus()
+    landOn.current = null
+  }, [base, lists])
 
   // Nested render so a pinned folder row (position: sticky) is released when its subtree ends.
   // `rows` stays the flat, visible-order list that keyboard navigation uses.
@@ -77,13 +93,13 @@ export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: {
     const st = r.kind === 'dir' ? folderStatus(gitStatus, r.path) : gitStatus[r.path]
     return (
       <div id={'ti:' + r.path} role="treeitem" aria-level={r.depth + 1}
-        aria-expanded={r.kind === 'dir' ? open.has(r.path) : undefined}
+        aria-expanded={r.kind === 'dir' && !drill ? open.has(r.path) : undefined}
         aria-selected={r.kind === 'file' ? selected === r.path : undefined}
         tabIndex={r.path === cur ? 0 : -1} className={`titem ${r.kind === 'dir' ? 'tdirrow ' : ''}${st ? gitClass(st) : ''}`}
         style={{ paddingLeft: 10 + r.depth * 14, '--d': r.depth } as React.CSSProperties}
         onFocus={(e) => e.target === e.currentTarget && setFocus(r.path)}
         onKeyDown={(e) => e.target === e.currentTarget && onKey(e, r)}
-        onClick={() => (r.kind === 'dir' ? toggle(r.path) : onOpenFile(r.path))}>
+        onClick={() => (r.kind === 'dir' ? enter(r.path) : onOpenFile(r.path))}>
         <span className="tcaret" aria-hidden="true">{r.kind === 'dir' ? '>' : ''}</span>
         <span className={r.kind === 'dir' ? 'tname tdir' : 'tname'}>{r.name}</span>
         {r.link && <span className="faint" title="Symlink" aria-hidden="true"> ↗</span>}
@@ -91,17 +107,15 @@ export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: {
       </div>
     )
   }
-  walk('', 0) // first pass collects `rows`; the second renders with `cur` known
+  walk(base, 0) // first pass collects `rows`; the second renders with `cur` known
   let nav = rows.filter((r) => r.kind !== 'note')
   cur = nav.some((r) => r.path === focus) ? focus : nav[0]?.path
   rows.length = 0
-  const tree = walk('', 0)
+  const tree = walk(base, 0)
   nav = rows.filter((r) => r.kind !== 'note') // same row objects the handlers close over
 
-  const top = lists['']
-  if (!top) return <p className="muted small">Loading files…</p>
-  if (top.state !== 'ok') return <p className="muted small">{NOTE[top.state]}</p>
-  if (rows.length === 0) return <p className="muted small">No files</p>
+  const top = lists[base]
+  const empty = !top ? 'Loading files…' : top.state !== 'ok' ? NOTE[top.state] : rows.length === 0 ? 'No files' : null
 
   const go = (r?: Row) => { if (r) { setFocus(r.path); document.getElementById('ti:' + r.path)?.focus() } }
 
@@ -113,17 +127,23 @@ export function FileTree({ root, repo, selected, onOpenFile, gitStatus = {} }: {
       ArrowUp: () => go(nav[i - 1]),
       Home: () => go(nav[0]),
       End: () => go(nav[nav.length - 1]),
-      ArrowRight: () => { if (r.kind === 'dir') isOpen ? go(nav[i + 1]) : toggle(r.path, true) },
+      ArrowRight: () => { if (r.kind === 'dir') drill ? show(r.path) : isOpen ? go(nav[i + 1]) : toggle(r.path, true) },
       ArrowLeft: () => {
+        if (drill) return base ? up() : undefined
         if (r.kind === 'dir' && isOpen) return toggle(r.path, false)
-        const parent = r.path.includes('/') ? r.path.slice(0, r.path.lastIndexOf('/')) : null
-        if (parent !== null) go(nav.find((n) => n.path === parent))
+        go(nav.find((n) => n.path === parentOf(r.path)))
       },
-      Enter: () => (r.kind === 'dir' ? toggle(r.path) : onOpenFile(r.path, true)),
-      ' ': () => (r.kind === 'dir' ? toggle(r.path) : onOpenFile(r.path, true))
+      Enter: () => (r.kind === 'dir' ? enter(r.path) : onOpenFile(r.path, true)),
+      ' ': () => (r.kind === 'dir' ? enter(r.path) : onOpenFile(r.path, true))
     }
     if (keys[e.key]) { e.preventDefault(); keys[e.key]() }
   }
 
-  return <ul role="tree" aria-label={`Files in ${repo}`} className="tree" ref={ref}>{tree}</ul>
+  const name = (dir: string) => dir.split('/').pop() || repo
+  return (
+    <div ref={box}>
+      {base && <div className="tup"><button type="button" className="btn ghost" aria-label={`Back to ${name(parentOf(base))}`} onClick={up}>‹ {name(parentOf(base))}</button><span className="tupname" title={base}>{name(base)}</span></div>}
+      {empty ? <p className="muted small">{empty}</p> : <ul role="tree" aria-label={`Files in ${name(base)}`} className="tree">{tree}</ul>}
+    </div>
+  )
 }

@@ -284,6 +284,12 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
   await card.click() // opens HQ with the area's CLAUDE.md previewed
   await expect(h.page.locator('#project-h1')).toHaveText('HQ')
   await expect(h.page.locator('[data-preview]')).toContainText('Notes I text myself.')
+  await expandPanel(h, 'Files') // and Files in that area's folder, not at the top
+  const shown = () => h.page.getByRole('treeitem').locator('.tname').allTextContents()
+  await expect(h.page.getByRole('treeitem', { name: 'CLAUDE.md' })).toHaveAttribute('aria-selected', 'true')
+  expect(await shown()).not.toContain('public-image')
+  await h.page.getByRole('button', { name: 'Back to HQ' }).click()
+  await expect.poll(shown).toContain('public-image')
   await h.page.getByRole('button', { name: 'HQ', exact: true }).click() // Back to the HQ page
   await expect(h.page.locator('#board-h1')).toHaveText('HQ')
   await h.page.getByRole('button', { name: 'Run checkup' }).click()
@@ -299,7 +305,7 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
   await expect(h.page.getByRole('tree', { name: 'Files in HQ' }).getByText('public-image')).toBeVisible()
   expect(await h.page.evaluate(() => window.agentControl.listDir('hq', 'x', ''))).toEqual({ state: 'invalid' })
   // an area's links into the folders its settings.json grants are viewable; other links and saving are not
-  const tree = h.page.getByRole('tree', { name: 'Files in HQ' })
+  const tree = h.page.getByRole('tree') // named after the folder it shows
   await tree.getByText('saved-for-later').click()
   await tree.getByText('Gift Ideas').click()
   await expect(tree.getByText('mom.md')).toBeVisible()
@@ -348,4 +354,46 @@ test('HQ page: an empty ~/hq still shows All of HQ; Esc in an area preview goes 
   await expect(h.page.locator('[data-preview]')).toHaveCount(0)
   await h.page.keyboard.press('Escape') // Back
   await expect(h.page.locator('#board-h1')).toHaveText('HQ')
+})
+
+test('HQ files: clicking a folder shows only what is in it, at any depth; Back goes up; other projects still expand', async () => {
+  h = await launchWith({ setup: (f) => {
+    const school = join(f.tmp, 'hq', 'School', 'Math')
+    mkdirSync(school, { recursive: true })
+    mkdirSync(join(f.tmp, 'hq', 'Empty'))
+    writeFileSync(join(f.tmp, 'hq', 'top.md'), 'top')
+    writeFileSync(join(f.tmp, 'hq', 'School', 'CLAUDE.md'), '# School')
+    writeFileSync(join(school, 'notes.md'), 'math notes')
+    mkdirSync(join(f.reposRoot, 'alpha', 'src'))
+    writeFileSync(join(f.reposRoot, 'alpha', 'src', 'a.ts'), 'a')
+  } })
+  const p = h.page
+  await p.getByRole('button', { name: 'Open HQ' }).click()
+  await p.getByRole('button', { name: 'Open all of HQ' }).click()
+  await expandPanel(h, 'Files')
+  const names = () => p.getByRole('treeitem').locator('.tname').allTextContents()
+  const row = (name: string) => p.getByRole('treeitem', { name, exact: true })
+  await expect.poll(names).toEqual(['Empty', 'School', 'top.md'])
+  await row('School').click()
+  await expect.poll(names).toEqual(['Math', 'CLAUDE.md'])
+  await expect(row('Math')).toBeFocused()
+  await p.keyboard.press('Enter')
+  await expect.poll(names).toEqual(['notes.md'])
+  await row('notes.md').click()
+  await expect(p.getByText('math notes')).toBeVisible()
+  await p.getByRole('button', { name: 'Close preview' }).click()
+  await p.getByRole('button', { name: 'Back to School' }).click()
+  await expect.poll(names).toEqual(['Math', 'CLAUDE.md'])
+  await expect(row('Math')).toBeFocused()
+  await p.keyboard.press('ArrowLeft')
+  await expect.poll(names).toEqual(['Empty', 'School', 'top.md'])
+  await row('Empty').click()
+  await expect(p.getByText('No files', { exact: true })).toBeVisible()
+  await expect(p.getByRole('button', { name: 'Back to HQ' })).toBeFocused()
+  // elsewhere a folder still opens in place
+  await tab(h, 'Projects')
+  await p.getByRole('button', { name: 'Open alpha', exact: true }).click()
+  await expandPanel(h, 'Files')
+  await row('src').click()
+  await expect.poll(names).toEqual(['src', 'a.ts'])
 })
