@@ -248,8 +248,6 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 
 - **Pick a direction** · M
   Open a chat's prototype canvas (a Claude artifact) in the Browser tab with a small A / B / C / D bar beside it. Click one and add a reason; the chat records it in `taste.md` and carries on. The canvas already shows the versions side by side, so the app only adds the picking.
-- **Taste by kind of project** · M
-  Different kinds of project want different designs. Sort `taste.md` into rules for everything, rules per kind (gifts, serious apps, tools, sites) and picks for one project, and give each project a kind, so a chat reads only what applies.
 - **First-time user test** · M
   An agent uses your app as someone new to it, such as a grandparent, and reports where it got stuck, with screenshots.
 - **Talk through the page** · L
