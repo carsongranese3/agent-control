@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { AppState, Chat, Project, Root } from '../shared/types'
 import { Sidebar } from './Sidebar'
 import { Workspace } from './Workspace'
@@ -6,7 +7,8 @@ import { Board } from './Board'
 import { GitHub } from './GitHub'
 import { Entry } from './Entry'
 import { Settings } from './Settings'
-import { chatFocusId, go, guardKeys } from './util'
+import { Search } from './Search'
+import { chatFocusId, go, guardKeys, nextChat } from './util'
 import { AskDialog, guard, isUnsaved, useUnsaved } from './Unsaved'
 import { BrowserLayer, type BrowserRef, type EnsureReq, type OpenUrl } from './Browser'
 
@@ -104,7 +106,7 @@ export default function App() {
   // The open chat vanished (self-exit 0, ended elsewhere): back to its project view (spec §11).
   useEffect(() => {
     if (view?.kind === 'chat' && !chats.some((c) => c.id === view.chatId)) {
-      setView(view.prev)
+      setView((v) => (v === view ? view.prev : v)) // a view set since (End chat) wins
       setTimeout(() => document.getElementById(view.prev ? 'project-h1' : 'board-h1')?.focus())
     }
   }, [chats, view])
@@ -173,11 +175,32 @@ export default function App() {
 
   const end = (id: string) => { api.endChat(id) }
   const dismiss = (id: string) => { api.dismissChat(id) }
+  // End chat or Dismiss from the chat view: on to the next chat, else the Chats board.
+  const endOpen = (open: Chat) => guard(() => {
+    const ended = chatsRef.current.find((c) => c.id === open.id) ?? open // it may have changed while the question was up
+    const next = nextChat(chatsRef.current, ended)
+    go(() => {
+      if (next) setView({ kind: 'chat', chatId: next.id, prev: null })
+      else { setView(null); setTab('chats'); setTeam(null) }
+      // Ended only now, so chats:changed can't arrive before the view has left this chat.
+      ;(ended.status === 'exited' ? dismiss : end)(ended.id)
+    }, next ? null : 'board-h1')
+  })
   const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, prev: null }), null)
   const openFromWs = (chatId: string) =>
     go(() => setView({ kind: 'chat', chatId, prev: view?.kind === 'chat' ? view.prev : view }), null)
   const openProject = (root: string, repo: string, vt?: string, file?: string) =>
     guard(() => go(() => setView({ kind: 'project', root, repo, vt, file, prev: null }), 'project-h1'))
+
+  // ⌘K: a Workspace takes its file and centre tab only when it mounts, so the one already on screen is remounted.
+  const openFound = (root: string, repo: string, file?: string) => {
+    const open = () => openProject(root, repo, undefined, file)
+    if (wsKey !== `${root}/${repo}`) return open()
+    guard(() => { flushSync(() => setView(null)); open() })
+  }
+  // A rail entry: its card page, or its project view; a missing folder asks for one.
+  const openRail = (e: Root, open: (root: string, repo: string) => void) =>
+    !projects?.some((p) => p.root === e.id) ? void setEntryFolder(e.id) : isListed(e.id as Tab) ? openTab(e.id as Tab) : open(e.id, ENTRY[e.id][0])
 
   const noSb = tab === 'github' || tab === 'settings' || isListed(tab)
   const roots = appState?.roots ?? []
@@ -263,7 +286,7 @@ export default function App() {
             <button key={e.id} className="rail-item" aria-label={there ? `Open ${name}` : `Choose ${name} folder`}
               title={there ? `${e.display} (right-click to change)` : `No folder at ${e.display}. Click to choose one.`}
               aria-current={(isEntry(wsRoot) ? wsRoot === e.id : tab === e.id) ? 'page' : undefined} aria-haspopup="menu"
-              onClick={() => !there ? setEntryFolder(e.id) : isListed(e.id as Tab) ? openTab(e.id as Tab) : openProject(e.id, name)}
+              onClick={() => openRail(e, openProject)}
               onContextMenu={(ev) => { ev.preventDefault(); setEntryMenu({ x: ev.clientX || 64, y: ev.clientY, entry: e }) }}>
               {icon(d)}{name}
             </button>
@@ -302,7 +325,7 @@ export default function App() {
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
-            onEnd={() => { if (current) guard(() => { go(() => setView(null), 'board-h1'); current.status === 'exited' ? dismiss(current.id) : end(current.id) }) }}
+            onEnd={() => { if (current) endOpen(current) }}
           />
         ) : isListed(tab) ? (
           <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects} team={team} onTeam={(t) => go(() => setTeam(t), 'board-h1')}
@@ -320,6 +343,14 @@ export default function App() {
           onOpenProject={(repo, vt) => openProject('default', repo, vt)} onCloned={load} />
       </main>
       <BrowserLayer browsers={browsers} chats={chats} visible={browserOn} activeKey={shownBrowser} slot={slot} opens={opens} ensures={ensures} />
+      <Search chats={chats} projects={projects ?? []} roots={roots} onProject={openFound} onSettings={() => openTab('settings')}
+        onChat={(id) => guard(() => openFromWs(id))} onItem={(id, name, file) => openFound(id, name, file ?? undefined)}
+        pages={[
+          ...TABS.map(([t, name]) => ({ name, open: () => openTab(t) })),
+          ...entries.filter((e) => isEntry(e.id)).map((e) => ({ name: ENTRY[e.id][0], open: () => openRail(e, openFound) })),
+          { name: 'GitHub', open: () => openTab('github') },
+          { name: 'Settings', open: () => openTab('settings') }
+        ]} />
       <AskDialog />
     </div>
   )

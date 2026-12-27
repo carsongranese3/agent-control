@@ -4,7 +4,7 @@ import { sep } from 'node:path'
 import type { Chat, ChatCommand, ChatSubagent, NeedsReason } from '../shared/types'
 
 export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
-  agentType?: string; report?: string; source?: string; call?: string
+  agentType?: string; report?: string; source?: string; call?: string; sessionId?: string
   bash?: { id: string; command: string; description?: string; background: boolean; output?: string }
   agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean } }
 export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; message?: string } | null
@@ -30,11 +30,12 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (typeof event !== 'string' || !ALLOWED.has(event)) return null
   const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
   const hook: Hook = { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), agentId: typeof p.agent_id === 'string' && p.agent_id.length <= 128 ? p.agent_id : undefined, url: s(p.url), transcriptPath: s(p.transcript_path) }
+  if (isUuid(p.session_id)) hook.sessionId = p.session_id
   if (hook.toolName && PROMPT_EVENTS.has(event)) hook.call = callOf(hook, p.tool_input)
   if (p.tool_name === 'Bash') hook.bash = bashOf(p)
   const at = s(p.agent_type)?.trim().slice(0, 100)
   if (at) hook.agentType = at
-  if (event === 'Interrupt') hook.source = s(p.source)
+  if (event === 'Interrupt' || event === 'SessionStart') hook.source = s(p.source)
   if (event === 'SubagentStop') { const r = s(p.last_assistant_message)?.slice(0, REPORT_MAX); if (r?.trim()) hook.report = r }
   if (p.tool_name === 'Agent' || p.tool_name === 'Task') hook.agentTool = agentToolOf(p) // 'Task' = older Claude Code
   return { chatId, hook }
@@ -282,7 +283,7 @@ export function parsePs(text: string): PsRow[] {
 const SHELLS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash'])
 const isShell = (command: string) => SHELLS.has((command.split(/\s+/)[0].split('/').pop() ?? '').replace(/^-/, ''))
 
-/** Shell processes under `root` (not in `baseline`, not the app's own hook.sh), each with its subtree pids. */
+/** Shell processes under `root` (not in `baseline`, not the app's own hook scripts), each with its subtree pids. */
 export function shellTrees(rows: PsRow[], root: number, baseline: ReadonlySet<number>): { pid: number; tree: number[] }[] {
   const kids = new Map<number, PsRow[]>()
   for (const r of rows) kids.set(r.ppid, [...(kids.get(r.ppid) ?? []), r])
@@ -296,7 +297,7 @@ export function shellTrees(rows: PsRow[], root: number, baseline: ReadonlySet<nu
     for (const k of kids.get(pid) ?? []) {
       if (seen.has(k.pid)) continue
       seen.add(k.pid)
-      if (isShell(k.command) && !k.command.includes('hook/hook.sh') && !baseline.has(k.pid)) out.push({ pid: k.pid, tree: sub(k.pid) })
+      if (isShell(k.command) && !/hook\/(hook|ask)\.sh/.test(k.command) && !baseline.has(k.pid)) out.push({ pid: k.pid, tree: sub(k.pid) })
       walk(k.pid, seen)
     }
   }

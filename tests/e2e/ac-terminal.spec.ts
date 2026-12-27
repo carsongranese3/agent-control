@@ -46,8 +46,10 @@ test('centre tabs: Project, Chats only with a chat, Terminal is a shell in the p
   await expect(p.locator('#project-h1')).toBeVisible()
   await p.getByRole('tab', { name: 'Chats' }).click()
   await expect(p.locator('#chat-h1')).toBeVisible()
-  // ending it removes the tab
+  // ending it (no other chat) lands on the board; the project has no Chats tab any more
   await p.getByRole('button', { name: 'End chat' }).click()
+  await expect(p.locator('#board-h1')).toBeFocused()
+  await p.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: 'Open alpha', exact: true }).click()
   await expect(tabs()).toHaveText(['Project', 'Terminal', 'Browser'])
 })
 

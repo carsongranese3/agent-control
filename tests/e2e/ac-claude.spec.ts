@@ -75,8 +75,7 @@ test('Claude chat lifecycle: rail item, board, Esc/Back to Claude view, End chat
   await sessions(h).getByRole('button', { name: 'Open cc' }).click()
   await h.page.getByRole('button', { name: 'End chat' }).click()
   await expect.poll(async () => (await api.chats(h)).length).toBe(0)
-  // End chat lands on the board or (race with the vanished-chat effect, pre-existing) the project view; go to the board either way
-  await tab(h, 'Chats')
+  // no other chat left: End chat lands on the board
   await expect(h.page.locator('#board-h1')).toBeVisible()
   // ~/.claude removed while open: rail item disappears on refocus, new chat refused
   rmSync(dir, { recursive: true })

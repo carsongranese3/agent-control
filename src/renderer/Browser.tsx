@@ -114,7 +114,7 @@ export function Browser({ id: browserId, root, repo, chat, shown, open, ensure }
   useEffect(() => {
     if (!shown || (!full && !pointing)) return // out of sight, Esc belongs to the chat's terminal
     const esc = () => { if (pointing) { endPoint(); pointBtn.current?.focus() } else setFull(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); esc() } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog:modal')) { e.stopImmediatePropagation(); esc() } } // a dialog over it (⌘K) takes its own Esc
     window.addEventListener('keydown', onKey, true)
     const off = window.agentControl.onBrowserEscape(esc)
     return () => { window.removeEventListener('keydown', onKey, true); off() }

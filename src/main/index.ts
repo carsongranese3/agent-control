@@ -10,6 +10,7 @@ import { readProjectDocs } from './docs'
 import { captureLoginEnv, claudeVersion, findClaude, knowsInterrupt, withoutClaudeSession } from './env'
 import { createGit } from './git'
 import { createGitHub } from './github'
+import { OpenChats, type OpenRecord } from './resume'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
@@ -17,6 +18,7 @@ import { deviceOf, emulate, isDeviceId } from './devices'
 import { cancelPick, isPicking, pick, plain, pointMessage, type Picked } from './point'
 import { createCaller, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, showBrowserPrompt, watchConsole, type McpServer } from './mcp'
 import { startSocket } from './socket'
+import { ASK_HOOK_TIMEOUT_S, startAsks } from './asks'
 import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
 
 const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
@@ -36,6 +38,9 @@ const entryRoots = (): Root[] => ENTRY_IDS.map((id) => {
   return { id, path: p, display: displayPath(p), isDefault: !store.entry(id), state: rootState(p) }
 })
 let store: RootStore // created in whenReady (needs userData)
+let openChats: OpenChats | undefined // the same; open-chats.json (resume after a restart)
+let setupDone!: () => void
+const setupPromise = new Promise<void>((r) => (setupDone = r))
 const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources')
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop']
 
@@ -108,6 +113,7 @@ function notify(chat: Chat, title: string, body: string) {
 const chats: ChatManager = new ChatManager({
   onChange() {
     win?.webContents.send('chats:changed', chats.list())
+    openChats?.titles(chats.list())
     const n = chats.list().filter(inNeedsLane).length
     tray?.setTitle(n > 0 ? String(n) : '')
     T.trayTitle = n > 0 ? String(n) : ''
@@ -117,6 +123,7 @@ const chats: ChatManager = new ChatManager({
   onSubagentsChanged: (chatId) => win?.webContents.send('chats:subagentsChanged', chatId),
   onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
   onNeedsYou(chat) {
+    if (chat.status === 'exited') openChats?.failed(chat.id, chats.scrollback(chat.id).data)
     if (chat.status === 'exited') { failedBrowsers.set(chat.id, chat.browserId); dropMcp(chat.id); dropAsks(chat.id); dropPoints(chat.id) }
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return // Q4: user is looking at it
     const title = chat.status === 'exited' ? `${chat.repo} chat exited` : `${chat.repo} needs you`
@@ -124,6 +131,7 @@ const chats: ChatManager = new ChatManager({
     notify(chat, title, body)
   },
   onRemoved(chatId) {
+    openChats?.ended(chatId)
     dropMcp(chatId)
     quietUntil.delete(chatId)
     usedBrowsers.delete(failedBrowsers.get(chatId) ?? '') // the renderer gives it back to the project if this was its only chat
@@ -228,7 +236,7 @@ const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
 }
 
-async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: unknown, browserId?: unknown): Promise<Result<Chat>> {
+async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: unknown, browserId?: unknown, resume?: OpenRecord): Promise<Result<Chat>> {
   const r = resolveIn(root, repo)
   if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
   if (name !== undefined && (typeof name !== 'string' || name.includes('\0'))) return err('INVALID_ARGUMENT', 'Invalid name')
@@ -247,7 +255,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   const takes = isUuid(browserId) && !usedBrowsers.has(browserId) && (!b || (b.root === root && b.repo === repoName))
   const chat: Chat = {
     id, root: root as string, repo: repoName, browserId: takes ? browserId as string : randomUUID(), startedAt: now, statusSince: now,
-    title: makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
+    title: resume?.title ?? makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
     ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: 'input' })
   }
   usedBrowsers.add(chat.browserId)
@@ -271,15 +279,36 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   }
   // api.md §3: our `open` shim first on PATH (and as $BROWSER) sends the chat's web URLs to its Browser tab.
   if (status.on) Object.assign(env, { PATH: `${shimDir}:${loginEnv.PATH ?? ''}`, BROWSER: join(shimDir, 'open') })
+  // A fresh id we know, so the conversation can be resumed even before a hook names it; claude refuses the two flags together.
+  const sessionId = resume?.sessionId ?? randomUUID()
+  args.push(resume ? '--resume' : '--session-id', sessionId)
   if (prompt !== undefined) args.push(prompt as string)
+  const auto = resume ? resume.auto : chat.title === 'New chat'
   try {
-    chats.start({ autoTitle: chat.title === 'New chat', chat, file: claude, args, cwd: r.path, env })
+    chats.start({ autoTitle: auto, chat, file: claude, args, cwd: r.path, env })
   } catch (e) {
     dropMcp(id)
     usedBrowsers.delete(chat.browserId)
     return err('SPAWN_FAILED', String((e as Error).message))
   }
+  openChats?.started(id, { root: chat.root, repo: chat.repo, title: chat.title, auto, sessionId }, resume?.id)
   return { ok: true, value: chats.get(id) ? { ...chats.get(id)! } : chat }
+}
+
+const resuming = new Map<string, Promise<Result<Chat>>>() // by record id: two clicks start one chat
+function resumeChat(id: unknown): Promise<Result<Chat>> {
+  if (!isUuid(id)) return Promise.resolve(err('INVALID_ARGUMENT', 'Invalid chat'))
+  let p = resuming.get(id)
+  if (!p) {
+    p = setupPromise.then(() => { // a click right after launch waits for claude to be found and hooks to be ready
+      const r = openChats?.get(id)
+      if (!r) return err('INVALID_ARGUMENT', 'That chat is no longer in the list')
+      if (!resolveIn(r.root, r.repo).ok) return err('REPO_GONE', 'That repo is gone')
+      return startChat(r.root, r.repo, undefined, undefined, undefined, r)
+    }).finally(() => resuming.delete(id))
+    resuming.set(id, p)
+  }
+  return p
 }
 
 const usedBrowsers = new Set<string>() // every browserId a chat has had this session: one is never handed to a second chat
@@ -395,6 +424,8 @@ function openFromChat(chatId: string, url: unknown) {
   win?.webContents.send('browser:open', { chatId, url, show: store.showBrowser })
 }
 const hookSh = join(RES, 'hook', 'hook.sh')
+const askSh = join(RES, 'hook', 'ask.sh')
+let asksOn = false
 let hooksFor: string | undefined // the claude binary (real path + mtime) the hooks file was last written for
 /** The app-owned --settings file (api.md §3). Names Interrupt only if this claude knows it. */
 async function writeHooks(claude: string) {
@@ -407,8 +438,10 @@ async function writeHooks(claude: string) {
 }
 function writeHooksFile(events: string[]) {
   const entry = [{ hooks: [{ type: 'command', command: `/bin/sh '${hookSh}'`, timeout: 5 }] }]
+  // the board's Allow / Deny: a second, long-running hook beside the status one
+  const ask = { hooks: [{ type: 'command', command: `/bin/sh '${askSh}'`, timeout: ASK_HOOK_TIMEOUT_S }] }
   writeFileSync(settingsFile, JSON.stringify({
-    hooks: Object.fromEntries(events.map((e) => [e, entry])),
+    hooks: Object.fromEntries(events.map((e) => [e, asksOn && e === 'PermissionRequest' ? [...entry, ask] : entry])),
     permissions: { allow: ['mcp__agent-control__terminal_read'] } // the app asks itself, for every read (askTerminal), so Claude Code needn't too
   }, null, 2), { mode: 0o600 })
   chmodSync(settingsFile, 0o600)
@@ -424,6 +457,7 @@ async function setupStatus() {
     const s = await startSocket(dir, (id, h) => {
       if (h.event === OPEN_URL) return openFromChat(id, h.url)
       if (!chats.hook(id, h)) return console.error('[socket] dropped: unknown chat', id)
+      openChats?.hook(id, h)
       if ((h.event === 'Stop' || h.event === 'StopFailure') && h.transcriptPath) {
         const t = readTranscriptTitle(h.transcriptPath, join(CLAUDE_DIR, 'projects'))
         if (t) chats.autoRetitle(id, makeTitle(t))
@@ -431,6 +465,9 @@ async function setupStatus() {
     },
       TEST && process.env.AGENT_CONTROL_FORCE_SOCKET_FAIL === '1')
     socketPath = s.path
+    const askMs = (TEST && Number(process.env.AGENT_CONTROL_ASK_TIMEOUT_MS)) || undefined
+    asksOn = await startAsks(s.path.replace(/ac\.sock$/, 'ak.sock'), chats, askMs)
+      .then(() => true, (e) => { console.error('[asks] off:', (e as Error).message); return false })
     // api.md §9: stale per-chat configs from a previous run go; the server is optional (chats just start without browser tools).
     mcpDir = join(dir, 'mcp')
     rmSync(mcpDir, { recursive: true, force: true })
@@ -562,16 +599,16 @@ app.on('before-quit', (e) => {
   if (quitting) return
   const n = chats.openCount()
   const m = gh.cloningCount()
-  if (n === 0 && m === 0) { quitting = true; shells.killAll(); return }
+  if (n === 0 && m === 0) { quitting = true; openChats?.close(); shells.killAll(); return }
   e.preventDefault()
   const nc = `${n} ${n === 1 ? 'chat' : 'chats'}`
   const mc = `${m} ${m === 1 ? 'clone' : 'clones'}`
   const message = m === 0 ? `Quit and end ${nc}?` : n === 0 ? `Quit and cancel ${mc}?` : `Quit, end ${nc} and cancel ${mc}?`
-  const finish = (quit: boolean) => { if (quit) { quitting = true; for (const id of asks.keys()) dropAsks(id); chats.killAll(); shells.killAll(); void gh.cancelAll().then(() => app.quit()) } }
+  const finish = (quit: boolean) => { if (quit) { quitting = true; openChats?.close(); for (const id of asks.keys()) dropAsks(id); chats.killAll(); shells.killAll(); void gh.cancelAll().then(() => app.quit()) } }
   if (TEST) { T.quitDialog.shown.push(message); finish(T.quitDialog.answer === 'quit'); return }
   dialog.showMessageBox({ type: 'question', message, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 }).then((r) => finish(r.response === 0))
 })
-app.on('will-quit', () => { mcp?.close(); for (const d of [mcpDir, pointsDir]) if (d) try { rmSync(d, { recursive: true, force: true }) } catch { /* best effort */ } chats.killAll(); shells.killAll(); void gh.cancelAll(true) })
+app.on('will-quit', () => { openChats?.close(); mcp?.close(); for (const d of [mcpDir, pointsDir]) if (d) try { rmSync(d, { recursive: true, force: true }) } catch { /* best effort */ } chats.killAll(); shells.killAll(); void gh.cancelAll(true) })
 app.on('activate', showWindow)
 
 // ---- IPC (sender must be our own window)
@@ -686,6 +723,10 @@ function registerIpc() {
   handle('chats:end', undefined, (id) => { if (isUuid(id)) chats.end(id) })
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
+  handle('chats:answerPermission', false, (id, askId, allow) => isUuid(id) && isUuid(askId) && typeof allow === 'boolean' && chats.answer(id, askId, allow))
+  handle('chats:resumable', [], () => openChats?.resumable() ?? [])
+  handle('chats:resume', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => resumeChat(id))
+  handle('chats:dismissResumable', undefined, (id) => { if (isUuid(id)) openChats?.dismiss(id) })
   handle('chats:commands', [], (id) => (isUuid(id) ? chats.commands(id) : []))
   handle('chats:subagents', [], (id) => (isUuid(id) ? chats.subagents(id) : []))
   handle('chats:agents', [], (id) => { // the user's agents plus the chat's repo's own (.claude/agents)
@@ -778,6 +819,7 @@ function registerIpc() {
 
 app.whenReady().then(async () => {
   store = new RootStore(join(app.getPath('userData'), 'roots.json'), real(REPOS_ROOT))
+  openChats = new OpenChats(join(app.getPath('userData'), 'open-chats.json'), () => win?.webContents.send('chats:resumableChanged'))
   pointsDir = join(app.getPath('userData'), 'points')
   rmSync(pointsDir, { recursive: true, force: true }) // left by a crash
   registerIpc()
@@ -807,9 +849,10 @@ app.whenReady().then(async () => {
   if (TEST) app.dock?.hide()
   createWindow(hidden)
   if (!TEST) createTray() // under test there's no menu-bar icon; T.trayTitle stands in for it
-  powerMonitor.on('shutdown', () => { quitting = true })
+  powerMonitor.on('shutdown', () => { quitting = true; openChats?.close() }) // claude may be told to stop before the app is
   loginEnv = await readLoginEnv()
   envReady()
   recheckClaude()
   await setupStatus()
+  setupDone()
 })

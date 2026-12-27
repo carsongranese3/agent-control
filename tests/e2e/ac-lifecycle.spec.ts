@@ -101,13 +101,13 @@ test('AC27 socket cannot bind: "Chat status is off" banner; chat still spawns wi
   await expect(h.page.getByText(/^Chat status is off: .*Chats still work, but won't show Needs you or send notifications\.$/)).toBeVisible()
   await startUI(h, 'alpha', 'no hooks')
   await expect.poll(() => stubLog(h).length).toBe(1)
-  expect(stubLog(h)[0].argv).toEqual([])
+  expect(stubLog(h)[0].argv).toEqual(['--session-id', expect.any(String)])
   await h.page.getByRole('button', { name: /All chats/ }).click()
   const w = h.page.locator('section.lane').filter({ has: h.page.getByRole('heading', { level: 2, name: /Working/ }) })
   await expect(w.locator('article').filter({ hasText: 'no hooks' })).toContainText('Open')
   await newChatIn(h, 'Beta')
   await expect.poll(() => stubLog(h).length).toBe(2)
-  expect(stubLog(h)[1].argv).toEqual([]) // no settings, no prompt
+  expect(stubLog(h)[1].argv).toEqual(['--session-id', expect.any(String)]) // no settings, no prompt
 })
 
 test('AC29 closing the window hides it; pty stays alive; tray show restores the same chats', async () => {
@@ -195,6 +195,6 @@ test('AC33 security config: contextIsolation, no nodeIntegration, sandbox; rende
     ipc: typeof (window as any).ipcRenderer, keys: Object.keys(window.agentControl).sort()
   }))
   expect(r).toMatchObject({ req: 'undefined', proc: 'undefined', mod: 'undefined', ipc: 'undefined' })
-  expect(r.keys).toEqual(['addRoot', 'browserActive', 'browserEmulate', 'browserPoint', 'browserPointCancel', 'browserPointSend', 'browserRegister', 'browserUnregister', 'chatAgents', 'chatCommands', 'chatSubagents', 'cloneGitHubRepo', 'dismissChat', 'endChat', 'fileUrl', 'getAppState', 'getChrome', 'getNewSubagent', 'getOpenAtLogin', 'getProjectDocs', 'getShowBrowser', 'gitCommit', 'gitPush', 'gitStatus', 'killTerminal', 'listChats', 'listDir', 'listEntryItems', 'listGitHubRepos', 'listRoots', 'listTerminals', 'newTerminal', 'onAppStateChanged', 'onBrowserEnsure', 'onBrowserEscape', 'onBrowserOpen',
-    'onChatCommandsChanged', 'onChatSubagentsChanged', 'onChatsChanged', 'onOpenChat', 'onPtyData', 'onTerminalExited', 'openTerminal', 'pathForFile', 'ptyResize', 'ptyScrollback', 'ptyWrite', 'readFile', 'refresh', 'removeRoot', 'renameTerminal', 'resolveTerminalLink', 'setChrome', 'setEntryFolder', 'setNewSubagent', 'setOpenAtLogin', 'setShowBrowser', 'setViewedChat', 'startChat', 'writeFile'])
+  expect(r.keys).toEqual(['addRoot', 'answerPermission', 'browserActive', 'browserEmulate', 'browserPoint', 'browserPointCancel', 'browserPointSend', 'browserRegister', 'browserUnregister', 'chatAgents', 'chatCommands', 'chatSubagents', 'cloneGitHubRepo', 'dismissChat', 'dismissResumable', 'endChat', 'fileUrl', 'getAppState', 'getChrome', 'getNewSubagent', 'getOpenAtLogin', 'getProjectDocs', 'getShowBrowser', 'gitCommit', 'gitPush', 'gitStatus', 'killTerminal', 'listChats', 'listDir', 'listEntryItems', 'listGitHubRepos', 'listResumable', 'listRoots', 'listTerminals', 'newTerminal', 'onAppStateChanged', 'onBrowserEnsure', 'onBrowserEscape', 'onBrowserOpen',
+    'onChatCommandsChanged', 'onChatSubagentsChanged', 'onChatsChanged', 'onOpenChat', 'onPtyData', 'onResumableChanged', 'onTerminalExited', 'openTerminal', 'pathForFile', 'ptyResize', 'ptyScrollback', 'ptyWrite', 'readFile', 'refresh', 'removeRoot', 'renameTerminal', 'resolveTerminalLink', 'resumeChat', 'setChrome', 'setEntryFolder', 'setNewSubagent', 'setOpenAtLogin', 'setShowBrowser', 'setViewedChat', 'startChat', 'writeFile'])
 })

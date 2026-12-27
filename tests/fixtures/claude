@@ -2,24 +2,51 @@
 // Stub `claude` for e2e (spec §7). Logs argv/cwd/chat id, echoes input lines, and runs the
 // hook commands from the --settings file (through the real hook.sh and socket) on control lines.
 const fs = require('fs')
-const { spawnSync } = require('child_process')
+const { spawn, spawnSync } = require('child_process')
 const argv = process.argv.slice(2)
 if (argv[0] === '--version') { console.log(`${process.env.STUB_VERSION || '2.1.335'} (Claude Code)`); process.exit(0) } // the app asks before naming the Interrupt hook
 fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv, cwd: process.cwd(), chatId: process.env.AGENT_CONTROL_CHAT_ID, pid: process.pid, headless: process.env.PLAYWRIGHT_MCP_HEADLESS, show: process.env.AGENT_CONTROL_SHOW_BROWSER }) + '\n')
+
+// `--resume` in a repo holding `.gone` acts like Claude Code when the session no longer exists
+const ri = argv.indexOf('--resume')
+if (ri >= 0 && fs.existsSync('.gone')) { console.log(`No conversation found with session ID: ${argv[ri + 1]}`); process.exit(1) }
+// the session id, as real hooks carry it; `:clear` starts a new one
+let session = argv[(ri >= 0 ? ri : argv.indexOf('--session-id')) + 1]
 
 const si = argv.indexOf('--settings')
 const hooks = si >= 0 ? JSON.parse(fs.readFileSync(argv[si + 1], 'utf8')).hooks : {}
 function fire(event, extra = {}) {
   for (const g of hooks[event] || []) for (const h of g.hooks) {
-    spawnSync('/bin/sh', ['-c', h.command], { input: JSON.stringify({ hook_event_name: event, ...extra }), env: process.env, timeout: 5000 })
+    if (h.command.includes('ask.sh')) { ask(h.command, { hook_event_name: event, session_id: session, ...extra }); continue }
+    spawnSync('/bin/sh', ['-c', h.command], { input: JSON.stringify({ hook_event_name: event, session_id: session, ...extra }), env: process.env, timeout: 5000 })
   }
+}
+// The ask hook runs beside the others and may wait. Its output is obeyed as Claude Code would, and printed as ASK_RESULT <tag> <stdout|none>:
+// an allow "runs" the call (PostToolUse after ASK_RUN_MS), a deny fires nothing. Like Claude Code, it is not killed if the terminal answered first.
+const answered = new Set()
+function ask(command, payload) {
+  const tag = (payload.tool_input.command || payload.tool_name).slice(0, 40)
+  const p = spawn('/bin/sh', ['-c', command], { env: process.env, detached: true })
+  ;(global.askPids ||= []).push(p.pid)
+  let out = ''
+  p.stdout.on('data', (d) => { out += d })
+  p.on('close', () => {
+    console.log(`ASK_RESULT ${tag} ${out.trim() || 'none'}`)
+    if (!out.trim() || answered.has(payload.tool_input)) return
+    if (JSON.parse(out).hookSpecificOutput.decision.behavior === 'allow') {
+      setTimeout(() => fire('PostToolUse', { ...payload, hook_event_name: 'PostToolUse', tool_response: { stdout: '', stderr: '' } }), Number(process.env.ASK_RUN_MS || 0))
+    }
+  })
+  p.stdin.end(JSON.stringify(payload))
 }
 const ASKED = { tool_name: 'Bash', tool_use_id: 'asked', tool_input: { command: 'rm x' } }
 const cmds = {
   ':trust': () => fire('SessionStart', { source: 'startup' }),
+  ':clear': () => { session = require('crypto').randomUUID(); fire('SessionStart', { source: 'clear' }) },
   // a real permission prompt for one Bash call, and its answer
-  ':ask': () => { fire('PreToolUse', ASKED); fire('PermissionRequest', { ...ASKED, tool_use_id: undefined }) },
-  ':answer': () => fire('PostToolUse', { ...ASKED, tool_response: { stdout: '', stderr: '' } }),
+  ':ask': () => { answered.delete(ASKED.tool_input); fire('PreToolUse', ASKED); fire('PermissionRequest', { ...ASKED, tool_use_id: undefined }) },
+  ':answer': () => { answered.add(ASKED.tool_input); fire('PostToolUse', { ...ASKED, tool_response: { stdout: '', stderr: '' } }) },
+  ':askkill': () => { for (const pid of global.askPids || []) try { process.kill(-pid, 'SIGTERM') } catch { /* done */ } },
   ':work': () => fire('UserPromptSubmit'),
   ':perm': () => fire('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }),
   ':idle': () => fire('Notification', { notification_type: 'idle_prompt' }),
@@ -41,6 +68,12 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
     const p = require('path').join(d, process.env.AGENT_CONTROL_CHAT_ID + '.jsonl')
     fs.appendFileSync(p, JSON.stringify({ type: 'ai-title', aiTitle: t.slice(7), sessionId: 's' }) + '\n')
     fire('Stop', { transcript_path: p })
+  }
+  // `:askfor <json>` is a PermissionRequest with those hook fields: tool_name (default Bash), tool_input, agent_id
+  else if (t.startsWith(':askfor ')) {
+    const f = JSON.parse(t.slice(8))
+    if (f.pad) { f.tool_input.command += 'a'.repeat(f.pad); delete f.pad } // a tty line can't carry a long command
+    fire('PermissionRequest', { tool_name: 'Bash', ...f })
   }
   // `:bash <ms> <command...>` fires PreToolUse (Bash, unique tool_use_id, description "stub <command>"), waits <ms>, then PostToolUse
   // with tool_response {stdout: "ran <command>", stderr: ""}. `:bashfail <command...>` fires Pre then PostToolUseFailure at once.

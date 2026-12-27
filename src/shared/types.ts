@@ -24,7 +24,16 @@ export interface Project {
   docs: ProjectDocs            // card shows docs.decisions[0]
 }
 
+/** A main-agent permission request the board can answer (memory only). */
+export interface PermissionAsk {
+  id: string                   // app-made UUID
+  tool: string
+  detail: string               // what is asked, control and bidi characters made visible
+  clipped: boolean             // too long to show in full: no Allow
+}
+
 export interface Chat {
+  asks?: PermissionAsk[]       // oldest first
   id: string                   // UUID v4
   root: string                 // Root.id it was started in; kept even if the root is later removed
   repo: string                 // project name (may no longer be in the projects list, AC28)
@@ -40,6 +49,9 @@ export interface Chat {
   subagents?: { running: number; type: string; since: number }   // running subagents: count, and the latest-started one's agent_type and start (epoch ms); absent when none
   running?: { text: string; since: number }   // latest-started in-flight non-background Bash command: text = description if non-empty, else command; since = epoch ms; absent when none
 }
+
+/** A chat that was open when the app last closed (specs/next-four.md C). id is app-made; the session id stays in main. */
+export interface ResumableChat { id: string; root: string; repo: string; title: string; closedAt: number }
 
 // A Bash command a chat ran (docs/api.md §2 Chats, §3). In memory only.
 export interface ChatCommand {
@@ -201,7 +213,12 @@ export interface AgentControlApi {
   startChat(root: string, repo: string, name?: string, prompt?: string, browserId?: string): Promise<Result<Chat>>  // browserId: the project Browser this chat takes over (§9)
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>
+  listResumable(): Promise<ResumableChat[]>
+  onResumableChanged(cb: () => void): Unsubscribe
+  resumeChat(id: string): Promise<Result<Chat>>
+  dismissResumable(id: string): Promise<void>
   listChats(): Promise<Chat[]>
+  answerPermission(chatId: string, askId: string, allow: boolean): Promise<boolean> // false: that ask is no longer open
   setViewedChat(chatId: string | null): void
   onChatsChanged(cb: (chats: Chat[]) => void): Unsubscribe
   chatCommands(chatId: string): Promise<ChatCommand[]>                 // oldest to newest, running included; unknown chat: []

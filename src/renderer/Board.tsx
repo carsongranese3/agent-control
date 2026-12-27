@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { AppState, Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
+import { Asks } from './Ask'
+import { Resumable } from './Resumable'
 import { clock, elapsed, isFinished, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
@@ -40,6 +42,7 @@ function Card({ chat, now, page, onOpen, onEnd, onDismiss }: { chat: Chat; now: 
         {page && <span className="mono small" style={{ color: 'var(--needs)' }} title={page}>Page waiting</span>}
       </button>
       {chat.status === 'needs_you' && chat.message && <code className="msg">{chat.message}</code>}
+      <Asks chat={chat} />
       <div className="actions">
         {chat.status === 'needs_you' && <button className="btn ghost" onClick={onEnd.bind(null, chat.id)}>End</button>}
         {chat.status === 'exited' && <button className="btn ghost" onClick={onDismiss.bind(null, chat.id)}>Dismiss</button>}
@@ -150,6 +153,7 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
         </form>
       </header>
 
+      <Resumable onOpen={onOpen} />
       <Lane label="Needs you" color="var(--needs)" empty="Nothing waiting on you." chats={needs} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
       <Lane label="Finished" color="var(--done)" empty="Nothing finished yet." chats={finished} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
       <Lane label="Working" color="var(--working)" empty="No chats working." chats={working} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />

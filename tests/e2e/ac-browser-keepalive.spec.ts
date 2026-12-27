@@ -140,7 +140,7 @@ test('Show browsers Claude opens: a chat\'s page brings its Browser tab on scree
   const [l] = stubLog(h)
   expect(l.show).toBe('1')
   expect(l.headless).toBe('false')
-  expect(l.argv.at(-1)).toContain('AGENT_CONTROL_SHOW_BROWSER=1')
+  expect(l.argv[l.argv.indexOf('--append-system-prompt') + 1]).toContain('AGENT_CONTROL_SHOW_BROWSER=1')
   // the user is on the board; the chat's browser_open opens alpha with its Browser tab selected
   expect((await mcpFor(h)(c.id, 'browser_open', { url: `${base}/shown` })).text).toMatch(/\/shown/)
   await expect(p.getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true')

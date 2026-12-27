@@ -125,7 +125,7 @@ test('V2-AC14/15/22 new chat from Sessions, switch sessions, Back stack', async 
   await sessions(h).getByRole('textbox', { name: 'Chat name' }).press('Enter')
   await expect.poll(() => stubLog(h).length).toBe(1)
   expect(stubLog(h)[0].cwd).toBe(`${h.reposRoot}/alpha`)
-  expect(stubLog(h)[0].argv).toHaveLength(6)
+  expect(stubLog(h)[0].argv).toHaveLength(8)
   await expect(h.page.locator('.xterm-helper-textarea')).toBeFocused()
   await expect(sessions(h).getByRole('button', { name: 'Open fix it' })).toHaveAttribute('aria-current', 'true')
   await h.page.getByRole('button', { name: /^alpha/ }).click() // Back -> project view
@@ -205,6 +205,6 @@ test('V2-AC24 removing a root keeps its running chat; view says the root was rem
   await expect(h.page.getByText("This project's root was removed.")).toBeVisible()
   await expect(sessions(h).getByRole('button', { name: 'New chat in delta' })).toBeDisabled()
   await h.page.getByRole('button', { name: 'End chat' }).click()
-  expect(await api.chats(h)).toHaveLength(0)
+  await expect.poll(async () => (await api.chats(h)).length).toBe(0)
   expect(existsSync(join(h.userData, 'roots.json'))).toBe(true)
 })

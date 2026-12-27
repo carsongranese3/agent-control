@@ -129,10 +129,10 @@ describe('subagent hooks and settle rule', () => {
     expect(settleStep({ ...q, waiting: true, quietMs: SETTLE_MS })).toBe('finish')
     expect(settleStep({ ...q, busy: true, waiting: true, waitedMs: CAP_MS })).toBe('finish')
   })
-  it('shellTrees finds background shells only, minus baseline and hook.sh', () => {
+  it('shellTrees finds background shells only, minus baseline and hook scripts', () => {
     const rows = parsePs([
       '10 1 claude', '11 10 /bin/zsh -c sleep 99', '12 11 sleep 99', '13 10 node mcp.js', '14 13 -bash',
-      '15 10 /bin/sh /app/resources/hook/hook.sh', '16 10 /bin/zsh -c npm run dev', '17 16 node server.js', '99 1 /bin/zsh'
+      '15 10 /bin/sh /app/resources/hook/hook.sh', '18 10 /bin/sh /app/resources/hook/ask.sh', '16 10 /bin/zsh -c npm run dev', '17 16 node server.js', '99 1 /bin/zsh'
     ].join('\n'))
     expect(shellTrees(rows, 10, new Set([14])).map((c) => c.pid)).toEqual([11, 16])
     expect(shellTrees(rows, 10, new Set()).find((c) => c.pid === 16)?.tree).toEqual([16, 17])
@@ -146,7 +146,7 @@ describe('ChatManager Stop with work in flight', () => {
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou: (c) => needs.push(c), onRemoved() {} }, async () => [])
     // bypass pty: register an entry directly
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], seq: 0, lastHook: 0 })
     m.hook('c', { event: 'SubagentStart', agentId: 'a' })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(10_000)
@@ -166,7 +166,7 @@ describe('ChatManager Stop with work in flight', () => {
     vi.useFakeTimers()
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou() {}, onRemoved() {} }, async () => [5])
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], seq: 0, lastHook: 0 })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(4_000)
     m.hook('c', { event: 'PreToolUse' })

@@ -19,6 +19,11 @@ test('SEC data dir is 0700, socket and settings file are 0600; settings hold onl
   expect(Object.keys(s)).toEqual(['hooks', 'permissions'])
   expect(s.permissions).toEqual({ allow: ['mcp__agent-control__terminal_read'] }) // the app's own box asks
   expect(Object.keys(s.hooks).sort()).toEqual(['Interrupt', 'Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'SessionStart', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
+  // PermissionRequest has a second, long-running entry: the board's Allow / Deny (ask.sh)
+  const ask = s.hooks.PermissionRequest.pop()
+  expect(ask.matcher).toBeUndefined()
+  expect(ask.hooks).toEqual([{ type: 'command', command: expect.stringMatching(/hook\/ask\.sh'$/), timeout: 600 }])
+  expect(mode(join(h.userData, 'ak.sock'))).toBe(0o600)
   for (const g of Object.values<any>(s.hooks)) {
     expect(g).toHaveLength(1)
     expect(g[0].matcher).toBeUndefined()

@@ -33,7 +33,7 @@ test('startChat spawns the stub with the right argv and cwd', async () => {
   expect(l.show).toBe('0')
   expect(l.argv.slice(0, 1)).toEqual(['--settings'])
   expect(l.argv[1]).toContain(h.userData)
-  expect(l.argv).toHaveLength(6)
+  expect(l.argv).toHaveLength(8)
   expect(l.argv[2]).toBe('--mcp-config')
   expect(l.argv[3]).toMatch(new RegExp(`^${h.userData}/mcp/[0-9a-f-]{36}\\.json$`))
   expect(l.argv[4]).toBe('--append-system-prompt')

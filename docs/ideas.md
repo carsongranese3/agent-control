@@ -4,21 +4,10 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 **Size:** S = a small change in one or two files. M = several files, or main and renderer together. L = needs a spec first.
 
-## Do these first
-
-1. **End chat goes to the next chat** (yours, below). You hit it every time you end a chat.
-2. **Search anything with ⌘K.** The app has nine rail items and no search.
-3. **Resume chats after a restart.** Today, quitting the app or a crash loses every open chat.
-4. **Allow / Deny on the board.** Most "needs you" stops are one click of work.
-
 ## Ending and switching chats
 
-- **End chat goes to the next chat** (Carson's idea) · S
-  End chat always goes to the Chats board now. Instead, open another chat, and go to the board only when none are left. Suggested order: same project first, then any other project; within each, Needs you, then Finished, then Working, longest-waiting first.
-  - Decide: should it ever jump to a chat that is still Working in *another* project? I'd say no, and show the board, since there's nothing to do there.
-  - Fix with it: a known race (`docs/decisions.md`, 2026-11-24) sometimes sends End chat to the project view instead of the board. It's the same code in `App.tsx`.
 - **Next chat that needs you** · S
-  A shortcut (say ⌘J) that jumps to the longest-waiting chat, using the same order. Clear the whole queue without going back to the board.
+  A shortcut (say ⌘J) that jumps to the longest-waiting chat, in the order End chat uses. Clear the whole queue without going back to the board.
 - **⌘1–⌘9 for open chats** · S
   Switch chats the way you switch browser tabs, plus ⌘N for a new chat in the current project and ⌘W to end one.
 - **Undo End chat** · M
@@ -28,8 +17,8 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Knowing what needs you
 
-- **Allow / Deny on the board** · L
-  Show what the chat is asking to do, with both buttons on the card and maybe on the notification. Already on the "Later" list. Needs a security review, because the app would be answering permission requests for you.
+- **Allow / Deny for subagents** · L
+  The board answers only the main Claude's requests. A subagent's terminal prompt stays hidden while the board waits, so this needs a way round that first.
 - **Say "finished" when it's finished** · S
   A chat that finishes notifies you with "*repo* needs you", the same title as a permission request. Use "*repo* finished".
 - **Match the dot to the status** · S
@@ -56,8 +45,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Keeping context when chats end
 
-- **Resume after restart** · L
-  Remember open chats and offer to bring them back with `claude --resume`. This goes against "chats are throwaway", so I'd limit it to chats that were open when the app quit.
 - **Hand off** · L
   When a chat gets long, one button writes a short summary and starts a fresh chat with it. Already on the "Later" list, and it fits how you work better than long chats do.
 - **Context meter** · M
@@ -84,10 +71,8 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Finding things
 
-- **⌘K search** · M
-  One box for projects, chats, files, skills, agents and settings.
 - **Search inside a project** · M
-  Find a file by name, then text across files. The file tree has neither.
+  Find a file by name, then text across files. The file tree has neither, and ⌘K leaves files out.
 - **Pinned and recent projects** · S
   Put the projects you use most at the top of the Projects tab and the quick-start menu.
 - **Past chats** · L
@@ -295,8 +280,7 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 
 Checked against the official docs and `claude` 2.1.358 on 2026-12-26, except where noted. None of it has been tried in the app.
 
-- **Allow / Deny:** possible. A `PermissionRequest` hook can answer, with a 10-minute default time limit.
-- **Resume after restart, Undo End chat:** possible, with `--session-id` at the start and `--resume` later.
+- **Undo End chat:** possible with `--resume`; the app already keeps each chat's session id (`src/main/resume.ts`).
 - **Worktrees:** `claude --worktree` makes the separate copy, so this may be smaller than L.
 - **Last message on the card:** now S. The `Stop` hook includes the final message.
 - **Context meter:** partly. Hooks give the size of the context window but not how much is used; that is in the status line data.

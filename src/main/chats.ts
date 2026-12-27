@@ -2,12 +2,14 @@ import * as pty from 'node-pty'
 import type { Chat, ChatCommand, ChatSubagent } from '../shared/types'
 import { applyPrompts, applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState } from './status'
 import { backgroundShells } from './procs'
+import { answersPrompt, type Held } from './asks'
 
 // shortcut: scrollback capped by characters, not lines (trimmed from the front); switch to a line ring if memory matters
 const MAX_SCROLLBACK = 2_000_000
+const MAX_HELD = 20 // permission asks on one card; past it the terminal asks
 
 interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; lastOutput: number; exited: boolean
-  cmds: ChatCommand[]; subs: SubState; prompts: string[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number
+  cmds: ChatCommand[]; subs: SubState; prompts: string[]; held: Held[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number
   interrupted?: { at: number; byUser: boolean } } // the turn ended by an Interrupt, not a Stop
 
 /** Background shell pids under a chat's claude pid, minus the baseline. Injectable for tests. */
@@ -42,7 +44,7 @@ export class ChatManager {
 
   start(o: StartOpts): Chat {
     const proc = pty.spawn(o.file, o.args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: o.cwd, env: o.env })
-    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, prompts: [], seq: 0, lastHook: 0 }
+    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], seq: 0, lastHook: 0 }
     if (o.chat.status !== 'unknown') o.chat.noTyping = true // until its first hook: before that it may be asking whether to trust the folder
     this.entries.set(o.chat.id, e)
     proc.onData((d) => {
@@ -55,6 +57,7 @@ export class ChatManager {
     })
     proc.onExit(({ exitCode }) => {
       e.exited = true
+      this.dropAsks(e)
       this.cancel(e) // no more settle polling for a dead chat
       this.tools(e, { event: 'Exit' }) // running commands never close (not a hook: main's own event)
       if (stopSubagents(e.subs, Date.now())) this.subsChanged(e)
@@ -78,6 +81,10 @@ export class ChatManager {
     if (!e) return false
     const ev = hook.event
     applyPrompts(e.prompts, hook)
+    // that call ran (identical asks: which one can't be told, so all of them go), or the turn is over
+    if (ev === 'PostToolUse' || ev === 'PostToolUseFailure') this.dropAsks(e, (h) => h.call === hook.call)
+    else if (ev === 'UserPromptSubmit' || ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') this.dropAsks(e)
+    this.syncAsks(e)
     if (ev === 'SessionStart') { this.typing(e); return true } // only says claude is up (also after /clear and a compact)
     e.lastHook = Date.now()
     if (applySubagent(e.subs, hook, Date.now())) this.subsChanged(e)
@@ -95,9 +102,66 @@ export class ChatManager {
       const b = (e.baseline = new Set())
       void this.probe(e.proc.pid, b).then((p) => p.forEach((x) => b.add(x)))
     }
-    this.apply(e, mapHook(hook))
+    const next = mapHook(hook)
+    const open = next?.status === 'working' ? e.chat.asks?.[0] : undefined // another call going on doesn't answer this one
+    this.apply(e, open ? { status: 'needs_you', reason: 'permission', message: `Claude needs your permission to use ${open.tool}` } : next)
     this.typing(e)
     return true
+  }
+
+  // ---- Permission asks held for the board (asks.ts)
+  addAsk(id: string, held: Held): boolean {
+    const e = this.entries.get(id)
+    if (!e || e.exited || e.held.length >= MAX_HELD) return false
+    e.held.push(held)
+    this.syncAsks(e)
+    return true
+  }
+
+  removeAsk(id: string, askId: string) {
+    const e = this.entries.get(id)
+    if (!e) return
+    e.held = e.held.filter((h) => h.ask.id !== askId)
+    this.syncAsks(e)
+  }
+
+  /** Answers the one ask shown, once. False if it is no longer open. */
+  answer(id: string, askId: string, allow: boolean): boolean {
+    const e = this.entries.get(id)
+    const ask = e?.chat.asks?.find((a) => a.id === askId)
+    const h = ask && e!.held.find((x) => x.ask === ask)
+    if (!e || !h || (allow && h.ask.clipped)) return false
+    e.held.splice(e.held.indexOf(h), 1)
+    const sent = h.send(allow)
+    // the call runs now. Its prompt stays listed, so typing stays blocked, until its Post event
+    if (sent && allow && e.prompts.length === 1 && e.chat.needsReason === 'permission') this.apply(e, { status: 'working' })
+    // no Post event follows a Deny, so its prompt closes here; with a twin ask still held it can't be told apart, and stays
+    if (sent && !allow) {
+      const i = e.prompts.indexOf(h.call)
+      if (i >= 0 && !e.held.some((x) => x.call === h.call)) e.prompts.splice(i, 1)
+      if (!e.prompts.length && e.chat.needsReason === 'permission') this.apply(e, { status: 'working' })
+      this.typing(e)
+    }
+    this.syncAsks(e)
+    return sent
+  }
+
+  private dropAsks(e: Entry, which: (h: Held) => boolean = () => true) {
+    const gone = e.held.filter(which)
+    if (!gone.length) return
+    e.held = e.held.filter((h) => !gone.includes(h))
+    gone.forEach((h) => h.close())
+    this.syncAsks(e)
+  }
+
+  /** Chat.asks: the held asks whose prompt the status hook has reported too (the two hooks arrive in either order). */
+  private syncAsks(e: Entry) {
+    const left = [...e.prompts]
+    const asks = e.held.filter((h) => { const i = left.indexOf(h.call); if (i >= 0) left.splice(i, 1); return i >= 0 }).map((h) => h.ask)
+    const old = e.chat.asks ?? []
+    if (asks.length === old.length && asks.every((a, i) => a === old[i])) return
+    if (asks.length) e.chat.asks = asks; else delete e.chat.asks
+    if (!e.exited) this.h.onChange()
   }
 
   /** Chat.noTyping, after each hook. */
@@ -175,7 +239,13 @@ export class ChatManager {
 
   lastOutput(id: string) { return this.entries.get(id)?.lastOutput ?? 0 } // ms of its last output, for terminal_read (api.md §9)
   scrollback(id: string) { const e = this.entries.get(id); return e ? { data: e.buf, end: e.end } : { data: '', end: 0 } }
-  write(id: string, data: string) { const e = this.entries.get(id); if (e && !e.exited) e.proc.write(data) }
+  write(id: string, data: string) {
+    const e = this.entries.get(id)
+    if (!e || e.exited) return
+    // a key that may answer the terminal's prompt: Claude Code sends nothing until the tool ends, so the card must not keep offering it
+    if (answersPrompt(data)) this.dropAsks(e)
+    e.proc.write(data)
+  }
   resize(id: string, cols: number, rows: number) {
     const e = this.entries.get(id)
     if (e && !e.exited && Number.isInteger(cols) && Number.isInteger(rows) && cols >= 1 && cols <= 1000 && rows >= 1 && rows <= 1000) e.proc.resize(cols, rows)
@@ -188,11 +258,11 @@ export class ChatManager {
     this.remove(id)
   }
   dismiss(id: string) { if (this.entries.get(id)?.chat.status === 'exited') this.remove(id) }
-  killAll() { for (const e of this.entries.values()) this.kill(e) } // shortcut: no SIGKILL escalation on quit, the app exits right after
+  killAll() { for (const e of this.entries.values()) { this.dropAsks(e); this.kill(e) } } // shortcut: no SIGKILL escalation on quit, the app exits right after
 
   private remove(id: string) {
     const e = this.entries.get(id)
-    if (e) this.cancel(e)
+    if (e) { this.cancel(e); this.dropAsks(e) }
     this.entries.delete(id)
     this.h.onRemoved(id)
     this.h.onChange()

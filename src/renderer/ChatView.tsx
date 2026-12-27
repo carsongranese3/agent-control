@@ -75,7 +75,7 @@ export function ChatView({ chat, vt, backLabel, onBack, onEnd, onOpenUrl, onOpen
     <div className="chatview">
       <div className="toprow">
         <BackButton label={backLabel} onClick={onBack} />
-        <span className="pactions">{actions}<button className="btn ghost" onClick={onEnd}>{exited ? 'Dismiss' : 'End chat'}</button></span>
+        <span className="pactions">{actions}<button className="btn ghost" onClick={(e) => { if (e.detail < 2) onEnd() /* a double-click must not end the next chat too */ }}>{exited ? 'Dismiss' : 'End chat'}</button></span>
       </div>
       <div className={`card headcard ${exited || chat.status === 'needs_you' ? 'needs' : ''}`} style={{ viewTransitionName: vt ?? vtName('card', chat.id) }}>
         <h1 id="chat-h1" tabIndex={-1}>{chat.title}</h1>

@@ -219,6 +219,8 @@ test('Point: the note, element and screenshot reach the chat; the page never see
   await pickIt()
   await note.fill('second held note')
   await note.press('Enter')
+  await api.write(h, c.id, ':askkill\n') // the board no longer holds the ask (that would keep the chat in Needs you), the terminal's prompt is still up
+  await expect.poll(async () => (await chat('c1')).asks).toBeUndefined()
   await api.write(h, c.id, ':bashfail ls\n')
   await expect.poll(async () => (await chat('c1')).status).toBe('working')
   await p.waitForTimeout(800)
