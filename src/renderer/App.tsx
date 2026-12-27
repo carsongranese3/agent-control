@@ -181,7 +181,7 @@ export default function App() {
 
   const end = (id: string) => { api.endChat(id) }
   const dismiss = (id: string) => { api.dismissChat(id) }
-  // End chat or Dismiss from the chat view: on to the next chat, else the Chats board.
+  // End chat or Dismiss from the chat view: on to the project's next chat, else the Chats board.
   const endOpen = (open: Chat) => guard(() => {
     const ended = chatsRef.current.find((c) => c.id === open.id) ?? open // it may have changed while the question was up
     const next = nextChat(chatsRef.current, ended)

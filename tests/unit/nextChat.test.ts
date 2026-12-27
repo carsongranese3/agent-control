@@ -12,7 +12,7 @@ const order = (chats: Chat[]) => {
   return out
 }
 
-it('same project first; needs you, finished, working; oldest first', () => {
+it('same project only; needs you, finished, working; oldest first', () => {
   expect(order([
     ended,
     chat('far-finished', 'b', 'needs_you', 1, { needsReason: 'finished' }),
@@ -22,11 +22,11 @@ it('same project first; needs you, finished, working; oldest first', () => {
     chat('finished', 'a', 'needs_you', 1, { needsReason: 'finished' }),
     chat('input', 'a', 'needs_you', 5, { needsReason: 'input' }),
     chat('exited', 'a', 'exited', 4)
-  ])).toEqual(['exited', 'input', 'finished', 'working', 'far-exited', 'far-perm', 'far-finished'])
+  ])).toEqual(['exited', 'input', 'finished', 'working'])
 })
 
-it('never a Working or unknown chat of another project, including the same repo name in another root', () => {
-  expect(order([ended, chat('w', 'b', 'working'), chat('u', 'b', 'unknown'), chat('r', 'a', 'working', 0, { root: 'other' })])).toEqual([])
+it('never a chat of another project, including the same repo name in another root', () => {
+  expect(order([ended, chat('w', 'b', 'working'), chat('n', 'b', 'needs_you'), chat('r', 'a', 'needs_you', 0, { root: 'other' })])).toEqual([])
 })
 
 it('unknown counts as Working', () => {

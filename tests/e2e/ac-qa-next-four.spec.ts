@@ -17,12 +17,12 @@ const screen = async (id: string) => (await api.scrollback(h, id)).data
 const titles = async () => (await api.chats(h)).map((c) => c.title).sort()
 
 /** A to end, B next in line and waiting on a real permission prompt, C behind it. */
-async function three(bRepo = 'alpha') {
+async function three() {
   await boot()
-  const b = await api.startWorking(h, bRepo, 'bee')
+  const b = await api.startWorking(h, 'alpha', 'bee')
   await api.write(h, b.id, ':ask\n')
   await expect.poll(() => asks(b.id)).toBe(1)
-  await api.start(h, bRepo, 'sea')
+  await api.start(h, 'alpha', 'sea')
   await api.start(h, 'alpha', 'aye')
   await sleep(300)
   await open('aye')
@@ -42,22 +42,20 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     expect(await screen(b.id)).toBe(before)
   })
 
-  for (const repo of ['alpha', 'gamma']) {
-    test(`held Enter on End chat never reaches the next chat's permission prompt (${repo}, motion: ${reducedMotion})`, async () => {
-      const { b, before } = await three(repo)
-      await h.page.emulateMedia({ reducedMotion })
-      await endChat().focus()
-      // the first down is the press, every later one is an auto-repeat (repeat = true)
-      for (let i = 0; i < 6; i++) await h.page.keyboard.down('Enter') // no wait: while the view is still changing
-      for (let i = 0; i < 60; i++) { await h.page.keyboard.down('Enter'); await sleep(30) }
-      await h.page.keyboard.up('Enter')
-      await expect(h1()).toHaveText('bee')
-      await sleep(500)
-      expect(await titles()).toEqual(['bee', 'sea'])
-      expect(await asks(b.id)).toBe(1)
-      expect(await screen(b.id)).toBe(before)
-    })
-  }
+  test(`held Enter on End chat never reaches the next chat's permission prompt (motion: ${reducedMotion})`, async () => {
+    const { b, before } = await three()
+    await h.page.emulateMedia({ reducedMotion })
+    await endChat().focus()
+    // the first down is the press, every later one is an auto-repeat (repeat = true)
+    for (let i = 0; i < 6; i++) await h.page.keyboard.down('Enter') // no wait: while the view is still changing
+    for (let i = 0; i < 60; i++) { await h.page.keyboard.down('Enter'); await sleep(30) }
+    await h.page.keyboard.up('Enter')
+    await expect(h1()).toHaveText('bee')
+    await sleep(500)
+    expect(await titles()).toEqual(['bee', 'sea'])
+    expect(await asks(b.id)).toBe(1)
+    expect(await screen(b.id)).toBe(before)
+  })
 }
 
 test('Enter pressed again right after End chat by keyboard is swallowed', async () => {

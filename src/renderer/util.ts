@@ -6,12 +6,11 @@ export const isNeeds = (c: Chat) => c.status === 'needs_you' || c.status === 'ex
 
 export const isFinished = (c: Chat) => c.status === 'needs_you' && c.needsReason === 'finished'
 
-/** Where End chat on `ended` goes next; undefined = the Chats board. Never a Working chat of another project. */
+/** Where End chat on `ended` goes next; only ever the same project, undefined = the Chats board. */
 export function nextChat(chats: Chat[], ended: Chat): Chat | undefined {
-  const far = (c: Chat) => (sameProject(c, ended.root, ended.repo) ? 0 : 1)
   const rank = (c: Chat) => (isFinished(c) ? 1 : isNeeds(c) ? 0 : 2) // needs you, finished, working or unknown
-  return chats.filter((c) => c.id !== ended.id && !(far(c) && rank(c) === 2))
-    .sort((a, b) => far(a) - far(b) || rank(a) - rank(b) || a.statusSince - b.statusSince)[0]
+  return chats.filter((c) => c.id !== ended.id && sameProject(c, ended.root, ended.repo))
+    .sort((a, b) => rank(a) - rank(b) || a.statusSince - b.statusSince)[0]
 }
 
 /** Backslash-escape a path for a shell prompt, like iTerm: anything but plain path characters, incl. unicode spaces (U+202F in screenshot names). */

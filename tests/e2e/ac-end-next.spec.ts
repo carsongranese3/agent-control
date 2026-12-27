@@ -9,7 +9,7 @@ const h1 = () => h.page.locator('#chat-h1')
 const endChat = () => h.page.getByRole('button', { name: 'End chat' })
 const open = (title: string) => card(h, title).getByRole('button', { name: new RegExp(title) }).first().click()
 
-test('End chat and Dismiss open the next chat, terminal focused; only another project Working left -> Chats board', async () => {
+test('End chat and Dismiss open the same project’s next chat; none left there -> Chats board', async () => {
   h = await launchWith({})
   await api.startWorking(h, 'Beta', 'far working')
   const far = await api.start(h, 'gamma', 'far waiting')
@@ -21,12 +21,8 @@ test('End chat and Dismiss open the next chat, terminal focused; only another pr
   await expect(h1()).toHaveText('dead') // same project before the older chat of another
   await expect(h1()).toBeFocused() // exited: no terminal input to type into
   await h.page.getByRole('button', { name: 'Dismiss' }).click()
-  await expect(h1()).toHaveText('far waiting')
-  await expect(h.page.locator('#chat-term')).toBeFocused()
+  await expect(h.page.locator('#board-h1')).toBeFocused() // another project's chats never open, even one that needs you
   await expect.poll(async () => (await api.chats(h)).map((c) => c.title).sort()).toEqual(['far waiting', 'far working'])
-  // prev is null: Back goes to the tab's page
-  await h.page.getByRole('button', { name: /^All chats/ }).click()
-  await expect(h.page.locator('#board-h1')).toBeVisible()
 
   // from the Projects tab, "the board" still means the Chats board
   await tab(h, 'Projects')

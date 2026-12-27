@@ -3,6 +3,8 @@
 2026-12-26. From `docs/ideas.md` "Do these first". Four builders, one per section, each in its own copy of the repo. Names below are the contract: match them exactly. Built and merged 2026-12-26; `docs/api.md` is the contract as built.
 
 ## A. End chat goes to the next chat (renderer only)
+> Changed 2026-12-27: only the same project's chats are picked; with none left there, the Chats board. The "other projects" parts below no longer apply.
+
 - After End chat (or Dismiss of the open, exited chat) from the chat view, open the next chat. Order: the same project (root + repo) first, then other projects. Within each: Needs you (permission, input, and exited), then Finished (`needsReason` `finished`), then Working; in each, the oldest `statusSince` first. `unknown` counts as Working.
 - A Working (or `unknown`) chat in **another** project is never picked: go to the Chats board instead. Same if no chat is left.
 - Pure function `nextChat(chats, ended)` in `src/renderer/util.ts`, unit-tested.
