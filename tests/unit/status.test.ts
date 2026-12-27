@@ -111,10 +111,18 @@ describe('titleFromTranscript / readTranscriptTitle', () => {
   })
 })
 
-import { CAP_MS, parsePs, SETTLE_MS, settleStep, shellTrees } from '../../src/main/status'
+import { parsePs, SETTLE_MS, settleStep, shellTrees } from '../../src/main/status'
 import { ChatManager } from '../../src/main/chats'
 
 describe('subagent hooks and settle rule', () => {
+  it('Stop background_tasks: junk dropped, long-lived kinds left out, text bounded', () => {
+    const p = (v: unknown) => parseWire(Buffer.from('11111111-1111-4111-8111-111111111111\n' + JSON.stringify({ hook_event_name: 'Stop', background_tasks: v })))?.hook.tasks
+    expect(p(undefined)).toBeUndefined(); expect(p('x')).toBeUndefined(); expect(p([])).toEqual([])
+    expect(p([null, 3, {}, { type: 7 }, { type: 'subagent' }, { type: 'teammate' }, { type: 'monitor', command: 'tail -f x' }])).toEqual([])
+    expect(p([{ type: 'shell', description: ' ', command: 'y'.repeat(900) }])).toEqual([{ type: 'shell', text: 'y'.repeat(200) }])
+    expect(p([{ type: 'workflow', status: 'completed' }, { type: 'shell', status: 'killed' }, { type: 'shell', status: 'running' }])).toEqual([{ type: 'shell' }])
+    expect(p(Array(500).fill({ type: 'shell' }))).toHaveLength(100)
+  })
   it('parses agent_id and accepts Subagent events', () => {
     const id = '11111111-1111-4111-8111-111111111111'
     const r = parseWire(Buffer.from(`${id}\n{"hook_event_name":"SubagentStart","agent_id":"a1"}`))
@@ -122,12 +130,12 @@ describe('subagent hooks and settle rule', () => {
     expect(mapHook(r!.hook)).toBeNull()
   })
   it('settleStep', () => {
-    const q = { busy: false, waiting: false, waitedMs: 0, quietMs: 0 }
+    const q = { busy: false, waiting: false, quietMs: 0 }
     expect(settleStep(q)).toBe('finish')
     expect(settleStep({ ...q, busy: true })).toBe('wait')
     expect(settleStep({ ...q, waiting: true, quietMs: SETTLE_MS - 1 })).toBe('wait')
     expect(settleStep({ ...q, waiting: true, quietMs: SETTLE_MS })).toBe('finish')
-    expect(settleStep({ ...q, busy: true, waiting: true, waitedMs: CAP_MS })).toBe('finish')
+    expect(settleStep({ ...q, busy: true, waiting: true, quietMs: 9e9 })).toBe('wait')
   })
   it('shellTrees finds background shells only, minus baseline and hook scripts', () => {
     const rows = parsePs([

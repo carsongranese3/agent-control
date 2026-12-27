@@ -13,20 +13,14 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 - **Undo End chat** · M
   End chat stops the chat at once, even mid-task. Show "Chat ended · Undo" for a few seconds, and resume the session if you click it. Better than an "Are you sure?" box every time.
 - **Clear finished** · S
-  One button on the Finished lane that ends every chat in it.
+  One button on the Finished group that ends every chat in it.
 
 ## Knowing what needs you
 
 - **Allow / Deny for subagents** · L
   The board answers only the main Claude's requests. A subagent's terminal prompt stays hidden while the board waits, so this needs a way round that first.
-- **Say "finished" when it's finished** · S
-  A chat that finishes notifies you with "*repo* needs you", the same title as a permission request. Use "*repo* finished".
-- **Match the dot to the status** · S
-  In the Sessions pane a finished chat has the same dot colour as one that needs you. The board already has a separate Finished colour.
 - **Notification choices** · S
   Settings switches for permission, finished and exited, each with an optional sound.
-- **Last message on the card** · M
-  Show the first line or two of Claude's final message on a Finished card, so you can often end the chat without opening it.
 - **Menu bar list** · M
   Clicking the menu bar icon drops down the open chats and their status. Click one to open it.
 
@@ -125,8 +119,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
   When a chat ends, list any dev servers it left running, with **Stop** beside each.
 - **Checkpoint before a chat** · L
   Save the repo's state when a chat starts, with one **Put it back** button if the result is bad. Hard part: not undoing your own edits made meanwhile.
-- **Keep the Mac awake while chats work** · S
-  A Settings switch that stops sleep only while a chat is Working.
 
 ## Browser and testing
 
@@ -199,7 +191,7 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 
 ## Small things that slow you down
 
-- **Needs you count on the Chats button** · S
+- **Needs an answer count on the Chats button** · S
   Inside a project, nothing on screen shows that another project is waiting.
 - **Projects remember their state** · M
   Keep the open tab, file and folders when you leave a project and come back.
@@ -280,7 +272,6 @@ Checked against the official docs and `claude` 2.1.358 on 2026-12-26, except whe
 
 - **Undo End chat:** possible with `--resume`; the app already keeps each chat's session id (`src/main/resume.ts`).
 - **Worktrees:** `claude --worktree` makes the separate copy, so this may be smaller than L.
-- **Last message on the card:** now S. The `Stop` hook includes the final message.
 - **Context meter:** partly. Hooks give the size of the context window but not how much is used; that is in the status line data.
 - **Usage limit warning:** partly. Reported to be only in the status line data, so the app would have to wrap your own status line. Not double-checked.
 - **Check on chats from your phone:** `claude --remote-control` may do this without a server of our own. Check its login and security first.

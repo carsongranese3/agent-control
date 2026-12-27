@@ -15,9 +15,9 @@ working and which have finished.
 
 ## Features
 
-- **Chats board.** Every open chat in one of three lanes: **Needs you** (asking permission or waiting for
-  input), **Working** (with a clock that only runs while it works) and **Finished**. A macOS notification
-  fires when a chat needs you.
+- **Chats board.** Every open chat in one list, grouped by whose move it is: **Needs an answer**, **Finished**
+  (with Claude's last message), **Working** and **Not started**. A macOS notification fires when a chat
+  needs an answer or finishes, and the Mac stays awake while any chat is working.
 - **One click to a new chat** in any repo, with an optional name. Unnamed chats pick up the same title
   Claude Code's `/resume` shows.
 - **Project view.** File tree with a syntax-coloured preview and in-place editing, the README rendered
@@ -53,8 +53,9 @@ along.
 
 **"Finished" means everything finished.** Claude Code fires `Stop` when the main turn ends, even while
 subagents or background shells are still running. The app counts subagents from
-`SubagentStart`/`SubagentStop` hooks and finds background shells under the chat's `claude` process (only
-ones started after the chat's first prompt, so MCP servers don't count). It holds the chat in Working
+`SubagentStart`/`SubagentStop` hooks, reads the list of background work Claude Code sends with `Stop`, and
+checks it against the shells under the chat's `claude` process (so a killed command or a dev server
+doesn't count). It holds the chat in Working
 until both are done.
 
 **A locked-down renderer.** The window runs with context isolation, no Node and the sandbox on. It sends

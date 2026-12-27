@@ -23,7 +23,7 @@ async function talked(h: Harness, repo: string, name: string) {
   await expect.poll(() => titles(h)).toContain(name)
   return c
 }
-const section = (h: Harness) => h.page.getByRole('region', { name: /Open when the app last closed/ })
+const section = (h: Harness) => h.page.getByRole('region', { name: /Pick back up/ })
 const LONG = 'a very long chat title that goes on and on well past anything' + 'z'.repeat(16)
 
 test('quit with a request waiting; relaunch has no asks; Resume all with one failing; Dismiss stays dismissed', async () => {

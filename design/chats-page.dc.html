@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A: One list</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.app{--bg:#16171B;--rail:#121317;--side:#18191D;--surface:#1E2026;--line:#2C2F37;--text:#E8E6E1;--strong:#F0EEE9;--muted:#A3A3AD;--needs:#F2B84B;--work:#5CC8B8;--done:#73C991;--term:#101114;--mono:"Geist Mono",ui-monospace,monospace;--ease:cubic-bezier(.2,.8,.2,1);
+ color-scheme:dark;display:flex;width:100%;height:100vh;min-height:720px;background:var(--bg);color:var(--text);font:14px/1.4 Geist,system-ui,sans-serif;position:relative;overflow:hidden}
+.app *{box-sizing:border-box}.app button,.app input,.app select{font:inherit;color:inherit}.app button{cursor:pointer}
+.app :focus-visible{outline:2px solid var(--needs);outline-offset:2px}
+.app h1,.app h2,.app p,.app pre{margin:0}
+.mono{font-family:var(--mono)}.num{font-variant-numeric:tabular-nums}.lb{display:inline-flex;gap:8px;white-space:nowrap}.mu{color:var(--muted)}.sm{font-size:12px}.g{flex:1;min-width:0}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rail{flex:0 0 72px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 0;background:var(--rail);border-right:1px solid #24262D}
+.ri{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0;width:56px;border:0;border-radius:10px;background:none;color:var(--muted)!important;font-size:11px!important}
+.ri.on{background:#24262D;color:var(--needs)!important}.ri.end{margin-top:auto}
+.side{flex:0 0 232px;padding:20px 12px;background:var(--side);border-right:1px solid #24262D;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.root{font:12px var(--mono);color:#9C9CA6;padding:12px 10px 6px}
+.repo{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:7px 12px;border:0;border-radius:8px;background:none;text-align:left}.repo:hover{background:#202228}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block;background:#3A3D46}.dot.n{background:var(--needs)}.dot.w{background:var(--work)}.dot.f{background:var(--done)}
+.cn{color:var(--needs)}.cw{color:var(--work)}.cf{color:var(--done)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:0 12px;border-radius:8px;font-size:13px!important;background:none;border:1px solid #3A3D46;white-space:nowrap}.btn:hover{border-color:#5A5E6A}
+.btn.solid{background:var(--needs);border-color:var(--needs);color:#1A1406!important;font-weight:600}.btn.solid:hover{background:#FFD27A}
+.btn.bare{border-color:transparent;color:var(--muted)}.btn.bare:hover{color:var(--strong);background:#24262D}
+.field{background:var(--surface);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 10px}.field::placeholder{color:#9C9CA6}
+main{flex:1;min-width:0;padding:28px 40px;overflow:auto;display:flex;flex-direction:column;gap:22px}
+.head{display:flex;align-items:center;gap:8px}.head h1{flex:1;font-size:26px;font-weight:600;letter-spacing:-.02em;white-space:nowrap}
+.head .btn{min-height:36px}.head select{width:150px}.head input{width:210px}
+.h2{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:#C9C7C1}.h2 span:last-child{font-weight:400;color:#9C9CA6}
+.t{padding:0;border:0;background:none;text-align:left;font-weight:600!important;color:var(--strong)!important;border-radius:4px}.t:hover{text-decoration:underline;text-decoration-color:#5A5E6A;text-underline-offset:4px}
+.req{font:12px/1.5 var(--mono);background:var(--term);border:1px solid #5A4720;border-radius:6px;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--strong)}
+.act{display:flex;gap:8px;align-items:center}
+.term{background:var(--term);border:1px solid #24262D;border-radius:10px;padding:14px 16px;font:12.5px/1.6 var(--mono);white-space:pre-wrap;overflow:hidden}
+.term .p{background:#24262D;margin:0 -6px;padding:0 6px}.term .s{color:var(--muted)}.term .a{color:#B8E0C5;background:#1B2A21}.term .r{color:#F0B8B8;background:#2E1D1F}.term .b{color:var(--strong);font-weight:600}
+.view{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px}.vh{display:flex;align-items:center;gap:12px;padding:14px 18px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.view .term{flex:1}
+@media (prefers-reduced-motion:reduce){::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
+::view-transition-group(*){animation-duration:.28s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+.lane{display:flex;flex-direction:column;gap:8px}.rows{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+.row{display:grid;grid-template-columns:250px 1fr 86px 130px;gap:16px;align-items:center;padding:10px 14px;min-height:54px}.row+.row{border-top:1px solid var(--line)}
+.rows.nb{background:#2A2418;border-color:#5A4720}.rows.nb .row+.row{border-color:#5A4720}.row .act{justify-content:flex-end}.clock{text-align:right;font-size:13px}
+.rr{display:flex;align-items:center;gap:8px;padding:8px 14px}.two{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:12px}.rr+.rr{border-left:1px solid var(--line)}</style>
+</helmet>
+<div class="app">
+<nav class="rail" aria-label="Sections"><button class="ri on" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"></path></svg>Chats</button><button class="ri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 014.5 5H9l2 2h8.5A1.5 1.5 0 0121 8.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 17.5z"></path></svg>Projects</button><button class="ri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7M5 9.5V20h14V9.5M10 20v-6h4v6"></path></svg>HQ</button><button class="ri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"></path></svg>Claude</button><button class="ri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .6-4.5 4 1.3 6L12 16.2 6.6 19.2l1.3-6-4.5-4 6-.6z"></path></svg>Skills</button><button class="ri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 010 6M18 14c2 .7 3 2.8 3 6M12 8a3.2 3.2 0 11-6.4 0 3.2 3.2 0 016.4 0z"></path></svg>Agents</button><button class="ri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v4M15 3v4M7 7h10v4a5 5 0 01-10 0zM12 16v5"></path></svg>Plugins</button><button class="ri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 6a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM8.5 18a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM20.5 9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM6 8.5v7M18 11.5c0 3-3 4-9.5 5.5"></path></svg>GitHub</button><button class="ri end"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 00-2 2v.18a2 2 0 01-1 1.73l-.43.25a2 2 0 01-2 0l-.15-.08a2 2 0 00-2.73.73l-.22.38a2 2 0 00.73 2.73l.15.1a2 2 0 011 1.72v.51a2 2 0 01-1 1.74l-.15.09a2 2 0 00-.73 2.73l.22.38a2 2 0 002.73.73l.15-.08a2 2 0 012 0l.43.25a2 2 0 011 1.73V20a2 2 0 002 2h.44a2 2 0 002-2v-.18a2 2 0 011-1.73l.43-.25a2 2 0 012 0l.15.08a2 2 0 002.73-.73l.22-.39a2 2 0 00-.73-2.73l-.15-.08a2 2 0 01-1-1.74v-.5a2 2 0 011-1.74l.15-.09a2 2 0 00.73-2.73l-.22-.38a2 2 0 00-2.73-.73l-.15.08a2 2 0 01-2 0l-.43-.25a2 2 0 01-1-1.73V4a2 2 0 00-2-2zM15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>Settings</button></nav>
+<aside class="side" aria-label="Projects"><div><button class="btn">Add root</button></div>
+<div class="root">~/dev/GitHub</div>
+<sc-for list="{{ repos }}" as="r" hint-placeholder-count="7"><button class="repo"><span class="{{ r.dot }}"></span><span class="g cut">{{ r.name }}</span><span class="mono mu sm">{{ r.n }}</span></button></sc-for>
+<div class="root">~/work</div>
+<sc-for list="{{ work }}" as="r" hint-placeholder-count="1"><button class="repo"><span class="{{ r.dot }}"></span><span class="g cut">{{ r.name }}</span><span class="mono mu sm">{{ r.n }}</span></button></sc-for>
+</aside>
+<main>
+<sc-if value="{{ onBoard }}" hint-placeholder-val="{{ true }}"><div class="head"><h1>{{ headline }}</h1>
+<select class="field" aria-label="Project" onChange="{{ pickRepo }}"><option>agent-control</option><option>cookbook</option><option>fishing-log</option><option>sports-desk</option><option>chess-coach</option><option>personal-site</option><option>bucket-list</option><option>intake-forms</option></select>
+<input class="field" aria-label="Chat name" placeholder="Name this chat (optional)" autocomplete="off" value="{{ name }}" onChange="{{ typeName }}"><button class="btn solid" onClick="{{ start }}">Start chat</button></div><sc-if value="{{ hasN }}" hint-placeholder-val="{{ true }}"><section class="lane"><h2 class="h2"><span class="dot n"></span><span>Needs you</span><span class="mono num">{{ nN }}</span></h2><div class="rows nb"><sc-for list="{{ needs }}" as="c" hint-placeholder-count="2"><div class="{{ c.row }}" style="view-transition-name:{{ c.vt }}"><div style="min-width:0"><button class="t cut" style="display:block;max-width:100%" onClick="{{ c.open }}">{{ c.title }}</button><div class="mono sm mu">{{ c.repo }}</div></div><div style="min-width:0"><sc-if value="{{ c.perm }}" hint-placeholder-val="{{ true }}"><pre class="req">{{ c.cmd }}</pre></sc-if><sc-if value="{{ c.wait }}" hint-placeholder-val="{{ true }}"><p>{{ c.msg }}</p></sc-if></div><span class="mono num clock {{ c.color }}">{{ c.clock }}</span><div class="act"><sc-if value="{{ c.perm }}" hint-placeholder-val="{{ true }}"><button class="btn " onClick="{{ c.deny }}">Deny</button><button class="btn " onClick="{{ c.allow }}">Allow</button></sc-if><sc-if value="{{ c.wait }}" hint-placeholder-val="{{ true }}"><button class="btn " onClick="{{ c.end }}">End</button><button class="btn solid" onClick="{{ c.open }}">Open</button></sc-if></div></div></sc-for></div></section></sc-if><sc-if value="{{ hasF }}" hint-placeholder-val="{{ true }}"><section class="lane"><h2 class="h2"><span class="dot f"></span><span>Finished</span><span class="mono num">{{ nF }}</span></h2><div class="rows "><sc-for list="{{ fin }}" as="c" hint-placeholder-count="2"><div class="{{ c.row }}" style="view-transition-name:{{ c.vt }}"><div style="min-width:0"><button class="t cut" style="display:block;max-width:100%" onClick="{{ c.open }}">{{ c.title }}</button><div class="mono sm mu">{{ c.repo }}</div></div><div style="min-width:0"><p class="mu">{{ c.msg }}</p></div><span class="mono num clock {{ c.color }}">{{ c.clock }}</span><div class="act"><button class="btn " onClick="{{ c.end }}">End</button><button class="btn " onClick="{{ c.open }}">Open</button></div></div></sc-for></div></section></sc-if><sc-if value="{{ hasW }}" hint-placeholder-val="{{ true }}"><section class="lane"><h2 class="h2"><span class="dot w"></span><span>Working</span><span class="mono num">{{ nW }}</span></h2><div class="rows "><sc-for list="{{ working }}" as="c" hint-placeholder-count="2"><div class="{{ c.row }}" style="view-transition-name:{{ c.vt }}"><div style="min-width:0"><button class="t cut" style="display:block;max-width:100%" onClick="{{ c.open }}">{{ c.title }}</button><div class="mono sm mu">{{ c.repo }}</div></div><div style="min-width:0"><sc-if value="{{ c.running }}" hint-placeholder-val="{{ true }}"><div class="mono sm mu cut">{{ c.cmd }}</div></sc-if><sc-if value="{{ c.hasSub }}" hint-placeholder-val="{{ true }}"><div class="mono sm cw cut">{{ c.subText }}</div></sc-if></div><span class="mono num clock {{ c.color }}">{{ c.clock }}</span><div class="act"><button class="btn " onClick="{{ c.open }}">Open</button></div></div></sc-for></div></section></sc-if><sc-if value="{{ hasR }}" hint-placeholder-val="{{ true }}"><section class="lane"><div class="act"><h2 class="h2 g"><span>Open when the app last closed</span><span class="mono num">{{ nR }}</span></h2><button class="btn bare" onClick="{{ noneR }}">Dismiss all</button><button class="btn bare" onClick="{{ allR }}">Resume all</button></div><div class="two"><sc-for list="{{ resume }}" as="r" hint-placeholder-count="2"><div class="rr"><div class="g"><div class="cut">{{ r.title }}</div><div class="mono sm mu">{{ r.repo }}</div></div><button class="btn bare" onClick="{{ r.drop }}">Dismiss</button><button class="btn" onClick="{{ r.go }}">Resume</button></div></sc-for></div></section></sc-if></sc-if>
+<sc-if value="{{ inChat }}" hint-placeholder-val="{{ false }}"><div class="view"><div><button class="btn" onClick="{{ back }}">All chats</button></div>
+<div class="vh" style="view-transition-name:{{ cur.vt }}"><h1 class="g" style="font-size:20px;font-weight:600">{{ cur.title }}</h1><span class="mono sm mu">{{ cur.repo }}</span><span class="lb {{ cur.color }}"><span>{{ cur.label }}</span><span class="mono num">{{ cur.clock }}</span></span><button class="btn" onClick="{{ cur.end }}">End chat</button></div>
+<div class="term"><sc-for list="{{ cur.lines }}" as="l" hint-placeholder-count="6"><div class="{{ l.c }}">{{ l.t }}</div></sc-for></div></div></sc-if>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+const L = (s) => s.split('\n').map((x) => ({ c: x[0] === '>' ? 'p' : x[0] === '+' ? 'a' : x[0] === '-' ? 'r' : x[0] === '⏺' ? 'b' : x[0] === ' ' ? 's' : 'n', t: x || ' ' }));
+const CHATS = [
+ { id: 'c1', repo: 'cookbook', title: 'Fix the timer dial on iPad', st: 'perm', at: 134, cmd: 'npm run test:e2e -- timer.spec.ts', lines: L('> the timer dial jumps when I spin it on my iPad, fix it\n\n⏺ Update(src/timer/Dial.tsx)\n   Added 1 line, removed 1 line\n- const angle = Math.atan2(e.pageY - top, e.pageX - left)\n+ const angle = Math.atan2(e.clientY - box.top, e.clientX - box.left)\n\nThe dial now follows one finger. I would like to run its test.\n\n⏺ Bash(npm run test:e2e -- timer.spec.ts)') },
+ { id: 'c2', repo: 'sports-desk', title: 'Schedule table header', st: 'wait', at: 41, msg: 'Should the header stay put on phones too?', lines: L('> keep the schedule header in view when I scroll\n\n⏺ Update(src/Schedule.css)\n   Added 2 lines\n+ position: sticky;\n+ top: 0;\n\nThe header now stays at the top on a computer. On a phone it would take up two rows.\n\nShould the header stay put on phones too?') },
+ { id: 'c3', repo: 'fishing-log', title: 'Add tide times', st: 'fin', at: 372, msg: 'Tide times now show on each spot\u2019s page. 14 tests pass.', lines: L('> add tide times to each spot\n\n⏺ Update(src/Spot.tsx)\n   Added 12 lines\n\n⏺ Bash(npm test)\n   14 passed\n\nTide times now show on each spot\u2019s page. 14 tests pass.') },
+ { id: 'c4', repo: 'agent-control', title: 'Search inside a project', st: 'work', at: 272, cmd: 'npx vitest run search', sub: 'qa-agent', subN: 2, lines: L('> add a search box above the file tree\n\n⏺ Update(src/main/repos.ts)\n   Added 2 lines, removed 1 line\n\nTwo agents are checking it while I run the tests again.\n\n⏺ Bash(npx vitest run search)\n   Running\u2026') },
+ { id: 'c5', repo: 'agent-control', title: 'Tidy the settings page', st: 'work', at: 80, lines: L('> tidy the settings page, the switches do not line up\n\n⏺ Read(src/renderer/Settings.tsx)\n   Read 43 lines') },
+ { id: 'c6', repo: 'chess-coach', title: 'Import games from a file', st: 'work', at: 58, lines: L('> let me import games from a file\n\n⏺ Read(src/games.ts)\n   Read 96 lines') }
+];
+const RESUME = [{ id: 'r1', repo: 'personal-site', title: 'Workshop table lighting' }, { id: 'r2', repo: 'intake-forms', title: 'Date field formats' }];
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { t: 0, chats: CHATS, resume: RESUME, open: null, focus: null, repo: 'agent-control', name: '', n: 0 }; }
+  componentDidMount() { this.timer = setInterval(() => this.setState((s) => ({ t: s.t + 1 })), 1000); }
+  componentWillUnmount() { clearInterval(this.timer); }
+  move(fn) {
+    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return this.setState(fn);
+    document.startViewTransition(() => new Promise((done) => this.setState(fn, done)));
+  }
+  set(id, patch) { this.move((s) => ({ focus: null, chats: s.chats.map((c) => c.id === id ? { ...c, ...patch, at: -s.t } : c) })); }
+  add(c) { this.move((s) => ({ n: s.n + 1, name: '', resume: s.resume.filter((r) => r.id !== c.id), chats: [...s.chats, { st: 'work', at: -s.t, lines: L('> '), ...c, id: c.id || 'n' + s.n }] })); }
+  renderVals() {
+    const s = this.state;
+    const wrap = (c) => {
+      const sec = c.at + s.t, need = c.st === 'perm' || c.st === 'wait', k = need ? 'n' : c.st === 'fin' ? 'f' : 'w';
+      return { ...c, need, vt: 'chat-' + c.id, dot: 'dot ' + k, color: 'c' + k, row: 'row ' + k, pick: 'pick' + (c.id === s.focusId ? ' on' : ''),
+        perm: c.st === 'perm', wait: c.st === 'wait', fin: c.st === 'fin', work: c.st === 'work', running: c.st === 'work' && !!c.cmd, hasSub: c.st === 'work' && !!c.sub, subText: c.sub ? c.sub + ' +1' : '',
+        label: { perm: 'Asking permission', wait: 'Waiting for input', fin: 'Finished', work: 'Working' }[c.st],
+        clock: c.st === 'fin' ? Math.floor(sec / 60) + ' min ago' : Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'),
+        allow: () => this.set(c.id, { st: 'work' }), deny: () => this.set(c.id, { st: 'work', cmd: '' }),
+        end: () => this.move((x) => ({ open: null, focus: null, chats: x.chats.filter((y) => y.id !== c.id) })),
+        open: () => this.move({ open: c.id }), show: () => this.move({ focus: c.id }) };
+    };
+    const all = s.chats, old = (a, b) => (b.at - a.at);
+    const needs = all.filter((c) => c.st === 'perm' || c.st === 'wait').sort(old), fin = all.filter((c) => c.st === 'fin').sort(old), work = all.filter((c) => c.st === 'work').sort(old);
+    const foc = all.find((c) => c.id === s.focus) || needs[0] || fin[0] || work[0];
+    const w = (list) => list.map((c) => { const v = wrap(c); v.pick = 'pick' + (foc && c.id === foc.id ? ' on' : ''); return v; });
+    const cur = all.find((c) => c.id === s.open);
+    const repo = (name) => { const mine = all.filter((c) => c.repo === name); return { name, n: mine.length || '', dot: 'dot' + (mine.some((c) => c.st === 'perm' || c.st === 'wait') ? ' n' : mine.some((c) => c.st === 'work') ? ' w' : mine.length ? ' f' : '') }; };
+    return { headline: needs.length === 0 ? 'Nothing needs you' : needs.length === 1 ? '1 chat needs you' : needs.length + ' chats need you',
+      name: s.name, typeName: (e) => this.setState({ name: e.target.value }), pickRepo: (e) => this.setState({ repo: e.target.value }), start: () => this.add({ repo: s.repo, title: s.name.trim() || 'New chat' }),
+      repos: ['agent-control', 'bucket-list', 'chess-coach', 'cookbook', 'fishing-log', 'personal-site', 'sports-desk'].map(repo), work: ['intake-forms'].map(repo),
+      needs: w(needs), fin: w(fin), working: w(work), nN: needs.length, nF: fin.length, nW: work.length, hasN: !!needs.length, hasF: !!fin.length, hasW: !!work.length, noN: !needs.length, noF: !fin.length, noW: !work.length, any: !!foc,
+      f: foc ? wrap(foc) : wrap(CHATS[0]), cur: wrap(cur || CHATS[0]), inChat: !!cur, onBoard: !cur, back: () => this.move({ open: null }),
+      hasR: !!s.resume.length, nR: s.resume.length, resume: s.resume.map((r) => ({ ...r, go: () => this.add(r), drop: () => this.move((x) => ({ resume: x.resume.filter((y) => y.id !== r.id) })) })),
+      allR: () => this.move((x) => ({ resume: [], chats: [...x.chats, ...x.resume.map((r) => ({ ...r, st: 'work', at: -x.t, lines: L('> ') }))] })), noneR: () => this.move({ resume: [] }) };
+  }
+}
+</script>
+</body>
+</html>

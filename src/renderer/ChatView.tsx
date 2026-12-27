@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import type { Chat, ChatCommand } from '../shared/types'
 import { Terminal } from './Terminal'
 import { Chevron } from './GitPanel'
-import { elapsed, statusLabel, useNow, vtName } from './util'
+import { laneOf, statusLabel, waitingText } from '../shared/status'
+import { elapsed, useNow, vtName } from './util'
 
 interface Props {
   chat: Chat
@@ -77,9 +78,9 @@ export function ChatView({ chat, vt, backLabel, onBack, onEnd, onOpenUrl, onOpen
         <BackButton label={backLabel} onClick={onBack} />
         <span className="pactions">{actions}<button className="btn ghost" onClick={(e) => { if (e.detail < 2) onEnd() /* a double-click must not end the next chat too */ }}>{exited ? 'Dismiss' : 'End chat'}</button></span>
       </div>
-      <div className={`card headcard ${exited || chat.status === 'needs_you' ? 'needs' : ''}`} style={{ viewTransitionName: vt ?? vtName('card', chat.id) }}>
+      <div className={`card headcard ${laneOf(chat) === 'answer' ? 'needs' : ''}`} style={{ viewTransitionName: vt ?? vtName('card', chat.id) }}>
         <h1 id="chat-h1" tabIndex={-1}>{chat.title}</h1>
-        <span className="pills"><span className="pill">{chat.repo}</span><span className="pill">{statusLabel(chat)}</span></span>
+        <span className="pills"><span className="pill">{chat.repo}</span><span className="pill">{chat.status === 'working' && chat.waitingOn ? waitingText(chat.waitingOn) : statusLabel(chat)}</span></span>
       </div>
       {exited && <p className="banner" role="status">This chat exited (code {chat.exitCode ?? '?'}).</p>}
       <Commands chatId={chat.id} />

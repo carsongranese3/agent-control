@@ -53,7 +53,7 @@ test('a held Enter that opens a chat sends nothing to it; a later Enter does; a 
   const out = async () => (await api.scrollback(h, c.id)).data
   await expect.poll(out).toContain('stub claude ready')
   await api.write(h, c.id, ':perm\n')
-  await expect(card(h, 'held')).toContainText('Asking permission')
+  await expect(card(h, 'held')).toContainText('Needs permission')
   const before = await out()
   await open('held').focus()
   await p.keyboard.down('Enter')

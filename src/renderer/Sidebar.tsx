@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
-import { isNeeds, sameProject } from './util'
+import { laneOf, type Lane } from '../shared/status'
+import { LANE_COLOR, sameProject } from './util'
 
 const api = window.agentControl
 const STATE_NOTE = { missing: 'Folder not found', unreadable: "Can't read this folder" } as const
@@ -103,11 +104,10 @@ export function Sidebar({ tab, hidden, roots, projects, chats, selRoot, onSelRoo
               : mine.length === 0 ? <p className="muted small pad">No repos found</p>
               : mine.map((p) => {
                 const n = chats.filter((c) => sameProject(c, p.root, p.name))
-                const needs = n.some(isNeeds)
-                const color = needs ? 'var(--needs)' : n.length ? 'var(--working)' : '#3A3D46'
+                const lane = (['answer', 'finished', 'working', 'new'] as Lane[]).find((l) => n.some((c) => laneOf(c) === l))
                 return (
                   <button key={p.name} className="repo" aria-label={`Open ${p.name}`} onClick={() => onOpenProject(p.root, p.name)}>
-                    <span className={`dot ${n.length && !needs ? 'pulse' : ''}`} style={{ background: color }} />
+                    <span className={`dot ${lane === 'working' ? 'pulse' : ''}`} style={{ background: lane ? LANE_COLOR[lane] : '#3A3D46' }} />
                     <span className="grow">{p.name}</span>
                     <span className="mono muted small">{n.length || ''}</span>
                   </button>

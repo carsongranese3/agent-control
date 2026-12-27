@@ -56,7 +56,7 @@ test('a :perm hook flips status through the real hook.sh and socket', async () =
   expect(c).toMatchObject({ needsReason: 'permission', message: 'Claude needs your permission to use Bash' })
   const t = await h.app.evaluate(() => (globalThis as any).__agentControlTest)
   expect(t.notifications).toHaveLength(1)
-  expect(t.notifications[0].title).toBe('alpha needs you')
+  expect(t.notifications[0].title).toBe('alpha needs an answer')
   expect(t.trayTitle).toBe('1')
   const sb = await h.page.evaluate((i) => window.agentControl.ptyScrollback(i), id)
   expect(sb.data).toContain('stub claude ready')

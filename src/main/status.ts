@@ -2,12 +2,16 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import type { Chat, ChatCommand, ChatSubagent, NeedsReason } from '../shared/types'
+import { stripMd } from './docs'
 
 export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
   agentType?: string; report?: string; source?: string; call?: string; sessionId?: string
+  tasks?: Task[]; lastMessage?: string
   bash?: { id: string; command: string; description?: string; background: boolean; output?: string }
   agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean } }
-export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; message?: string } | null
+/** Background work Claude Code lists at Stop. */
+export interface Task { type: string; text?: string }
+export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; tool?: string; message?: string } | null
 
 /** Not a Claude Code hook: sent by resources/bin/open when a chat opens a web URL (api.md §3). */
 export const OPEN_URL = 'AgentControlOpenUrl'
@@ -37,8 +41,30 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (at) hook.agentType = at
   if (event === 'Interrupt' || event === 'SessionStart') hook.source = s(p.source)
   if (event === 'SubagentStop') { const r = s(p.last_assistant_message)?.slice(0, REPORT_MAX); if (r?.trim()) hook.report = r }
+  if (event === 'Stop' || event === 'StopFailure') { hook.tasks = tasksOf(p.background_tasks); hook.lastMessage = stripMd((s(p.last_assistant_message) ?? '').slice(0, 2000)).slice(0, 300) || undefined }
+  if (event === 'PermissionRequest' && p.tool_name === 'AskUserQuestion') hook.message = questionOf(p.tool_input)
   if (p.tool_name === 'Agent' || p.tool_name === 'Task') hook.agentTool = agentToolOf(p) // 'Task' = older Claude Code
   return { chatId, hook }
+}
+
+/** Stop's `background_tasks`: what Claude itself is waiting on. undefined = no list (older Claude Code): the process check decides alone.
+ *  Subagents have their own hooks; a teammate may sit idle, and a monitor watch a log, for the whole session. */
+const NOT_WAITED = new Set(['subagent', 'teammate', 'monitor'])
+const ENDED = new Set(['completed', 'failed', 'killed', 'stopped'])
+function tasksOf(v: unknown): Task[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  return v.slice(0, 100).flatMap((t) => {
+    if (!t || typeof t !== 'object' || typeof t.type !== 'string' || NOT_WAITED.has(t.type) || ENDED.has(t.status)) return []
+    const text = [t.description, t.command, t.name].find((x) => typeof x === 'string' && x.trim())
+    return [{ type: t.type.slice(0, 40), ...(text && { text: text.trim().slice(0, 200) }) }]
+  })
+}
+
+/** The first question of an AskUserQuestion call. */
+function questionOf(input: unknown): string | undefined {
+  const q = (input as { questions?: { question?: unknown }[] } | null)?.questions
+  const t = Array.isArray(q) ? q[0]?.question : undefined
+  return typeof t === 'string' ? t.slice(0, 500) : undefined
 }
 
 // ---- Open permission prompts (api.md §3 "Safe to type"). The lane can't say: another agent's hook turns it Working while a prompt is still up.
@@ -191,7 +217,7 @@ export function mapHook(h: Hook): Next {
     case 'UserPromptSubmit': case 'PreToolUse': case 'PostToolUse': case 'PostToolUseFailure':
       return { status: 'working' }
     case 'PermissionRequest':
-      return { status: 'needs_you', reason: 'permission', message: h.toolName ? `Claude needs your permission to use ${h.toolName}` : h.message }
+      return { status: 'needs_you', reason: 'permission', tool: h.toolName, message: h.toolName && h.toolName !== 'AskUserQuestion' ? `Claude needs your permission to use ${h.toolName}` : h.message }
     case 'Notification':
       if (h.notificationType === 'permission_prompt') return { status: 'needs_you', reason: 'permission', message: h.message }
       if (h.notificationType && INPUT_TYPES.has(h.notificationType)) return { status: 'needs_you', reason: 'input', message: h.message }
@@ -210,15 +236,19 @@ export function applyStatus(chat: Chat, next: Next, now: number): { changed: boo
   if (!next || chat.status === 'exited') return { changed: false, entered: false }
   // AC19: within needs_you, an input signal never replaces finished/permission
   if (chat.status === 'needs_you' && next.status === 'needs_you' && next.reason === 'input' && chat.needsReason && chat.needsReason !== 'input') return { changed: false, entered: false }
+  // the permission_prompt notification that follows a PermissionRequest names no tool: it says nothing new
+  if (chat.needsTool && next.status === 'needs_you' && next.reason === 'permission' && !next.tool) return { changed: false, entered: false }
   const reason = next.status === 'needs_you' ? next.reason : undefined
+  const tool = next.status === 'needs_you' ? next.tool?.slice(0, 200) : undefined
   const message = next.status === 'needs_you' ? next.message?.slice(0, 500) : undefined
   const same = chat.status === next.status && chat.needsReason === reason
   const entered = !same && next.status === 'needs_you' && !inNeedsLane(chat.status)
-  const changed = !same || chat.message !== message
+  const changed = !same || chat.message !== message || chat.needsTool !== tool
   if (!changed) return { changed, entered }
   if (chat.status !== next.status) chat.statusSince = now // clock resets only on a lane change, not a reason change
   chat.status = next.status
   if (reason) chat.needsReason = reason; else delete chat.needsReason
+  if (tool) chat.needsTool = tool; else delete chat.needsTool
   if (message) chat.message = message; else delete chat.message
   return { changed, entered }
 }
@@ -262,11 +292,9 @@ export function readTranscriptTitle(path: string, projectsDir: string): string |
 export const SETTLE_MS = 5_000
 export const RECHECK_MS = 3_000
 export const INTERRUPT_QUIET_MS = 15_000 // a chat that finishes this soon after the user interrupted it sends no notification
-export const CAP_MS = 60 * 60_000 // shortcut: after 60 min of waiting the chat goes Finished anyway, tune if long builds hit it
 
 /** After a Stop: finish now, or keep waiting. `waiting` = an earlier check found work in flight. */
-export function settleStep(s: { busy: boolean; waiting: boolean; waitedMs: number; quietMs: number }): 'finish' | 'wait' {
-  if (s.waiting && s.waitedMs >= CAP_MS) return 'finish'
+export function settleStep(s: { busy: boolean; waiting: boolean; quietMs: number }): 'finish' | 'wait' {
   if (s.busy) return 'wait'
   return !s.waiting || s.quietMs >= SETTLE_MS ? 'finish' : 'wait'
 }

@@ -12,17 +12,18 @@ const order = (chats: Chat[]) => {
   return out
 }
 
-it('same project only; needs you, finished, working; oldest first', () => {
+it('same project only; needs an answer, finished, working, not started; oldest first', () => {
   expect(order([
     ended,
     chat('far-finished', 'b', 'needs_you', 1, { needsReason: 'finished' }),
     chat('far-perm', 'b', 'needs_you', 9, { needsReason: 'permission' }),
     chat('far-exited', 'b', 'exited', 8),
+    chat('new', 'a', 'needs_you', 0, { needsReason: 'new' }),
     chat('working', 'a', 'working', 1),
     chat('finished', 'a', 'needs_you', 1, { needsReason: 'finished' }),
     chat('input', 'a', 'needs_you', 5, { needsReason: 'input' }),
     chat('exited', 'a', 'exited', 4)
-  ])).toEqual(['exited', 'input', 'finished', 'working'])
+  ])).toEqual(['exited', 'input', 'finished', 'working', 'new'])
 })
 
 it('never a chat of another project, including the same repo name in another root', () => {

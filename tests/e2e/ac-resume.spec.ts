@@ -50,7 +50,7 @@ test('quit keeps open chats, nothing starts on relaunch, Resume and Dismiss work
     expect(titles(h)).toEqual(['one', 'two'])
     const started = stubLog(h).length
     h = await relaunch(h)
-    const sec = h.page.getByRole('region', { name: /Open when the app last closed/ })
+    const sec = h.page.getByRole('region', { name: /Pick back up/ })
     await expect(sec.getByRole('listitem')).toHaveCount(2)
     await expect(sec.getByRole('button', { name: 'Resume all' })).toBeVisible()
     await expect(sec.getByRole('button', { name: 'Dismiss all' })).toBeVisible()
@@ -107,7 +107,7 @@ test('a SIGKILLed app loses nothing; a gone repo keeps its row with an error; a 
     writeFileSync(join(h.reposRoot, 'Beta', '.gone'), '')
 
     h = await relaunch(h)
-    const sec = h.page.getByRole('region', { name: /Open when the app last closed/ })
+    const sec = h.page.getByRole('region', { name: /Pick back up/ })
     await expect(sec.getByRole('listitem')).toHaveCount(2)
     await sec.getByRole('button', { name: 'Resume moved' }).click()
     await expect(sec.getByRole('alert')).toHaveText('That repo is gone')

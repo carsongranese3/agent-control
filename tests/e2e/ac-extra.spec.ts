@@ -44,7 +44,7 @@ test('SEC hook.sh finds the chat id and socket through the pty env (end-to-end w
   h = await launchWith({})
   const c = await api.start(h, 'alpha', 'env check')
   await api.write(h, c.id, ':perm\n')
-  await expect(card(h, 'env check')).toContainText('Asking permission') // hook.sh used AGENT_CONTROL_CHAT_ID + _SOCKET from the pty env
+  await expect(card(h, 'env check')).toContainText('Needs permission') // hook.sh used AGENT_CONTROL_CHAT_ID + _SOCKET from the pty env
 })
 
 test('EDGE a long user-data path falls back to a short tmp socket and status still works', async () => {
@@ -52,7 +52,7 @@ test('EDGE a long user-data path falls back to a short tmp socket and status sti
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   const c = await api.start(h, 'alpha', 'long path')
   await api.write(h, c.id, ':stop\n')
-  await expect(card(h, 'long path')).toContainText('Finished')
+  await expect(h.page.locator('section.lane', { hasText: 'Finished' })).toContainText('long path')
   expect(mode(h.userData)).toBe(0o700)
 })
 
@@ -61,7 +61,7 @@ test('EDGE a stale socket file from a crashed run is replaced at launch', async 
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   const c = await api.start(h, 'alpha', 'after stale')
   await api.write(h, c.id, ':stop\n')
-  await expect(card(h, 'after stale')).toContainText('Finished')
+  await expect(h.page.locator('section.lane', { hasText: 'Finished' })).toContainText('after stale')
 })
 
 test('EDGE IPC with unknown ids / bad payloads is a silent no-op and never rejects', async () => {

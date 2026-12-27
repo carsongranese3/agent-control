@@ -9,23 +9,23 @@ const term = () => h.page.getByRole('group', { name: 'Embedded claude terminal' 
 const open = (title: string) => card(h, title).getByRole('button', { name: new RegExp(title) }).first()
 const back = () => h.page.getByRole('button', { name: /All chats/ })
 
-test('AC12 sidebar counts and the subline', async () => {
+test('AC12 sidebar counts and the group count', async () => {
   h = await launchWith({})
   await api.start(h, 'alpha', 'a1'); await api.start(h, 'alpha', 'a2'); await api.start(h, 'Beta', 'b1')
   await expect(h.page.getByRole('button', { name: 'Open alpha', exact: true })).toContainText('2')
   await expect(h.page.getByRole('button', { name: 'Open Beta', exact: true })).toContainText('1')
   await expect(h.page.getByRole('button', { name: 'Open gamma', exact: true })).toHaveText('gamma')
-  await expect(h.page.getByText('3 chats open')).toBeVisible()
+  await expect(h.page.getByRole('heading', { level: 2, name: /^Not started/ })).toContainText('3')
 })
 
-test('AC12b subline wording and lane empty notes', async () => {
+test('AC12b an empty board; only groups with chats show', async () => {
   h = await launchWith({})
   await expect(h.page.getByText('No chats open')).toBeVisible()
-  await expect(h.page.getByText('Nothing waiting on you.')).toBeVisible()
-  await expect(h.page.getByText('No chats working.')).toBeVisible()
-  await expect(h1()).toHaveText('Nothing needs you')
+  await expect(h.page.locator('section.lane')).toHaveCount(0)
+  await expect(h1()).toHaveText('Nothing needs an answer')
   await api.startWorking(h, 'alpha', 'one')
-  await expect(h.page.getByText('1 chat open')).toBeVisible()
+  await expect(h.page.getByText('No chats open')).toHaveCount(0)
+  await expect(h.page.locator('section.lane')).toHaveCount(1)
   await expect(h.page.getByRole('heading', { level: 2, name: /Working/ })).toContainText('1')
 })
 
@@ -122,7 +122,7 @@ test('AC17c rail tabs: Chats shows the lanes, Projects shows the project boxes; 
   h = await launchWith({})
   const rail = (n: string) => h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: n })
   await expect(rail('Chats')).toHaveAttribute('aria-current', 'page')
-  await expect(h.page.getByRole('heading', { level: 2, name: /^Needs you/ })).toBeVisible()
+  await expect(h.page.getByText('No chats open')).toBeVisible()
   await expect(h.page.locator('.proj')).toHaveCount(0)
   await tab(h, 'Projects')
   await expect(rail('Projects')).toHaveAttribute('aria-current', 'page')
@@ -130,7 +130,7 @@ test('AC17c rail tabs: Chats shows the lanes, Projects shows the project boxes; 
   await expect(h.page.locator('#board-h1')).toHaveText('Projects')
   await expect(h.page.locator('#board-h1')).toBeFocused()
   await expect(h.page.locator('.proj')).toHaveCount(3)
-  await expect(h.page.getByRole('heading', { level: 2, name: /^Needs you/ })).toHaveCount(0)
+  await expect(h.page.getByText('No chats open')).toHaveCount(0)
   await expect(h.page.getByRole('textbox', { name: 'Chat name' })).toHaveCount(0)
   await cardNewChat(h, 'alpha')
   await expect(h.page.locator('#chat-h1')).toHaveText('New chat')
@@ -163,14 +163,16 @@ test('AC17 GitHub is a real tab (not a placeholder); entries with no folder offe
   await expect(b).toHaveAttribute('aria-current', 'page')
 })
 
-test('Finished lane sits between Needs you and Working; a finished chat lands there and the h1 does not count it', async () => {
+test('groups run Needs an answer, Finished, Working, Not started; the h1 counts only the first', async () => {
   h = await launchWith({})
-  await expect(h.page.getByText('Nothing finished yet.')).toBeVisible()
   const c = await api.startWorking(h, 'alpha', 'done one')
   await api.write(h, c.id, ':stop\n')
   const lane = (n: string) => h.page.locator('section.lane').filter({ has: h.page.getByRole('heading', { level: 2, name: n }) })
-  await expect(lane('Finished').locator('article').filter({ hasText: 'done one' })).toContainText('Finished')
+  await expect(lane('Finished').locator('article').filter({ hasText: 'done one' })).toBeVisible()
   await expect(lane('Finished').getByRole('button', { name: 'End' })).toBeVisible()
-  await expect(h1()).toHaveText('Nothing needs you')
-  expect(await h.page.locator('section.lane h2').allTextContents()).toEqual(['Needs you0', 'Finished1', 'Working0'])
+  await expect(h1()).toHaveText('Nothing needs an answer')
+  await api.start(h, 'alpha', 'fresh'); await api.startWorking(h, 'alpha', 'busy')
+  const q = await api.startWorking(h, 'Beta', 'asks'); await api.write(h, q.id, ':perm\n')
+  await expect(h1()).toHaveText('1 chat needs an answer')
+  expect(await h.page.locator('section.lane h2').allTextContents()).toEqual(['Needs an answer1', 'Finished1', 'Working1', 'Not started1'])
 })

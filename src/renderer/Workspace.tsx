@@ -8,7 +8,8 @@ import { FileTree } from './FileTree'
 import { Chevron, GitPanel, useGit } from './GitPanel'
 import { GhMarkdown, Preview } from './Preview'
 import { guard } from './Unsaved'
-import { chatFocusId, clock, go, guardKeys, isNeeds, runCommand, sameProject, statusLabel, useNow, vtName } from './util'
+import { chatFocusId, clock, go, guardKeys, isNeeds, LANE_COLOR, runCommand, sameProject, useNow, vtName } from './util'
+import { laneOf, statusLabel } from '../shared/status'
 
 const api = window.agentControl
 type CentreTab = 'project' | 'chats' | 'terminal' | 'browser'
@@ -68,7 +69,7 @@ function Sessions({ root, repo, chat, chats, pages, blockedReason, subs, report,
             return (
               <button key={c.id} className="srow" aria-label={`Open ${c.title}`} aria-current={chat?.id === c.id ? 'true' : undefined}
                 onClick={() => guard(() => { onNew(); onOpenChat(c.id) })}>
-                <span className="dot" style={{ background: isNeeds(c) ? 'var(--needs)' : 'var(--working)' }} />
+                <span className="dot" style={{ background: LANE_COLOR[laneOf(c)] }} />
                 <span className="grow stitle">{c.title}</span>
                 <span className="muted small">{pages[c.id] ? 'Page waiting' : statusLabel(c)}</span>
                 {t && <span className="mono muted small">{t}</span>}
@@ -219,7 +220,7 @@ export function Workspace(p: Props) {
           {TABS.filter(([id]) => id !== 'chats' || chat || mine.length > 0).map(([id, label]) => (
             <button key={id} role="tab" aria-selected={tab === id} className="ctab"
               onClick={() => guard(() => { setPreview(null); setReport(null); if (id === 'chats' && !chat) p.onOpenChat(mine[mine.length - 1].id); else setTab(id); if (id === 'chats' && chat) requestAnimationFrame(() => { document.getElementById(chatFocusId(chat))?.focus(); guardKeys('Enter') }) })}>
-              {label}{id === 'chats' && chat && !viewed && isNeeds(chat) && <><span className="dot" style={{ background: 'var(--needs)' }} /><span className="sr">needs you</span></>}</button>
+              {label}{id === 'chats' && chat && !viewed && isNeeds(chat) && <><span className="dot" style={{ background: LANE_COLOR[laneOf(chat)] }} /><span className="sr">{laneOf(chat) === 'finished' ? 'finished' : 'needs an answer'}</span></>}</button>
           ))}
         </div>
         {report && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}

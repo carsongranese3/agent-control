@@ -81,7 +81,7 @@ test('AC4 empty repos root: "No repos found" and the quick-start controls are di
   await expect(h.page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
   await expect(h.page.getByRole('textbox', { name: 'Chat name' })).toBeDisabled()
   await expect(h.page.getByRole('button', { name: /Start chat/ })).toBeDisabled()
-  await expect(h.page.getByRole('heading', { level: 1 })).toHaveText('Nothing needs you')
+  await expect(h.page.getByRole('heading', { level: 1 })).toHaveText('Nothing needs an answer')
 })
 
 test('AC4b missing repos root behaves like an empty one', async () => {

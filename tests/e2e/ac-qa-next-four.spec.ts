@@ -173,7 +173,7 @@ test('after Allow by keyboard: focus goes to the heading and the card says Worki
   await expect(allow).toHaveCount(0)
   await sleep(500)
   await expect(h.page.locator('#board-h1')).toBeFocused()
-  await expect(card(h, 'aye')).toContainText('Working')
+  await expect(h.page.locator('section.lane', { hasText: 'Working' })).toContainText('aye')
 })
 
 test('a click right after the resume list shrinks (no Board re-render) does not press the Allow that moved under it', async () => {

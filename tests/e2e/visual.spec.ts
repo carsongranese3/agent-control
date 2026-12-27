@@ -23,7 +23,7 @@ test('screenshots: board with both lanes and the open-chat view', async () => {
   await api.start(h, 'gamma')
   await api.write(h, a.id, ':perm\n')
   await api.write(h, b.id, ':work\n')
-  await expect(card(h, 'Refactor the auth middleware')).toContainText('Asking permission')
+  await expect(card(h, 'Refactor the auth middleware')).toContainText('Needs permission')
   await sleep(1500)
   await h.page.screenshot({ path: `${dir}/board.png` })
   await card(h, 'Refactor the auth middleware').getByRole('button').first().click()

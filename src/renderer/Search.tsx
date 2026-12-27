@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Chat, EntryItem, Project, Root } from '../shared/types'
 import { rank, type SearchItem } from './searchRank'
-import { guardKeys, isFinished, isNeeds, statusLabel } from './util'
+import { laneOf, statusLabel } from '../shared/status'
+import { guardKeys, LANE_COLOR } from './util'
 
 const api = window.agentControl
 const LISTS = [['skills', 'Skills'], ['agents', 'Agents'], ['plugins', 'Plugins']] as const
@@ -103,7 +104,7 @@ function Box({ chats, projects, roots, pages, onChat, onProject, onItem, onSetti
             {g.items.map((r) => (
               <div key={r.id} id={domId(r)} role="option" aria-selected={r === active} className="sopt"
                 onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setPicked(r.id)} onClick={() => pick(r)}>
-                {r.chat && <span className="dot" style={{ background: isFinished(r.chat) ? 'var(--done)' : isNeeds(r.chat) ? 'var(--needs)' : 'var(--working)' }} />}
+                {r.chat && <span className="dot" style={{ background: LANE_COLOR[laneOf(r.chat)] }} />}
                 <span className="grow">{r.title}</span>
                 {r.note && <span className="snote mono">{r.note}</span>}
                 {r.chat && <span className="snote">{statusLabel(r.chat)}</span>}

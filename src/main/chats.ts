@@ -1,6 +1,6 @@
 import * as pty from 'node-pty'
 import type { Chat, ChatCommand, ChatSubagent } from '../shared/types'
-import { applyPrompts, applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState } from './status'
+import { applyPrompts, applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState, type Task } from './status'
 import { backgroundShells } from './procs'
 import { answersPrompt, type Held } from './asks'
 
@@ -9,7 +9,8 @@ const MAX_SCROLLBACK = 2_000_000
 const MAX_HELD = 20 // permission asks on one card; past it the terminal asks
 
 interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; lastOutput: number; exited: boolean
-  cmds: ChatCommand[]; subs: SubState; prompts: string[]; held: Held[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number
+  cmds: ChatCommand[]; subs: SubState; prompts: string[]; held: Held[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number; tasks?: Task[]
+  turnOver?: boolean // the main turn ended (Stop); only background work may still send hooks
   interrupted?: { at: number; byUser: boolean } } // the turn ended by an Interrupt, not a Stop
 
 /** Background shell pids under a chat's claude pid, minus the baseline. Injectable for tests. */
@@ -68,6 +69,7 @@ export class ChatManager {
       e.chat.statusSince = Date.now()
       delete e.chat.needsReason
       delete e.chat.message
+      delete e.chat.needsTool
       delete e.chat.noTyping
       this.h.onChange()
       this.h.onNeedsYou({ ...e.chat })
@@ -86,26 +88,38 @@ export class ChatManager {
     else if (ev === 'UserPromptSubmit' || ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') this.dropAsks(e)
     this.syncAsks(e)
     if (ev === 'SessionStart') { this.typing(e); return true } // only says claude is up (also after /clear and a compact)
+    if (hook.notificationType === 'idle_prompt' && e.waitStart !== undefined) return true // sent 60s after every Stop, background commands or not
     e.lastHook = Date.now()
     if (applySubagent(e.subs, hook, Date.now())) this.subsChanged(e)
     this.tools(e, hook)
     if (ev === 'Interrupt') this.stopForeground(e)
     if (ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') {
       this.cancel(e)
+      e.turnOver = true
+      e.tasks = hook.tasks
+      if (hook.lastMessage) { e.chat.lastMessage = hook.lastMessage; this.h.onChange() }
       if (ev === 'Interrupt') e.interrupted = { at: e.lastHook, byUser: hook.source === 'user' }
       this.typing(e)
       void this.settle(e)
       return true
     }
-    if (ev !== 'SubagentStart' && ev !== 'SubagentStop') this.cancel(e) // a resumed turn cancels a pending finish
+    // a background subagent ended with its permission request denied (no Post event says so): nothing is asked any more
+    const denied = ev === 'SubagentStop' && e.turnOver && e.chat.needsReason === 'permission' && !e.prompts.length
+    const next = denied ? { status: 'working' as const } : mapHook(hook)
+    if (next?.status === 'working' && !hook.agentId) e.turnOver = false // not on a notification: it names no agent
+    // a background subagent at work after the turn: not a resumed turn, so the wait goes on (or starts again, after its permission request)
+    const background = e.turnOver && next?.status === 'working'
+    if (background && e.chat.needsReason === 'finished' && !e.subs.list.some((a) => a.state === 'running')) return true // a hook that came late
+    if (next && !background) this.cancel(e) // a resumed turn cancels a pending finish; a hook that says nothing (SubagentStop, other notifications) must not
+    if (ev === 'UserPromptSubmit' && e.chat.lastMessage) { delete e.chat.lastMessage; this.h.onChange() }
     if (ev === 'UserPromptSubmit' && !e.baseline) { // shells already there (MCP servers) never count as background work
       const b = (e.baseline = new Set())
       void this.probe(e.proc.pid, b).then((p) => p.forEach((x) => b.add(x)))
     }
-    const next = mapHook(hook)
     const open = next?.status === 'working' ? e.chat.asks?.[0] : undefined // another call going on doesn't answer this one
-    this.apply(e, open ? { status: 'needs_you', reason: 'permission', message: `Claude needs your permission to use ${open.tool}` } : next)
+    this.apply(e, open ? { status: 'needs_you', reason: 'permission', tool: open.tool, message: `Claude needs your permission to use ${open.tool}` } : next)
     this.typing(e)
+    if (background && !open && e.waitStart === undefined) { e.waitStart = Date.now(); void this.settle(e) }
     return true
   }
 
@@ -213,16 +227,31 @@ export class ChatManager {
     e.timer = undefined
     e.waitStart = undefined
     e.interrupted = undefined
+    this.waitingOn(e, undefined)
   }
 
-  /** After a Stop: Finished once nothing is in flight (and, if we had to wait, nothing has happened for the settle delay). */
+  private waitingOn(e: Entry, w: Chat['waitingOn']) {
+    const o = e.chat.waitingOn
+    if (o?.count === w?.count && o?.text === w?.text) return
+    if (w) e.chat.waitingOn = w; else delete e.chat.waitingOn
+    if (!e.exited) this.h.onChange()
+  }
+
+  /** After a Stop: Claude's own list says what is still in flight; the process check drops listed shells that are gone (killed: no new Stop) or are dev servers.
+   *  No time limit: a build may take hours. shortcut: other listed work (a workflow) has no process to check, so one killed by hand holds Working until the next prompt.
+   *  Finished once nothing is in flight (and, if we had to wait, nothing has happened for the settle delay). */
   private async settle(e: Entry) {
-    const seq = e.seq
-    const busy = e.subs.list.some((a) => a.state === 'running') || (await this.probe(e.proc.pid, e.baseline ?? new Set())).length > 0
+    clearTimeout(e.timer)
+    const seq = ++e.seq // one check at a time: a newer one ends any still waiting for its process list
+    const listed = e.tasks?.filter((t) => t.type === 'shell').length ?? Infinity // no list (older claude, an interrupt): whatever shells there are
+    const shells = listed ? Math.min(listed, (await this.probe(e.proc.pid, e.baseline ?? new Set())).length) : 0
+    const count = shells + (e.tasks?.filter((t) => t.type !== 'shell').length ?? 0)
+    const busy = count > 0 || e.subs.list.some((a) => a.state === 'running')
     if (seq !== e.seq || e.exited || this.entries.get(e.chat.id) !== e) return
     const now = Date.now()
-    if (busy) e.waitStart ??= now
-    const step = settleStep({ busy, waiting: e.waitStart !== undefined, waitedMs: now - (e.waitStart ?? now), quietMs: now - e.lastHook })
+    if (busy) { e.waitStart ??= now; e.lastHook = now } // the settle delay runs from the end of the work: Claude needs a moment to wake up
+    const step = settleStep({ busy, waiting: e.waitStart !== undefined, quietMs: now - e.lastHook })
+    this.waitingOn(e, count > 0 && e.tasks ? { count, ...(e.tasks.length === 1 && e.tasks[0].text && { text: e.tasks[0].text }), since: e.waitStart ?? now } : undefined)
     const i = e.interrupted
     if (step === 'finish') { this.cancel(e); this.apply(e, { status: 'needs_you', reason: 'finished' }, i?.byUser && now - i.at < INTERRUPT_QUIET_MS); return this.typing(e) }
     if (i && e.chat.needsReason === 'permission') { this.apply(e, { status: 'working' }); this.typing(e) } // Esc at the prompt: it's gone, background work isn't

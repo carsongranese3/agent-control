@@ -3,7 +3,8 @@ import type { AppState, Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
 import { Asks } from './Ask'
 import { Resumable } from './Resumable'
-import { clock, elapsed, isFinished, isNeeds, sameProject, statusLabel, useNow, vtName } from './util'
+import { laneOf, statusLabel, waitingText, type Lane } from '../shared/status'
+import { ago, clock, elapsed, isNeeds, LANE_COLOR, sameProject, useNow, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
 
@@ -24,46 +25,45 @@ interface Props {
   onOpenProject(root: string, repo: string, vt?: string): void
 }
 
-function Card({ chat, now, page, onOpen, onEnd, onDismiss }: { chat: Chat; now: number; page?: string } & Pick<Props, 'onEnd' | 'onDismiss'> & { onOpen(): void }) {
-  const needs = isNeeds(chat)
-  const fin = isFinished(chat)
+type RowProps = Pick<Props, 'onEnd' | 'onDismiss'> & { chat: Chat; now: number; page?: string; onOpen(): void }
+
+function Row({ chat, now, page, onOpen, onEnd, onDismiss }: RowProps) {
+  const lane = laneOf(chat)
+  const exited = chat.status === 'exited'
   const c = clock(chat, now)
+  const asking = !!chat.asks?.length // the request's own Allow / Deny take the buttons' place
+  const w = chat.status === 'working' ? chat.waitingOn : undefined
   return (
-    <article className={`card ${needs && !fin ? 'needs' : ''}`} style={{ viewTransitionName: vtName('card', chat.id) }}>
-      <button className="open" onClick={onOpen}>
-        <span className="row">
-          <span className="status" style={{ color: fin ? 'var(--done)' : needs ? 'var(--needs)' : 'var(--working)' }}>{statusLabel(chat)}</span>
-          {c && <span className="mono" style={{ color: chat.status === 'needs_you' ? 'var(--needs)' : 'var(--muted)' }}>{c}</span>}
-        </span>
+    <article className={`card crow ${lane === 'answer' ? 'needs' : ''}`} style={{ viewTransitionName: vtName('card', chat.id) }}>
+      <button className="open who" aria-label={asking ? `Open ${chat.title}` : undefined} onClick={onOpen}>
         <span className="title">{chat.title}</span>
         <span className="mono repo">{chat.repo}</span>
-        {chat.running && <span className="mono small running" title={chat.running.text} aria-label={`Running ${chat.running.text}`}>⏵ {chat.running.text} · {elapsed(chat.running.since, now)}</span>}
-        {chat.subagents && <span className="mono small subs" title={`${chat.subagents.running} running, latest ${chat.subagents.type}`} aria-label={`${chat.subagents.running} subagent${chat.subagents.running > 1 ? 's' : ''} running`}>⎇ {chat.subagents.type} · {elapsed(chat.subagents.since, now)}{chat.subagents.running > 1 && ` +${chat.subagents.running - 1}`}</span>}
         {page && <span className="mono small" style={{ color: 'var(--needs)' }} title={page}>Page waiting</span>}
       </button>
-      {chat.status === 'needs_you' && chat.message && <code className="msg">{chat.message}</code>}
-      <Asks chat={chat} />
-      <div className="actions">
-        {chat.status === 'needs_you' && <button className="btn ghost" onClick={onEnd.bind(null, chat.id)}>End</button>}
-        {chat.status === 'exited' && <button className="btn ghost" onClick={onDismiss.bind(null, chat.id)}>Dismiss</button>}
-        <button className={`btn ghost ${needs ? 'solid' : ''}`} aria-label={`Open ${chat.title}`} onClick={onOpen}>Open</button>
-      </div>
+      {asking ? <Asks chat={chat} /> : (
+        <>
+          <div className="what">
+            {(lane === 'answer' || chat.status === 'unknown') && <span className="status" style={{ color: exited ? 'var(--git-del)' : lane === 'answer' ? 'var(--needs)' : 'var(--muted)' }}>{statusLabel(chat)}</span>}
+            {exited && <span className="muted">Exit code {chat.exitCode ?? '?'}</span>}
+            {lane === 'answer' && chat.message && <span className="said">{chat.message}</span>}
+            {lane === 'finished' && chat.lastMessage && <span className="said muted">{chat.lastMessage}</span>}
+            {w && <span className="mono small running" title={waitingText(w)}>{waitingText(w)} · {elapsed(w.since, now)}</span>}
+            {chat.running && <span className="mono small running" title={chat.running.text} aria-label={`Running ${chat.running.text}`}>⏵ {chat.running.text} · {elapsed(chat.running.since, now)}</span>}
+            {chat.subagents && <span className="mono small subs" title={`${chat.subagents.running} running, latest ${chat.subagents.type}`} aria-label={`${chat.subagents.running} subagent${chat.subagents.running > 1 ? 's' : ''} running`}>⎇ {chat.subagents.type} · {elapsed(chat.subagents.since, now)}{chat.subagents.running > 1 && ` +${chat.subagents.running - 1}`}</span>}
+          </div>
+          <div className="actions">
+            {chat.status === 'needs_you' && <button className="btn ghost" onClick={onEnd.bind(null, chat.id)}>End</button>}
+            {exited && <button className="btn ghost" onClick={onDismiss.bind(null, chat.id)}>Dismiss</button>}
+            <button className={`btn ghost ${lane === 'answer' ? 'solid' : ''}`} aria-label={`Open ${chat.title}`} onClick={onOpen}>Open</button>
+          </div>
+        </>
+      )}
+      <span className="time">{c ? <span className="mono" style={{ color: 'var(--working)' }}>{c}</span> : isNeeds(chat) && <span className="muted">{ago(chat.statusSince, now)}</span>}</span>
     </article>
   )
 }
 
-function Lane({ label, color, empty, chats, now, ...h }: { label: string; color: string; empty: string; chats: Chat[]; now: number } & Pick<Props, 'onOpen' | 'onEnd' | 'onDismiss' | 'pages'>) {
-  return (
-    <section className="lane">
-      <h2><span className="dot" style={{ background: color }} />{label}<span className="mono count">{chats.length}</span></h2>
-      {chats.length === 0 ? <p className="muted note">{empty}</p> : (
-        <div className="grid chats">
-          {chats.map((c) => <Card key={c.id} chat={c} now={now} page={h.pages[c.id]} onOpen={() => h.onOpen(c.id)} onEnd={h.onEnd} onDismiss={h.onDismiss} />)}
-        </div>
-      )}
-    </section>
-  )
-}
+const LANES: [Lane, string][] = [['answer', 'Needs an answer'], ['finished', 'Finished'], ['working', 'Working'], ['new', 'Not started']]
 
 export function Board({ tab, projects, roots, selRoot, loadError, appState, chats, lastProj, pages, onOpen, onEnd, onDismiss, onNewChat, onOpenProject }: Props) {
   const now = useNow()
@@ -74,10 +74,8 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
   const [pick, setPick] = useState<string | null>(null)
   const selected = [pick, lastProj && key(lastProj)].find((k) => k && list.some((p) => key(p) === k)) ?? (list[0] ? key(list[0]) : '')
 
-  const byAge = (a: Chat, b: Chat) => a.statusSince - b.statusSince
-  const needs = chats.filter((c) => isNeeds(c) && !isFinished(c)).sort(byAge)
-  const finished = chats.filter(isFinished).sort(byAge)
-  const working = chats.filter((c) => !isNeeds(c)).sort((a, b) => a.statusSince - b.statusSince)
+  const lanes = LANES.map(([lane, label]) => ({ lane, label, list: chats.filter((c) => laneOf(c) === lane).sort((x, y) => x.statusSince - y.statusSince) }))
+  const needs = lanes[0].list.length
   const noClaude = appState ? !appState.claudeFound : false
   const blocked = noClaude || list.length === 0
   const rootInfo = roots.find((r) => r.id === selRoot)
@@ -128,38 +126,42 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
   return (
     <>
       <header className="boardhead">
-        <div>
-          <h1 id="board-h1" tabIndex={-1}>{needs.length === 0 ? 'Nothing needs you' : needs.length === 1 ? '1 chat needs you' : `${needs.length} chats need you`}</h1>
-          <p className="sub">{chats.length === 0 ? 'No chats open' : chats.length === 1 ? '1 chat open' : `${chats.length} chats open`}</p>
+        <div className="chathead">
+          <h1 id="board-h1" tabIndex={-1}>{needs === 0 ? 'Nothing needs an answer' : needs === 1 ? '1 chat needs an answer' : `${needs} chats need an answer`}</h1>
+          <form onSubmit={submit} className="quick">
+            <label className="sr" htmlFor="quick-project">Project</label>
+            <select id="quick-project" className="field" value={selected} disabled={blocked} title={noClaude ? NO_CLAUDE : undefined} onChange={(e) => setPick(e.target.value)}>
+              {roots.map((r) => {
+                const mine = list.filter((p) => p.root === r.id)
+                return mine.length ? <optgroup key={r.id} label={r.display}>{mine.map((p) => <option key={key(p)} value={key(p)}>{p.name}</option>)}</optgroup> : null
+              })}
+            </select>
+            <input
+              className="field prompt" aria-label="Chat name" autoComplete="off" maxLength={80} placeholder="Name this chat (optional)"
+              value={text} disabled={blocked} onChange={(e) => setText(e.target.value)}
+            />
+            <button className="btn ghost solid" type="submit" disabled={blocked || busy} title={noClaude ? NO_CLAUDE : undefined}>
+              {busy ? 'Starting…' : 'Start chat'}
+            </button>
+          </form>
         </div>
         {noClaude && <p className="banner warn" role="alert">{NO_CLAUDE.replaceAll('`', '')}</p>}
         {appState && !appState.status.on && appState.status.reason !== 'Starting' && (
-          <p className="banner warn" role="status">Chat status is off{appState.status.reason ? `: ${appState.status.reason}` : ''}. Chats still work, but won't show Needs you or send notifications.</p>
+          <p className="banner warn" role="status">Chat status is off{appState.status.reason ? `: ${appState.status.reason}` : ''}. Chats still work, but won't show who needs an answer or send notifications.</p>
         )}
         {loadError && <p className="banner warn" role="alert">Couldn't read your projects. Focus this window to try again.</p>}
-        <form onSubmit={submit} className="quick">
-          <label className="sr" htmlFor="quick-project">Project</label>
-          <select id="quick-project" className="field" value={selected} disabled={blocked} title={noClaude ? NO_CLAUDE : undefined} onChange={(e) => setPick(e.target.value)}>
-            {roots.map((r) => {
-              const mine = list.filter((p) => p.root === r.id)
-              return mine.length ? <optgroup key={r.id} label={r.display}>{mine.map((p) => <option key={key(p)} value={key(p)}>{p.name}</option>)}</optgroup> : null
-            })}
-          </select>
-          <input
-            className="field prompt" aria-label="Chat name" autoComplete="off" maxLength={80} placeholder="Name this chat (optional)"
-            value={text} disabled={blocked} onChange={(e) => setText(e.target.value)}
-          />
-          <button className="btn ghost solid big" type="submit" disabled={blocked || busy} title={noClaude ? NO_CLAUDE : undefined}>
-            {busy ? 'Starting…' : <>Start chat <span className="kbd">⏎</span></>}
-          </button>
-        </form>
       </header>
 
+      {chats.length === 0 && <p className="muted note">No chats open.</p>}
+      {lanes.filter((l) => l.list.length > 0).map(({ lane, label, list }) => (
+        <section className="lane" key={lane}>
+          <h2><span className="dot" style={{ background: LANE_COLOR[lane] }} />{label}<span className="mono count">{list.length}</span></h2>
+          <div className={`rows ${lane === 'answer' ? 'needs' : ''}`}>
+            {list.map((c) => <Row key={c.id} chat={c} now={now} page={pages[c.id]} onOpen={() => onOpen(c.id)} onEnd={onEnd} onDismiss={onDismiss} />)}
+          </div>
+        </section>
+      ))}
       <Resumable onOpen={onOpen} />
-      <Lane label="Needs you" color="var(--needs)" empty="Nothing waiting on you." chats={needs} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
-      <Lane label="Finished" color="var(--done)" empty="Nothing finished yet." chats={finished} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
-      <Lane label="Working" color="var(--working)" empty="No chats working." chats={working} now={now} pages={pages} onOpen={onOpen} onEnd={onEnd} onDismiss={onDismiss} />
-
     </>
   )
 }

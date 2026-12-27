@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { Chat, PermissionAsk } from '../shared/types'
+import { statusLabel } from '../shared/status'
 
 const GUARD_MS = 500
 const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) // as in src/main/asks.ts
@@ -20,6 +21,7 @@ function Ask({ chatId, title, ask, more }: { chatId: string; title: string; ask:
     const at = place()
     if (at !== armed.current.at) armed.current = { at, since: performance.now() }
   })
+  const label = statusLabel({ status: 'needs_you', needsReason: 'permission', needsTool: ask.tool })
   const answer = (allow: boolean) => (e: React.MouseEvent) => {
     const at = place() // something above it may have moved the card without rendering it again
     if (at !== armed.current.at) armed.current = { at, since: performance.now() }
@@ -29,14 +31,17 @@ function Ask({ chatId, title, ask, more }: { chatId: string; title: string; ask:
   }
   return (
     <div className="perm" role="group" aria-label={`Permission request: ${ask.tool}, ${title}`}>
+      <div className="what">
       <span className="row">
-        <span className="mono">{ask.tool}</span>
+        <span className="status">{label}{label === 'Needs permission' && <> <span className="mono">{ask.tool}</span></>}</span>
         {more > 0 && <span className="muted">+{more} more</span>}
       </span>
       <pre>{ask.detail}</pre>
       {ask.clipped && <span className="muted">Too long to show in full. Open the chat to allow it.</span>}
       {EDITS.has(ask.tool) && <span className="muted">Only the path is shown. Open the chat to see the change.</span>}
+      </div>
       <div className="actions" ref={row}>
+        {/* Deny last: it takes the place Open had, so a click meant for Open never allows */}
         {!ask.clipped && <button className="btn ghost" onClick={answer(true)}>Allow</button>}
         <button className="btn ghost" onClick={answer(false)}>Deny</button>
       </div>

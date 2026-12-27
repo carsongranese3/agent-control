@@ -71,7 +71,8 @@ export const T = (h: Harness) => h.app.evaluate(() => {
     trayTitle: t.trayTitle as string,
     loginItemCalls: t.loginItemCalls as Array<{ openAtLogin: boolean }>,
     quitShown: t.quitDialog.shown as string[],
-    pids: t.chatPids() as Record<string, number>
+    pids: t.chatPids() as Record<string, number>,
+    awake: t.awake() as boolean
   }
 })
 
@@ -91,7 +92,7 @@ export const api = {
       if (!res.ok) throw new Error(res.error.code)
       return res.value
     }, [repo, name, root] as const),
-  /** A new chat starts needs_you/input; drive it to Working with the stub's :work line. */
+  /** A new chat starts needs_you/new; drive it to Working with the stub's :work line. */
   startWorking: async (h: Harness, repo: string, name?: string, root = 'default') => {
     const c = await api.start(h, repo, name, root)
     await api.write(h, c.id, ':work\n')

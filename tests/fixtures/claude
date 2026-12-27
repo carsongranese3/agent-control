@@ -112,6 +112,11 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
       .then((j) => { for (const x of (j.result && j.result.content) || []) if (x.type === 'image') { x.data = `<${x.mimeType} base64 ${x.data.length} chars>` }; console.log('MCP_RESULT ' + JSON.stringify(j)) })
       .catch((e) => console.log('MCP_RESULT ' + JSON.stringify({ fetchError: String(e) })))
   }
+  // `:stopwith <json>` is a Stop with those fields (background_tasks, last_assistant_message); `:bgsh <seconds>` leaves a real background shell under this process
+  // `:hook <Event> <json>` fires any hook with those fields (a background subagent's tool call: agent_id set)
+  else if (t.startsWith(':hook ')) { const [, ev] = t.split(' '); fire(ev, JSON.parse(t.slice(7 + ev.length))) }
+  else if (t.startsWith(':stopwith ')) fire('Stop', JSON.parse(t.slice(10)))
+  else if (t.startsWith(':bgsh ')) spawn('/bin/sh', ['-c', `sleep ${Number(t.slice(6))}; :`], { stdio: 'ignore' })
   else if (t.startsWith(':exit')) process.exit(Number(t.split(/\s+/)[1] || 0))
   else console.log('echo: ' + line)
 })

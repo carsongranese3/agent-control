@@ -11,7 +11,7 @@ const h1 = () => h.page.getByRole('heading', { level: 1 })
 const open = (title: string) => card(h, title).getByRole('button', { name: new RegExp(title) }).first()
 const lane = (name: string) => h.page.locator('section.lane').filter({ has: h.page.getByRole('heading', { level: 2, name }) })
 
-test('AC18 working clock ticks; :perm moves to Needs you within 1s with label, message and waiting clock', async () => {
+test('AC18 working clock ticks; :perm moves to Needs an answer within 1s with label, message and waiting clock', async () => {
   h = await launchWith({})
   const c = await api.startWorking(h, 'alpha', 'status test')
   const w = card(h, 'status test')
@@ -21,12 +21,12 @@ test('AC18 working clock ticks; :perm moves to Needs you within 1s with label, m
   expect(t0).toMatch(/^0:0\d$/)
   await expect.poll(read, { timeout: 4000 }).not.toBe(t0)
   await api.write(h, c.id, ':perm\n')
-  await expect(lane('Needs you').locator('article').filter({ hasText: 'status test' })).toBeVisible({ timeout: 1000 })
+  await expect(lane('Needs an answer').locator('article').filter({ hasText: 'status test' })).toBeVisible({ timeout: 1000 })
   const n = card(h, 'status test')
-  await expect(n).toContainText('Asking permission')
+  await expect(n).toContainText('Needs permission')
   await expect(n).toContainText('Claude needs your permission to use Bash')
   await expect(n).not.toContainText(/waiting|\d:\d\d/) // no clock while Needs you (V2-AC1)
-  await expect(h1()).toHaveText('1 chat needs you')
+  await expect(h1()).toHaveText('1 chat needs an answer')
   await expect(h.page.getByRole('button', { name: 'Open alpha', exact: true }).locator('.dot')).toHaveCSS('background-color', 'rgb(242, 184, 75)')
 })
 
@@ -34,12 +34,12 @@ test('AC19 :work -> Working; :stop -> Finished; :idle right after :stop keeps th
   h = await launchWith({})
   const c = await api.start(h, 'alpha', 'flow')
   await api.write(h, c.id, ':perm\n')
-  await expect(card(h, 'flow')).toContainText('Asking permission')
+  await expect(card(h, 'flow')).toContainText('Needs permission')
   await api.write(h, c.id, ':work\n')
   await expect(lane('Working')).toContainText('flow')
-  await expect(h1()).toHaveText('Nothing needs you')
+  await expect(h1()).toHaveText('Nothing needs an answer')
   await api.write(h, c.id, ':stop\n')
-  await expect(card(h, 'flow')).toContainText('Finished')
+  await expect(lane('Finished')).toContainText('flow')
   const before = (await api.chats(h))[0]
   const notesBefore = (await T(h)).notifications.length
   await sleep(1100)
@@ -51,13 +51,13 @@ test('AC19 :work -> Working; :stop -> Finished; :idle right after :stop keeps th
   expect(after.status).toBe('needs_you')
 })
 
-test('AC20 one notification on entering Needs you; its click shows a hidden window and opens that chat', async () => {
+test('AC20 one notification on entering Needs an answer; its click shows a hidden window and opens that chat', async () => {
   h = await launchWith({})
   const c = await api.startWorking(h, 'alpha', 'notify me')
   await api.write(h, c.id, ':perm\n')
   await expect.poll(async () => (await T(h)).notifications.length).toBe(1)
   const t = await T(h)
-  expect(t.notifications[0]).toMatchObject({ title: 'alpha needs you', chatId: c.id, body: 'Asking permission: notify me' })
+  expect(t.notifications[0]).toMatchObject({ title: 'alpha needs an answer', chatId: c.id, body: 'Needs permission: notify me' })
   await api.write(h, c.id, ':perm\n') // same status again: no second notification
   await sleep(700)
   expect((await T(h)).notifications).toHaveLength(1)
@@ -83,14 +83,14 @@ test('AC20b clicking a notification for a chat that no longer exists opens the b
   await expect(h.page.locator('#board-h1')).toBeVisible()
 })
 
-test('AC21 a new chat starts in Needs you (Waiting for input) with no notification', async () => {
+test('AC21 a new chat starts in Not started: not counted, no notification', async () => {
   h = await launchWith({})
   await api.start(h, 'alpha')
-  await expect(lane('Needs you')).toContainText('Waiting for input')
-  await expect(lane('Needs you')).toContainText('New chat')
+  await expect(lane('Not started')).toContainText('New chat')
   await sleep(500)
   expect((await T(h)).notifications).toHaveLength(0)
-  await expect(h1()).toHaveText('1 chat needs you')
+  expect((await T(h)).trayTitle).toBe('')
+  await expect(h1()).toHaveText('Nothing needs an answer')
 })
 
 test('AC21a no notification when that chat is open AND the window is focused; one on the board or when hidden (Q4)', async () => {
@@ -117,7 +117,7 @@ test('AC21a no notification when that chat is open AND the window is focused; on
   await sleep(200) // setViewed lands
   await api.write(h, c.id, ':perm\n')
   await expect.poll(async () => (await T(h)).notifications.length).toBe(1)
-  await expect(h.page.getByRole('tab', { name: /^Chats needs you$/ })).toHaveAttribute('aria-selected', 'false')
+  await expect(h.page.getByRole('tab', { name: /^Chats needs an answer$/ })).toHaveAttribute('aria-selected', 'false')
   await h.app.evaluate(() => (globalThis as any).__agentControlTest.notifications[0].click()) // brings the terminal up
   await expect(h.page.getByRole('tab', { name: /^Chats/ })).toHaveAttribute('aria-selected', 'true')
   // board showing -> notification
@@ -141,7 +141,7 @@ test('Esc interrupt: the chat leaves Working at once, with no notification', asy
   h = await launchWith({})
   const c = await api.startWorking(h, 'alpha', 'esc')
   await api.write(h, c.id, ':esc\n')
-  await expect(card(h, 'esc')).toContainText('Finished')
+  await expect(lane('Finished')).toContainText('esc')
   await sleep(500)
   expect((await T(h)).notifications).toHaveLength(0)
 })
@@ -162,7 +162,7 @@ test('Back is labelled by where it goes: a notification from another tab, and Cl
   await expect(h1()).toHaveText('Settings')
 })
 
-test('AC22 tray title shows the Needs you count and is empty at 0', async () => {
+test('AC22 tray title counts Needs an answer and Finished and is empty at 0', async () => {
   h = await launchWith({})
   expect((await T(h)).trayTitle).toBe('')
   const a = await api.startWorking(h, 'alpha', 'one')

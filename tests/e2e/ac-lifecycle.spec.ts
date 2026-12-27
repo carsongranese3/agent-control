@@ -12,11 +12,11 @@ const open = (title: string | RegExp) => card(h, title).getByRole('button', { na
 const gone = async (pid: number) => { for (let i = 0; i < 30; i++) { if (!alive(pid)) return true; await sleep(100) } return false }
 const winVisible = () => h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())
 
-test('AC24 End on a Needs you card kills the pty, removes the card, drops counts and withdraws the notification', async () => {
+test('AC24 End on a Needs an answer row kills the pty, removes the card, drops counts and withdraws the notification', async () => {
   h = await launchWith({})
   const c = await api.startWorking(h, 'alpha', 'end me')
   await api.write(h, c.id, ':perm\n')
-  await expect(card(h, 'end me')).toContainText('Asking permission')
+  await expect(card(h, 'end me')).toContainText('Needs permission')
   await expect.poll(async () => (await T(h)).trayTitle).toBe('1')
   const pid = (await T(h)).pids[c.id]
   expect(alive(pid)).toBe(true)
@@ -24,7 +24,7 @@ test('AC24 End on a Needs you card kills the pty, removes the card, drops counts
   expect(await gone(pid)).toBe(true)
   await expect(card(h, 'end me')).toHaveCount(0)
   await expect(h.page.getByText('No chats open')).toBeVisible()
-  await expect(h1()).toHaveText('Nothing needs you')
+  await expect(h1()).toHaveText('Nothing needs an answer')
   await expect(h.page.getByRole('button', { name: 'Open alpha', exact: true })).toHaveText('alpha')
   await expect.poll(async () => (await T(h)).trayTitle).toBe('')
   expect((await T(h)).notifications[0].withdrawn).toBe(true)
@@ -53,9 +53,9 @@ test('AC25 :exit 0 removes the chat and leaves the view; :exit 3 keeps an Exited
 
   const c = await api.start(h, 'alpha', 'three')
   await api.write(h, c.id, ':exit 3\n')
-  await expect(card(h, 'three')).toContainText('Exited (code 3)')
-  await expect(h1()).toHaveText('1 chat needs you')
-  await expect.poll(async () => (await T(h)).notifications.map((n) => n.title)).toEqual(['alpha chat exited'])
+  await expect(card(h, 'three')).toContainText('CrashedExit code 3')
+  await expect(h1()).toHaveText('1 chat needs an answer')
+  await expect.poll(async () => (await T(h)).notifications.map((n) => n.title)).toEqual(['alpha chat crashed'])
   await expect.poll(async () => (await T(h)).trayTitle).toBe('1')
   await open('three').click()
   await expect(h1()).toHaveText('three')
@@ -98,7 +98,7 @@ test('AC26 no claude on PATH: banner, every new-chat control disabled; adding it
 
 test('AC27 socket cannot bind: "Chat status is off" banner; chat still spawns without --settings and shows as Open', async () => {
   h = await launchWith({ env: { AGENT_CONTROL_FORCE_SOCKET_FAIL: '1' } })
-  await expect(h.page.getByText(/^Chat status is off: .*Chats still work, but won't show Needs you or send notifications\.$/)).toBeVisible()
+  await expect(h.page.getByText(/^Chat status is off: .*Chats still work, but won't show who needs an answer or send notifications\.$/)).toBeVisible()
   await startUI(h, 'alpha', 'no hooks')
   await expect.poll(() => stubLog(h).length).toBe(1)
   expect(stubLog(h)[0].argv).toEqual(['--session-id', expect.any(String)])
@@ -168,7 +168,7 @@ test('AC32 20 chats across 3 repos: all spawn, 20 cards, no cross-talk between p
   for (let k = 0; k < 20; k++) made.push({ id: (await api.start(h, repos[k % 3], `chat-${k}`)).id, k })
   for (const m of made) await api.write(h, m.id, `tag-${m.k}-end\n`)
   await expect(h.page.getByRole('article')).toHaveCount(20)
-  await expect(h.page.getByText('20 chats open')).toBeVisible()
+  await expect(h.page.getByRole('heading', { level: 2, name: /^Not started/ })).toContainText('20')
   const pids = Object.values((await T(h)).pids)
   expect(new Set(pids).size).toBe(20)
   await expect.poll(() => stubLog(h).length).toBe(20)

@@ -1,5 +1,5 @@
 export type ChatStatus = 'working' | 'needs_you' | 'exited' | 'unknown'
-export type NeedsReason = 'permission' | 'finished' | 'input'
+export type NeedsReason = 'permission' | 'finished' | 'input' | 'new'   // new = nothing typed since it started
 export type Unsubscribe = () => void
 
 export interface Decision {
@@ -41,6 +41,9 @@ export interface Chat {
   title: string                // chat name, newlines -> spaces, trimmed, max 80 chars then '…'; unnamed chats take Claude Code's session title (custom-title, else ai-title) once written, else 'New chat'
   status: ChatStatus
   needsReason?: NeedsReason    // present only when status === 'needs_you'
+  needsTool?: string           // the tool a permission prompt is for; only with needsReason 'permission', absent when the hook didn't say
+  waitingOn?: { count: number; text?: string; since: number }   // the turn is over but this background work isn't (Stop's background_tasks); text only when it is the one thing listed; absent when none
+  lastMessage?: string         // Claude's last message, plain text, max 300 chars; from Stop until the next prompt
   message?: string             // hook text, plain text, max 500 chars
   noTyping?: true              // a permission prompt is open (even while other work shows Working), or claude hasn't started yet: typed text and Enter would answer it
   statusSince: number          // when the current status/reason began

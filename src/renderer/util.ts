@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Chat, Decision } from '../shared/types'
+import { laneOf, type Lane } from '../shared/status'
 
-export const isNeeds = (c: Chat) => c.status === 'needs_you' || c.status === 'exited'
+/** Your move: Claude asked something, crashed, or finished. */
+export const isNeeds = (c: Chat) => laneOf(c) === 'answer' || laneOf(c) === 'finished'
 
-export const isFinished = (c: Chat) => c.status === 'needs_you' && c.needsReason === 'finished'
+export const LANE_COLOR: Record<Lane, string> = { answer: 'var(--needs)', finished: 'var(--done)', working: 'var(--working)', new: 'var(--faint)' }
 
 /** Where End chat on `ended` goes next; only ever the same project, undefined = the Chats board. */
 export function nextChat(chats: Chat[], ended: Chat): Chat | undefined {
-  const rank = (c: Chat) => (isFinished(c) ? 1 : isNeeds(c) ? 0 : 2) // needs you, finished, working or unknown
+  const rank = (c: Chat) => ['answer', 'finished', 'working', 'new'].indexOf(laneOf(c))
   return chats.filter((c) => c.id !== ended.id && sameProject(c, ended.root, ended.repo))
     .sort((a, b) => rank(a) - rank(b) || a.statusSince - b.statusSince)[0]
 }
@@ -33,15 +35,6 @@ export function isStrayKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'metaKey'>)
   return false
 }
 
-export function statusLabel(c: Chat): string {
-  if (c.status === 'exited') return `Exited (code ${c.exitCode ?? '?'})`
-  if (c.status === 'working') return 'Working'
-  if (c.status === 'unknown') return 'Open'
-  if (c.needsReason === 'permission') return 'Asking permission'
-  if (c.needsReason === 'finished') return 'Finished'
-  return 'Waiting for input'
-}
-
 /** h:mm:ss or m:ss between two ms timestamps. */
 export function elapsed(from: number, to: number): string {
   const s = Math.max(0, Math.floor((to - from) / 1000))
@@ -54,6 +47,12 @@ export function elapsed(from: number, to: number): string {
 export function clock(c: Chat, now: number): string | null {
   if (c.status !== 'working') return null // only Working shows a clock (v2 §4)
   return elapsed(c.statusSince, now)
+}
+
+/** How long a chat has been waiting for you: coarse, so only Working ticks (v2 §4). */
+export function ago(from: number, now: number): string {
+  const m = Math.floor((now - from) / 60_000)
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.floor(m / 60)} hr ago` : `${Math.floor(m / 1440)} days ago`
 }
 
 export function when(d: Decision | undefined): string {

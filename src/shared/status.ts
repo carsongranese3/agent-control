@@ -1,0 +1,24 @@
+// What a chat's state is called and which group it belongs to: one place for the board, the chat view, the menu bar and notifications.
+import type { Chat } from './types'
+
+export type Lane = 'answer' | 'finished' | 'working' | 'new'
+export function laneOf(c: Pick<Chat, 'status' | 'needsReason'>): Lane {
+  if (c.status === 'exited') return 'answer'
+  if (c.status !== 'needs_you') return 'working' // unknown too
+  return c.needsReason === 'finished' ? 'finished' : c.needsReason === 'new' ? 'new' : 'answer'
+}
+
+const EDITS = new Set(['Edit', 'MultiEdit', 'NotebookEdit'])
+export function statusLabel(c: Pick<Chat, 'status' | 'needsReason' | 'needsTool'>): string {
+  if (c.status === 'exited') return 'Crashed'
+  if (c.status === 'working') return 'Working'
+  if (c.status === 'unknown') return 'Open'
+  if (c.needsReason === 'finished') return 'Finished'
+  if (c.needsReason === 'new') return 'Not started'
+  if (c.needsReason !== 'permission') return 'Waiting for a reply'
+  const t = c.needsTool
+  return t === 'Bash' ? 'Wants to run' : t === 'Write' ? 'Wants to write' : t && EDITS.has(t) ? 'Wants to edit' : t === 'AskUserQuestion' ? 'Has a question' : t === 'ExitPlanMode' ? 'Has a plan' : 'Needs permission'
+}
+
+/** `Waiting on <what>` for a chat whose turn is over but whose background work isn't. */
+export const waitingText = (w: NonNullable<Chat['waitingOn']>) => `Waiting on ${w.text ?? (w.count === 1 ? '1 command' : `${w.count} commands`)}`

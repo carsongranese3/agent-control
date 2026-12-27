@@ -38,7 +38,7 @@ export function Resumable({ onOpen }: { onOpen(chatId: string): void }) {
   return (
     <section className="lane" aria-labelledby="resume-h2">
       <div className="resume-head">
-        <h2 id="resume-h2">Open when the app last closed<span className="mono count">{list.length}</span></h2>
+        <h2 id="resume-h2">Pick back up<span className="mono count">{list.length}</span></h2>
         {list.length > 1 && (
           <>
             <button className="btn ghost" disabled={busy} onClick={once(() => { void resume(list.map((c) => c.id), false) })}>Resume all</button>
@@ -49,8 +49,7 @@ export function Resumable({ onOpen }: { onOpen(chatId: string): void }) {
       <ul className="resumable">
         {list.map((c) => (
           <li key={c.id}>
-            <span className="mono rrepo">{c.repo}</span>
-            <span className="title" title={c.title}>{c.title}</span>
+            <span className="who"><span className="title" title={c.title}>{c.title}</span><span className="mono small muted">{c.repo}</span></span>
             <button className="btn ghost" disabled={busy} aria-label={`Dismiss ${c.title}`} onClick={once(() => { void api.dismissResumable(c.id) })}>Dismiss</button>
             <button className="btn ghost" disabled={busy} aria-label={`Resume ${c.title}`} onClick={once(() => { void resume([c.id], true) })}>Resume</button>
             {errors[c.id] && <p role="alert">{errors[c.id]}</p>}

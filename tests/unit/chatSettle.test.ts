@@ -69,6 +69,74 @@ describe('ChatManager Stop settle', () => {
   })
 })
 
+describe("Claude's own list of background work (Stop background_tasks)", () => {
+  const shell = { type: 'shell', text: 'npm run build' }
+  const stop = (tasks: object[]) => mgr.hook('c1', { event: 'Stop', tasks, lastMessage: 'Building.' } as never)
+  it('the idle reminder does not pull a waiting chat out of Working', async () => {
+    shells = [7]; stop([shell]); await flush()
+    mgr.hook('c1', { event: 'Notification', notificationType: 'idle_prompt' }); await flush()
+    expect(st().status).toBe('working'); expect(needs).toBe(0)
+    shells = []
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + SETTLE_MS); expect(st().needsReason).toBe('finished')
+  })
+  it('a notification that means nothing here does not stop the check', async () => {
+    shells = [7]; stop([shell]); await flush()
+    mgr.hook('c1', { event: 'Notification', notificationType: 'auth_success' })
+    shells = []
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 2 + SETTLE_MS); expect(st().needsReason).toBe('finished')
+  })
+  it('waits as long as it takes, and says on what', async () => {
+    shells = [7, 8]; stop([shell, shell]); await flush()
+    expect(st().waitingOn).toMatchObject({ count: 2 }); expect(st().waitingOn?.text).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(5 * 3600_000); expect(st().status).toBe('working')
+    mgr.hook('c1', { event: 'UserPromptSubmit' }); expect(st().waitingOn).toBeUndefined()
+    shells = [8]; stop([shell]); await flush()
+    expect(st().waitingOn).toMatchObject({ count: 1, text: 'npm run build' })
+    mgr.hook('c1', { event: 'UserPromptSubmit' }); stop([]); await flush()
+    expect(st()).toMatchObject({ status: 'needs_you', needsReason: 'finished', lastMessage: 'Building.' }); expect(st().waitingOn).toBeUndefined()
+  })
+  it('an empty list finishes at once, whatever shells are left; a listed dev server is not waited on', async () => {
+    shells = [7]; stop([]); await flush(); expect(st().needsReason).toBe('finished')
+    mgr.hook('c1', { event: 'UserPromptSubmit' })
+    shells = []; stop([shell]); await flush(); expect(st().needsReason).toBe('finished') // the probe leaves out shells with a listening port
+  })
+  it('other listed work (a workflow) is waited on without a shell', async () => {
+    stop([{ type: 'workflow', text: 'review' }]); await flush()
+    expect(st()).toMatchObject({ status: 'working', waitingOn: { count: 1, text: 'review' } })
+  })
+  const sub = (event: string, toolName = 'Read') => mgr.hook('c1', { event, toolName, agentId: 'a' } as never)
+  it("a background subagent's own calls don't end the wait", async () => {
+    shells = [7]; mgr.hook('c1', { event: 'SubagentStart', agentId: 'a' }); stop([shell]); await flush()
+    sub('PreToolUse'); sub('PostToolUse')
+    mgr.hook('c1', { event: 'Notification', notificationType: 'idle_prompt' }); await flush()
+    expect(st()).toMatchObject({ status: 'working', waitingOn: { count: 1 } })
+    sub('SubagentStop'); shells = []
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 2 + SETTLE_MS); expect(st().needsReason).toBe('finished'); expect(needs).toBe(1)
+  })
+  it("a background subagent's permission request interrupts the wait, which goes on once answered", async () => {
+    shells = [7]; mgr.hook('c1', { event: 'SubagentStart', agentId: 'a' }); stop([shell]); await flush()
+    sub('PermissionRequest', 'Bash'); expect(st().needsReason).toBe('permission')
+    sub('PostToolUse', 'Bash'); await flush()
+    expect(st()).toMatchObject({ status: 'working', waitingOn: { count: 1 } })
+    sub('SubagentStop'); shells = []
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 2 + SETTLE_MS); expect(st().needsReason).toBe('finished')
+  })
+  it('a late subagent hook does not wake a finished chat', async () => {
+    stop([]); await flush(); sub('PostToolUse'); await flush()
+    expect(st().needsReason).toBe('finished'); expect(needs).toBe(1)
+  })
+  it('gives Claude the settle delay to wake up after its command ends', async () => {
+    shells = [7]; stop([shell]); await flush()
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 10 - 1); shells = []
+    await vi.advanceTimersByTimeAsync(RECHECK_MS); expect(st().status).toBe('working')
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + SETTLE_MS); expect(st().needsReason).toBe('finished')
+  })
+  it('the last message goes when a new turn starts', async () => {
+    stop([]); await flush(); expect(st().lastMessage).toBe('Building.')
+    mgr.hook('c1', { event: 'UserPromptSubmit' }); expect(st().lastMessage).toBeUndefined()
+  })
+})
+
 describe('ChatManager Interrupt', () => {
   const esc = { event: 'Interrupt', source: 'user' }
   it("the user's own interrupt finishes the chat with no notification; another session's notifies", async () => {
@@ -124,5 +192,35 @@ describe('ChatManager Bash running', () => {
     expect(m.commands('c1').map((c) => c.id)).toEqual(['a', 'b'])
     m.hook('c1', { event: 'PreToolUse', bash: bash('c') }); m.hook('c1', { event: 'Stop' }); await vi.advanceTimersByTimeAsync(0)
     expect(m.list()[0].running).toBeUndefined(); expect(m.commands('c1').map((c) => c.id)).toEqual(['a'])
+  })
+})
+
+describe('ChatManager wait, awkward hook orders (QA)', () => {
+  const shell = { type: 'shell', text: 'build' }
+  const stop = () => mgr.hook('c1', { event: 'Stop', tasks: [shell] } as never)
+  const sub = (event: string, toolName = 'Read') => mgr.hook('c1', { event, toolName, agentId: 'a' } as never)
+  const note = (notificationType: string) => mgr.hook('c1', { event: 'Notification', notificationType } as never)
+
+  it("a subagent hook during the Stop's process check leaves no second loop to finish the next turn", async () => {
+    shells = [7]; mgr.hook('c1', { event: 'SubagentStart', agentId: 'a' })
+    stop(); sub('PostToolUse') // before the probe has answered
+    await flush()
+    sub('SubagentStop'); shells = []
+    mgr.hook('c1', { event: 'UserPromptSubmit' })
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 3 + SETTLE_MS)
+    expect(st().status).toBe('working'); expect(needs).toBe(0)
+  })
+  it.each(['permission_prompt', 'idle_prompt'])("the %s notification during a subagent's permission request doesn't lose the wait", async (type) => {
+    shells = [7]; mgr.hook('c1', { event: 'SubagentStart', agentId: 'a' }); stop(); await flush()
+    sub('PermissionRequest', 'Bash'); note(type)
+    sub('PostToolUse', 'Bash'); await flush()
+    expect(st()).toMatchObject({ status: 'working', waitingOn: { count: 1 } })
+  })
+  it("a denied subagent prompt doesn't leave the chat stuck once the work is over", async () => {
+    shells = [7]; mgr.hook('c1', { event: 'SubagentStart', agentId: 'a' }); stop(); await flush()
+    sub('PermissionRequest', 'Bash') // denied in the terminal: no Post event
+    sub('SubagentStop'); shells = []
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 3 + SETTLE_MS)
+    expect(st()).toMatchObject({ status: 'needs_you', needsReason: 'finished' })
   })
 })

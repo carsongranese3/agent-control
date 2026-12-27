@@ -1,10 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, session, shell, Tray, webContents, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray, webContents, type IpcMainInvokeEvent } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEVICES, type AppState, type Chat, type ErrorCode, type Result, type Root, type TerminalInfo } from '../shared/types'
+import { laneOf, statusLabel } from '../shared/status'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
 import { captureLoginEnv, claudeVersion, findClaude, knowsInterrupt, withoutClaudeSession } from './env'
@@ -79,7 +80,8 @@ const T = {
   chatPids: () => chats.pids(),
   shellPids: () => shells.pids(),
   trayShow: () => showWindow(),
-  requestQuit: () => app.quit()
+  requestQuit: () => app.quit(),
+  awake: () => awake !== null && powerSaveBlocker.isStarted(awake)
 }
 if (TEST) (globalThis as Record<string, unknown>).__agentControlTest = T
 let testLoginFlag = false
@@ -97,9 +99,15 @@ const git = createGit({ ready: envPromise, env: () => loginEnv })
 
 // ---- chats
 const live = new Map<string, Notification>()
-const inNeedsLane = (c: Chat) => c.status === 'needs_you' || c.status === 'exited'
-const LABEL = { permission: 'Asking permission', finished: 'Finished', input: 'Waiting for input' }
-const label = (c: Chat) => (c.status === 'exited' ? `Exited (code ${c.exitCode})` : LABEL[c.needsReason ?? 'input'])
+const inNeedsLane = (c: Chat) => laneOf(c) === 'answer' || laneOf(c) === 'finished'
+
+// While a chat is Working the Mac doesn't go to sleep on its own (the screen may; closing the lid still does).
+let awake: number | null = null
+function keepAwake(on: boolean) {
+  if (on === (awake !== null)) return
+  if (on) awake = powerSaveBlocker.start('prevent-app-suspension')
+  else { powerSaveBlocker.stop(awake!); awake = null }
+}
 
 function notify(chat: Chat, title: string, body: string) {
   const click = () => { showWindow(); win?.webContents.send('chats:open', chats.get(chat.id) ? chat.id : null) }
@@ -115,6 +123,7 @@ const chats: ChatManager = new ChatManager({
   onChange() {
     win?.webContents.send('chats:changed', chats.list())
     openChats?.titles(chats.list())
+    keepAwake(chats.list().some((c) => c.status === 'working'))
     const n = chats.list().filter(inNeedsLane).length
     tray?.setTitle(n > 0 ? String(n) : '')
     T.trayTitle = n > 0 ? String(n) : ''
@@ -127,8 +136,8 @@ const chats: ChatManager = new ChatManager({
     if (chat.status === 'exited') openChats?.failed(chat.id, chats.scrollback(chat.id).data)
     if (chat.status === 'exited') { failedBrowsers.set(chat.id, chat.browserId); dropMcp(chat.id); dropAsks(chat.id); dropPoints(chat.id) }
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return // Q4: user is looking at it
-    const title = chat.status === 'exited' ? `${chat.repo} chat exited` : `${chat.repo} needs you`
-    const body = `${label(chat)}: ${chat.title}`
+    const title = chat.status === 'exited' ? `${chat.repo} chat crashed` : laneOf(chat) === 'finished' ? `${chat.repo} finished` : `${chat.repo} needs an answer`
+    const body = laneOf(chat) === 'finished' ? chat.title : `${statusLabel(chat)}: ${chat.title}`
     notify(chat, title, body)
   },
   onRemoved(chatId) {
@@ -259,7 +268,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   const chat: Chat = {
     id, root: root as string, repo: repoName, browserId: takes ? browserId as string : randomUUID(), startedAt: now, statusSince: now,
     title: resume?.title ?? makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
-    ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: 'input' })
+    ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: resume ? 'finished' : 'new' })
   }
   usedBrowsers.add(chat.browserId)
   // Args array only, never a shell string. The chat name stays in the app; only an optional first prompt is sent to claude.
@@ -346,7 +355,7 @@ function askTerminal(chatId: string, title: string, gone?: AbortSignal): Promise
 async function showAsk(c: Chat, title: string, signal: AbortSignal): Promise<boolean> {
   const name = (s: string) => plain(s, 80).replaceAll('"', "'") // a title can come from Claude: it must not rewrite the question
   const message = `Let "${name(c.title)}" read the terminal "${name(title)}" in ${c.repo}?`
-  if (!win?.isVisible() || !win.isFocused()) notify(c, `${c.repo} needs you`, `Wants to read a terminal: ${c.title}`)
+  if (!win?.isVisible() || !win.isFocused()) notify(c, `${c.repo} needs an answer`, `Wants to read a terminal: ${c.title}`)
   if (TEST) {
     T.terminalAsk.shown.push(message)
     while (!T.terminalAsk.answer && !signal.aborted) await new Promise((r) => setTimeout(r, 25))
