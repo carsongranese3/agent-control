@@ -26,6 +26,10 @@ Status and a live clock (elapsed time, shown only while Working; v2), title, rep
 
 **Permission request (2026-12-26):** above the card's buttons: the tool in mono, the whole request in a `--term` box that never scrolls, then Allow and Deny as ghost buttons (neither is the default). **Resume list:** above the lanes, one bordered `--surface` list, a row per chat, ghost buttons. **⌘K search:** a 560px modal at 12vh, `--surface` with a `#3A3D46` border, radius 14; results in groups, chats first with their lane's dot; the selected row is `#2C2F37` with amber text. No open or close animation.
 
+## Logo
+
+"Front of the stack" (picked 2026-12-27; canvas page "App logo"): `design/logo.svg`, `logo-small.svg` for 64px and under, `logo-tray.svg` for the one-colour menu bar icon. Built into `build/icon.icns` and `resources/trayTemplate*.png`.
+
 ## Signature interaction
 
 **Card to terminal morph.** A View Transition: `document.startViewTransition(() => setState(...))`. The clicked card's `view-transition-name: card-<id>` matches the open chat's header card. It takes .38s with `cubic-bezier(.2,.8,.2,1)`, and is skipped under `prefers-reduced-motion: reduce`. After `transition.finished`, focus moves to the heading (`tabindex="-1"`); opening a live chat focuses its terminal instead (2026-12-26). With the React renderer, the update inside the callback must have committed before the callback resolves (use `flushSync`).
