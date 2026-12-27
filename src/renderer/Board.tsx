@@ -68,6 +68,7 @@ function Lane({ label, color, empty, chats, now, ...h }: { label: string; color:
 export function Board({ tab, projects, roots, selRoot, loadError, appState, chats, lastProj, pages, onOpen, onEnd, onDismiss, onNewChat, onOpenProject }: Props) {
   const now = useNow()
   const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
   const list = projects ?? []
   const key = (p: { root: string; name: string }) => `${p.root}|${p.name}` // root ids never contain '|'
   const [pick, setPick] = useState<string | null>(null)
@@ -86,9 +87,10 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault()
-    if (blocked || !selected) return
+    if (blocked || busy || !selected) return
     const i = selected.indexOf('|')
-    if (await onNewChat(selected.slice(0, i), selected.slice(i + 1), text.trim() || undefined)) setText('')
+    setBusy(true)
+    try { if (await onNewChat(selected.slice(0, i), selected.slice(i + 1), text.trim() || undefined)) setText('') } finally { setBusy(false) }
   }
 
   if (tab === 'projects') return (
@@ -131,7 +133,7 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
           <p className="sub">{chats.length === 0 ? 'No chats open' : chats.length === 1 ? '1 chat open' : `${chats.length} chats open`}</p>
         </div>
         {noClaude && <p className="banner warn" role="alert">{NO_CLAUDE.replaceAll('`', '')}</p>}
-        {appState && !appState.status.on && (
+        {appState && !appState.status.on && appState.status.reason !== 'Starting' && (
           <p className="banner warn" role="status">Chat status is off{appState.status.reason ? `: ${appState.status.reason}` : ''}. Chats still work, but won't show Needs you or send notifications.</p>
         )}
         {loadError && <p className="banner warn" role="alert">Couldn't read your projects. Focus this window to try again.</p>}
@@ -147,8 +149,8 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
             className="field prompt" aria-label="Chat name" autoComplete="off" maxLength={80} placeholder="Name this chat (optional)"
             value={text} disabled={blocked} onChange={(e) => setText(e.target.value)}
           />
-          <button className="btn ghost solid big" type="submit" disabled={blocked} title={noClaude ? NO_CLAUDE : undefined}>
-            Start chat <span className="kbd">⏎</span>
+          <button className="btn ghost solid big" type="submit" disabled={blocked || busy} title={noClaude ? NO_CLAUDE : undefined}>
+            {busy ? 'Starting…' : <>Start chat <span className="kbd">⏎</span></>}
           </button>
         </form>
       </header>

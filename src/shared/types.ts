@@ -83,7 +83,7 @@ export interface ChatSubagent {
 export interface AppState {
   roots: Root[]                // v2: extra roots oldest first, then the default root last (replaces reposRoot)
   entries: Root[]              // rail entries claude, skills, agents, plugins (in that order); isDefault = no folder chosen
-  claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control
+  claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control; true until the launch check has run
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
 }
 

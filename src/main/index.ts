@@ -56,7 +56,8 @@ const urlProto = (u: string) => { try { return new URL(u).protocol } catch { ret
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let loginEnv: Record<string, string> = {}
-let claudeFound = false
+let envKnown = false // the login shell has answered (or failed); before that nothing can say claude is missing
+let claudeFound = true // until checked, so launch doesn't warn or block New chat; startChat waits
 let status: AppState['status'] = { on: false, reason: 'Starting' }
 let settingsFile = ''
 let socketPath = ''
@@ -211,6 +212,7 @@ function setState(patch: { claudeFound?: boolean; status?: AppState['status'] } 
 const readLoginEnv = async () => withoutClaudeSession(TEST && process.env.AGENT_CONTROL_SHELL_ENV === 'inherit' ? (process.env as Record<string, string>) : await captureLoginEnv())
 let recapturing = false
 function recheckClaude() {
+  if (!envKnown) return // whenReady checks once the launch capture is in; a second one here would only slow it
   const found = !!findClaude(loginEnv.PATH)
   setState({ claudeFound: found })
   // The launch-time capture can fail (slow shell at login → bare launchd PATH); re-read it while claude is missing.
@@ -242,6 +244,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   if (name !== undefined && (typeof name !== 'string' || name.includes('\0'))) return err('INVALID_ARGUMENT', 'Invalid name')
   // A first prompt goes to claude as its last positional arg: plain text only, never something claude would read as a flag.
   if (prompt !== undefined && (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000 || /^\s*-|[\u0000-\u001f\u007f-\u009f]/.test(prompt))) return err('INVALID_ARGUMENT', 'Invalid prompt')
+  await setupPromise // right after launch: claude found, hooks ready
   const claude = findClaude(loginEnv.PATH)
   setState({ claudeFound: !!claude })
   if (!claude) return err('CLAUDE_MISSING', 'claude not found on PATH')
@@ -851,6 +854,7 @@ app.whenReady().then(async () => {
   if (!TEST) createTray() // under test there's no menu-bar icon; T.trayTitle stands in for it
   powerMonitor.on('shutdown', () => { quitting = true; openChats?.close() }) // claude may be told to stop before the app is
   loginEnv = await readLoginEnv()
+  envKnown = true
   envReady()
   recheckClaude()
   await setupStatus()

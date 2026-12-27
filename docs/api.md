@@ -69,7 +69,7 @@ export interface ChatSubagent {
 export interface AppState {
   roots: Root[]                // v2: extra roots oldest first, then the default root last (replaces reposRoot)
   entries: Root[]              // rail entries claude, skills, agents, plugins (in that order); isDefault = no folder chosen
-  claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control
+  claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control; true until the launch check has run
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
 }
 
@@ -294,7 +294,7 @@ export interface AgentControlApi {
 - **Terminal tab** (`Workspace.tsx`): a toolbar **New terminal / Split terminal / Find / Copy last command output / Kill terminal** with a status ("Copied", "Nothing to copy", errors); the active shell's group side by side; with 2+ shells a **Terminals** list on the right (one row per shell, ┌ ├ └ for groups; click selects and focuses, double-click or F2 renames inline, Enter saves, Esc cancels, both returning focus to the row; a trash button "Kill <title>"). Only the active group's terminals are mounted. Each pane is a `group` named `<title>: Terminal in <repo>`. **Run this repo** types into the first shell (a new one if none) and shows its group.
 
 ### App state
-- `getAppState()` returns the cached state. `onAppStateChanged` fires when `claudeFound` or `status` changes (`status` changes only for the "Unsupported install path" or socket-down reasons). `refresh()` is what rechecks `claude`.
+- `getAppState()` returns the cached state. `onAppStateChanged` fires when `claudeFound` or `status` changes (`status` changes only for the "Unsupported install path" or socket-down reasons). `refresh()` is what rechecks `claude`. Until the login shell has answered at launch, `claudeFound` is true, `status` is off with reason `Starting` (no banner), and `startChat` waits.
 - `getOpenAtLogin()` reads `app.getLoginItemSettings().openAtLogin`. `setOpenAtLogin(v)` calls `app.setLoginItemSettings({ openAtLogin: v })` and returns the re-read value. The Settings page's **Open at login** switch uses them.
 - `getChrome()` returns the **Chats use Chrome** flag (`roots.json` `chrome`). `setChrome(v)` saves it (atomic, like roots) and resolves to the saved value; a non-boolean is ignored and a failed save leaves it unchanged (logged in main). The Settings page's **Chats use Chrome** switch uses them.
 - `getShowBrowser()` / `setShowBrowser(v)`: the same for **Show browsers Claude opens** (`roots.json` `showBrowser`).

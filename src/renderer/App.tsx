@@ -155,7 +155,13 @@ export default function App() {
     load()
   }
 
+  const starting = useRef(false) // right after launch a start waits for the login shell; a second click must not start a second chat
   async function newChat(root: string, repo: string, name?: string, prompt?: string) {
+    if (starting.current) return false
+    starting.current = true
+    try { return await startNew(root, repo, name, prompt) } finally { starting.current = false }
+  }
+  async function startNew(root: string, repo: string, name?: string, prompt?: string) {
     setError(null)
     setLastProj({ root, name: repo })
     const r = await api.startChat(root, repo, name, prompt, browsers.find((b) => !b.chatId && b.root === root && b.repo === repo)?.id)
