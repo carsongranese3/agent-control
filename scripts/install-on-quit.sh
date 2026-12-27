@@ -8,6 +8,12 @@ STATE=$REPO/release
 APP_NAME="Agent Control.app"
 mkdir -p "$STATE"
 
+# A dialog, not a notification: macOS silently drops osascript's notifications until Script Editor is allowed to send them.
+popup() { # message, buttons (the last is the default); prints the button pressed, nothing after 10 minutes
+  osascript -e 'on run a' -e 'activate' -e 'set b to rest of a' \
+    -e 'button returned of (display dialog (item 1 of a) with title "Agent Control" buttons b default button (count of b) giving up after 600)' -e 'end run' "$@"
+}
+
 if [[ "${1:-}" != "--run" ]]; then
   nohup "$0" --run >>"$STATE/install-on-quit.log" 2>&1 &
   exit 0
@@ -28,12 +34,13 @@ stamp=$( { git rev-parse HEAD; git diff HEAD; git ls-files --others --exclude-st
 
 echo "$(date '+%F %T') building $stamp"
 export PATH=~/.nvm/versions/node/v24.16.0/bin:$PATH
-npm run dist || { echo "$(date '+%F %T') build failed"; osascript -e 'display notification "Build failed, see release/install-on-quit.log" with title "Agent Control update"'; exit 1; }
+npm run dist || { echo "$(date '+%F %T') build failed"; popup "The new version failed to build. See release/install-on-quit.log" OK; exit 1; }
 
 echo "$(date '+%F %T') built; waiting for the app to quit"
 while pgrep -f "/Applications/$APP_NAME/Contents/MacOS/" >/dev/null; do sleep 5; done
 
-rm -rf "/Applications/$APP_NAME" && ditto "$STATE/mac-arm64/$APP_NAME" "/Applications/$APP_NAME" || { echo "$(date '+%F %T') install failed"; exit 1; }
+rm -rf "/Applications/$APP_NAME" && ditto "$STATE/mac-arm64/$APP_NAME" "/Applications/$APP_NAME" || { echo "$(date '+%F %T') install failed"; popup "The new version failed to install. See release/install-on-quit.log" OK; exit 1; }
 echo "$stamp" >"$STATE/installed.stamp"
 echo "$(date '+%F %T') installed"
-osascript -e 'display notification "Installed the new build in /Applications" with title "Agent Control update"'
+[[ $(popup "The new version is installed." Later Open) == Open ]] && open "/Applications/$APP_NAME"
+exit 0
