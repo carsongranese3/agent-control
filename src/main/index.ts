@@ -37,7 +37,7 @@ const entryRoots = (): Root[] => ENTRY_IDS.map((id) => {
 })
 let store: RootStore // created in whenReady (needs userData)
 const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources')
-const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop']
+const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop']
 
 app.setName('Agent Control')
 // api.md §8: the browser webview's file scheme. Privileged before ready; handled only on the browser session.
@@ -303,7 +303,7 @@ function askTerminal(chatId: string, title: string, gone?: AbortSignal): Promise
     const timer = setTimeout(() => ctl.abort(), T.terminalAsk.waitMs)
     try {
       const ok = (await showAsk(c, title, ctl.signal)) && !ctl.signal.aborted
-      if (!ok) quietUntil.set(chatId, Date.now() + (gone?.aborted ? Math.min(5000, T.terminalAsk.coolMs) : T.terminalAsk.coolMs)) // shorter when Claude itself stopped waiting
+      if (!ok) quietUntil.set(chatId, Date.now() + T.terminalAsk.coolMs) // also when Claude stopped waiting: a shorter wait would let it reopen the box in a loop
       return ok
     } finally { clearTimeout(timer) }
   }).catch((e) => { console.error('[terminal_read] not asked:', (e as Error).message); return false })
@@ -336,7 +336,7 @@ const pointed = new Map<string, { tabId: number; url: string; device?: string; p
 type Note = [message: string, screenshot: string] | 'enter' // 'enter': typed, but a prompt came up before it could be submitted
 const held = new Map<string, Note[]>() // by chat id
 const chatOfBrowser = (id: string) => chats.list().find((c) => c.browserId === id && c.status !== 'exited' && c.status !== 'unknown') // status off: a permission prompt can't be seen
-const blocked = (id: string) => chats.get(id)?.needsReason === 'permission' // it would take typed text and Enter as its answer
+const blocked = (id: string) => !!chats.get(id)?.noTyping // a prompt would take typed text and Enter as its answer
 function dropPoints(chatId: string) {
   pointed.delete(chatId)
   held.delete(chatId)

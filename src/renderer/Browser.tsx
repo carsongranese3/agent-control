@@ -106,7 +106,7 @@ export function Browser({ id: browserId, root, repo, chat, shown, open, ensure }
   }
   // Another tab or a gone page: over. Out of sight, choosing ends, but a note being written waits. A held note is sent once the prompt is answered.
   useEffect(() => { if (point && point.step !== 'held' && (noPoint || point.tabId !== active.id || (!shown && point.step === 'pick'))) endPoint() }, [shown, noPoint, active.id]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (point?.step === 'held' && chat?.needsReason !== 'permission') setPoint(null) }, [point, chat?.needsReason])
+  useEffect(() => { if (point?.step === 'held' && !chat?.noTyping) setPoint(null) }, [point, chat?.noTyping])
   useEffect(() => { if (!shown) setFull(false) }, [shown])
 
   // Esc from the app (capture, so it doesn't also go Back) or from inside the page ends Point first, then leaves full screen.
@@ -222,7 +222,7 @@ export function Browser({ id: browserId, root, repo, chat, shown, open, ensure }
       {point && (
         <form className="bpoint" aria-label="Point" onSubmit={(e) => { e.preventDefault(); sendNote() }}>
           {point.step === 'pick' ? <span className="muted small grow" role="status">Click what you want to change, or drag over an area. Esc cancels.</span>
-            : point.step === 'held' ? <span className="muted small grow" role="status">Your note goes to {chat?.title} once you answer its permission prompt.</span>
+            : point.step === 'held' ? <span className="muted small grow" role="status">Your note goes to {chat?.title} once you've answered what it's asking.</span>
             : <>
               <span className="mono small bwhat" title={point.what}>{point.what}</span>
               <input className="field grow" aria-label="What should change?" placeholder="What should change?" autoFocus autoComplete="off" maxLength={2000}

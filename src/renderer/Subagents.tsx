@@ -47,7 +47,7 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
   if (!agents.includes(agent)) setAgent(BUILT_IN[0])
   // A permission prompt would take the typed text and Enter as its answer.
   const off = !chat ? 'Open a chat first' : chat.status === 'exited' ? 'This chat exited'
-    : chat.needsReason === 'permission' ? 'Answer the permission prompt first' : blockedReason
+    : chat.noTyping ? "Answer what it's asking first" : blockedReason
 
   const newest = [...list].reverse()
   const running = newest.filter((a) => a.state === 'running'), finished = newest.filter((a) => a.state !== 'running')

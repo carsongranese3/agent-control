@@ -30,7 +30,7 @@ Today a Browser belongs to a project, so two chats in one project share tabs.
 1. A **Point** button in the Browser toolbar. With a page open, hovering outlines the element under the pointer; a click picks it without triggering the page. Dragging marks a rectangle instead, and the chat gets its size, position, the text inside it and the element around it, with the rectangle drawn on the screenshot. Esc, the button again or leaving the Browser tab cancels. While the user is choosing, `browser_click`, `browser_type` and `browser_press_key` are refused on that tab, so Claude's click can't be taken for theirs.
 2. A bar under the toolbar shows what was picked (`button "Save"`) and a note field. Enter sends, Esc cancels. An empty note can't be sent. A note being written waits while the user looks at another tab or chat.
 3. The chat that owns the Browser gets one message: the note, the page address and tab id, the element (tag, label, selector, size and position, device if one is emulated) and a screenshot with the element outlined. It is submitted at once; if Claude is busy, Claude Code queues it.
-4. While the chat waits on a permission prompt the message is held and sent when the prompt is answered. The bar says so. Ending the chat drops it.
+4. While a permission prompt is open in the chat (also one behind other agents' work), or it hasn't started yet (the trust question), the message is held and sent when the prompt is answered. The bar says so. Ending the chat drops it.
 5. In the project Browser, Point is disabled: "Open a chat first". For an exited chat: "This chat exited".
 
 **How**
@@ -41,7 +41,7 @@ Today a Browser belongs to a project, so two chats in one project share tabs.
 
 **Limits**
 - Inside an embedded frame (a Claude artifact is one) Point selects the whole frame, so the click position is also marked on the screenshot and sent with the note.
-- Text already half-typed in the chat's prompt is sent along with the note, as with New subagent.
+- Text already half-typed in the chat's prompt is sent along with the note, as with New subagent. Text from the page can't run or attach anything there.
 - A menu that only stays open while hovered closes when picking starts.
 - An MCP server's own question box in a chat doesn't count as a permission prompt, so a note sent then is typed into it (as New subagent does).
 - Later, not now: freehand drawing, several notes in one go, starting a new chat from Point.

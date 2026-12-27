@@ -18,7 +18,7 @@ test('SEC data dir is 0700, socket and settings file are 0600; settings hold onl
   const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
   expect(Object.keys(s)).toEqual(['hooks', 'permissions'])
   expect(s.permissions).toEqual({ allow: ['mcp__agent-control__terminal_read'] }) // the app's own box asks
-  expect(Object.keys(s.hooks).sort()).toEqual(['Interrupt', 'Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
+  expect(Object.keys(s.hooks).sort()).toEqual(['Interrupt', 'Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'SessionStart', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
   for (const g of Object.values<any>(s.hooks)) {
     expect(g).toHaveLength(1)
     expect(g[0].matcher).toBeUndefined()
@@ -31,7 +31,7 @@ test('a Claude Code older than 2.1.335 gets no Interrupt hook (it would warn abo
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   await api.start(h, 'alpha') // waits for the claude version check
   const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
-  expect(Object.keys(s.hooks)).toHaveLength(10)
+  expect(Object.keys(s.hooks)).toHaveLength(11)
   expect(s.hooks.Interrupt).toBeUndefined()
 })
 

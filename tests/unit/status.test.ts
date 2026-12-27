@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Chat, ChatCommand } from '../../src/shared/types'
-import { applyStatus, applySubagent, applyTool, runningOf, stopSubagents, subagentsOf, REPORT_MAX, type Hook, type SubState, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
+import { applyPrompts, applyStatus, applySubagent, applyTool, runningOf, stopSubagents, subagentsOf, REPORT_MAX, type Hook, type SubState, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
 
 const ID = '123e4567-e89b-42d3-a456-426614174000'
 const chat = (o: Partial<Chat> = {}): Chat => ({ id: ID, root: 'default', repo: 'a', browserId: 'b', title: 't', status: 'working', statusSince: 1, startedAt: 1, ...o })
@@ -146,7 +146,7 @@ describe('ChatManager Stop with work in flight', () => {
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou: (c) => needs.push(c), onRemoved() {} }, async () => [])
     // bypass pty: register an entry directly
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], seq: 0, lastHook: 0 })
     m.hook('c', { event: 'SubagentStart', agentId: 'a' })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(10_000)
@@ -166,7 +166,7 @@ describe('ChatManager Stop with work in flight', () => {
     vi.useFakeTimers()
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou() {}, onRemoved() {} }, async () => [5])
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], seq: 0, lastHook: 0 })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(4_000)
     m.hook('c', { event: 'PreToolUse' })
@@ -263,5 +263,33 @@ describe('subagent tracking', () => {
     applyTool(c, { event: 'SubagentStop', agentId: 'a1' }, 3); expect(c).toEqual([])
     applyTool(c, { event: 'PreToolUse', agentId: 'a2', bash: { id: 's2', command: 'x', background: false } }, 4)
     applyTool(c, { event: 'Exit' }, 5); expect(c).toEqual([])
+  })
+})
+
+describe('open permission prompts', () => {
+  const id = '0b9c1d5e-1111-4222-8333-444455556666'
+  const hk = (o: object) => parseWire(Buffer.from(`${id}\n${JSON.stringify(o)}`))!.hook
+  const bash = (event: string, command: string, agent_id?: string) => hk({ hook_event_name: event, tool_name: 'Bash', tool_input: { command }, agent_id })
+  it('closes only for its own call, turn or agent', () => {
+    const open: string[] = []
+    applyPrompts(open, bash('PermissionRequest', 'rm x'))
+    applyPrompts(open, bash('PermissionRequest', 'rm y', 'ag'))
+    for (const h of [bash('PostToolUse', 'ls'), bash('PostToolUse', 'rm x', 'ag'), bash('PreToolUse', 'rm x'), hk({ hook_event_name: 'SubagentStop', agent_id: 'other' })]) applyPrompts(open, h)
+    expect(open).toHaveLength(2)
+    applyPrompts(open, bash('PostToolUse', 'rm x'))
+    expect(open).toHaveLength(1)
+    applyPrompts(open, hk({ hook_event_name: 'Stop' }))
+    expect(open).toHaveLength(1) // a background agent's prompt outlives the turn
+    applyPrompts(open, hk({ hook_event_name: 'SubagentStop', agent_id: 'ag' }))
+    expect(open).toEqual([])
+  })
+  it('a denied call closes with the turn; an answered question closes although its input changed', () => {
+    const open: string[] = []
+    applyPrompts(open, bash('PermissionRequest', 'rm x'))
+    applyPrompts(open, hk({ hook_event_name: 'Interrupt' }))
+    expect(open).toEqual([])
+    applyPrompts(open, hk({ hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: { q: 1 } }))
+    applyPrompts(open, hk({ hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_input: { q: 1, answers: {} } }))
+    expect(open).toEqual([])
   })
 })

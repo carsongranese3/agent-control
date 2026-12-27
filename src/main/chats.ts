@@ -1,13 +1,13 @@
 import * as pty from 'node-pty'
 import type { Chat, ChatCommand, ChatSubagent } from '../shared/types'
-import { applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState } from './status'
+import { applyPrompts, applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState } from './status'
 import { backgroundShells } from './procs'
 
 // shortcut: scrollback capped by characters, not lines (trimmed from the front); switch to a line ring if memory matters
 const MAX_SCROLLBACK = 2_000_000
 
 interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; lastOutput: number; exited: boolean
-  cmds: ChatCommand[]; subs: SubState; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number
+  cmds: ChatCommand[]; subs: SubState; prompts: string[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number
   interrupted?: { at: number; byUser: boolean } } // the turn ended by an Interrupt, not a Stop
 
 /** Background shell pids under a chat's claude pid, minus the baseline. Injectable for tests. */
@@ -42,7 +42,8 @@ export class ChatManager {
 
   start(o: StartOpts): Chat {
     const proc = pty.spawn(o.file, o.args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: o.cwd, env: o.env })
-    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, seq: 0, lastHook: 0 }
+    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, prompts: [], seq: 0, lastHook: 0 }
+    if (o.chat.status !== 'unknown') o.chat.noTyping = true // until its first hook: before that it may be asking whether to trust the folder
     this.entries.set(o.chat.id, e)
     proc.onData((d) => {
       e.buf += d
@@ -64,6 +65,7 @@ export class ChatManager {
       e.chat.statusSince = Date.now()
       delete e.chat.needsReason
       delete e.chat.message
+      delete e.chat.noTyping
       this.h.onChange()
       this.h.onNeedsYou({ ...e.chat })
     })
@@ -74,14 +76,17 @@ export class ChatManager {
   hook(id: string, hook: Hook): boolean {
     const e = this.entries.get(id)
     if (!e) return false
-    e.lastHook = Date.now()
     const ev = hook.event
+    applyPrompts(e.prompts, hook)
+    if (ev === 'SessionStart') { this.typing(e); return true } // only says claude is up (also after /clear and a compact)
+    e.lastHook = Date.now()
     if (applySubagent(e.subs, hook, Date.now())) this.subsChanged(e)
     this.tools(e, hook)
     if (ev === 'Interrupt') this.stopForeground(e)
     if (ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') {
       this.cancel(e)
       if (ev === 'Interrupt') e.interrupted = { at: e.lastHook, byUser: hook.source === 'user' }
+      this.typing(e)
       void this.settle(e)
       return true
     }
@@ -91,7 +96,16 @@ export class ChatManager {
       void this.probe(e.proc.pid, b).then((p) => p.forEach((x) => b.add(x)))
     }
     this.apply(e, mapHook(hook))
+    this.typing(e)
     return true
+  }
+
+  /** Chat.noTyping, after each hook. */
+  private typing(e: Entry) {
+    const no = e.prompts.length > 0 || e.chat.needsReason === 'permission'
+    if (e.exited || no === !!e.chat.noTyping) return
+    if (no) e.chat.noTyping = true; else delete e.chat.noTyping
+    this.h.onChange()
   }
 
   /** Update the command log; chats:changed only if Chat.running changed (the exit path's own onChange follows). */
@@ -119,7 +133,7 @@ export class ChatManager {
   private stopForeground(e: Entry) {
     const was = e.subs.list.filter((a) => a.state === 'running')
     if (!stopSubagents(e.subs, Date.now(), true)) return
-    for (const a of was) if (a.state !== 'running') this.tools(e, { event: 'SubagentStop', agentId: a.id }) // drops its running commands
+    for (const a of was) if (a.state !== 'running') { const h = { event: 'SubagentStop', agentId: a.id }; this.tools(e, h); applyPrompts(e.prompts, h) } // drops its running commands and prompts
     this.subsChanged(e)
   }
 
@@ -146,8 +160,8 @@ export class ChatManager {
     if (busy) e.waitStart ??= now
     const step = settleStep({ busy, waiting: e.waitStart !== undefined, waitedMs: now - (e.waitStart ?? now), quietMs: now - e.lastHook })
     const i = e.interrupted
-    if (step === 'finish') { this.cancel(e); return this.apply(e, { status: 'needs_you', reason: 'finished' }, i?.byUser && now - i.at < INTERRUPT_QUIET_MS) }
-    if (i && e.chat.needsReason === 'permission') this.apply(e, { status: 'working' }) // Esc at the prompt: it's gone, background work isn't
+    if (step === 'finish') { this.cancel(e); this.apply(e, { status: 'needs_you', reason: 'finished' }, i?.byUser && now - i.at < INTERRUPT_QUIET_MS); return this.typing(e) }
+    if (i && e.chat.needsReason === 'permission') { this.apply(e, { status: 'working' }); this.typing(e) } // Esc at the prompt: it's gone, background work isn't
     e.timer = setTimeout(() => void this.settle(e), RECHECK_MS)
   }
 

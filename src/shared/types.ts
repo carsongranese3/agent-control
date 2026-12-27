@@ -33,6 +33,7 @@ export interface Chat {
   status: ChatStatus
   needsReason?: NeedsReason    // present only when status === 'needs_you'
   message?: string             // hook text, plain text, max 500 chars
+  noTyping?: true              // a permission prompt is open (even while other work shows Working), or claude hasn't started yet: typed text and Enter would answer it
   statusSince: number          // when the current status/reason began
   startedAt: number
   exitCode?: number            // present only when status === 'exited'

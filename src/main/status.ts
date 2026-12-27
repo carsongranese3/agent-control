@@ -1,16 +1,17 @@
+import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import type { Chat, ChatCommand, ChatSubagent, NeedsReason } from '../shared/types'
 
 export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
-  agentType?: string; report?: string; source?: string
+  agentType?: string; report?: string; source?: string; call?: string
   bash?: { id: string; command: string; description?: string; background: boolean; output?: string }
   agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean } }
 export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; message?: string } | null
 
 /** Not a Claude Code hook: sent by resources/bin/open when a chat opens a web URL (api.md §3). */
 export const OPEN_URL = 'AgentControlOpenUrl'
-const ALLOWED = new Set(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
+const ALLOWED = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
   'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', OPEN_URL])
 const INPUT_TYPES = new Set(['idle_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -29,6 +30,7 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (typeof event !== 'string' || !ALLOWED.has(event)) return null
   const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
   const hook: Hook = { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), agentId: typeof p.agent_id === 'string' && p.agent_id.length <= 128 ? p.agent_id : undefined, url: s(p.url), transcriptPath: s(p.transcript_path) }
+  if (hook.toolName && PROMPT_EVENTS.has(event)) hook.call = callOf(hook, p.tool_input)
   if (p.tool_name === 'Bash') hook.bash = bashOf(p)
   const at = s(p.agent_type)?.trim().slice(0, 100)
   if (at) hook.agentType = at
@@ -36,6 +38,22 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (event === 'SubagentStop') { const r = s(p.last_assistant_message)?.slice(0, REPORT_MAX); if (r?.trim()) hook.report = r }
   if (p.tool_name === 'Agent' || p.tool_name === 'Task') hook.agentTool = agentToolOf(p) // 'Task' = older Claude Code
   return { chatId, hook }
+}
+
+// ---- Open permission prompts (api.md §3 "Safe to type"). The lane can't say: another agent's hook turns it Working while a prompt is still up.
+const PROMPT_EVENTS = new Set(['PermissionRequest', 'PostToolUse', 'PostToolUseFailure'])
+const ANSWERED_IN_INPUT = new Set(['AskUserQuestion', 'ExitPlanMode']) // their input changes with the answer
+/** Names a tool call: PermissionRequest carries no tool_use_id, so agent, tool and input stand in for it. */
+const callOf = (h: Hook, input: unknown) =>
+  `${h.agentId ?? ''}|${h.toolName}|${ANSWERED_IN_INPUT.has(h.toolName!) ? '' : createHash('sha256').update(JSON.stringify(input) ?? '').digest('hex')}`
+
+/** Mutates the list of prompts still open. One closes when its own call ends, or its agent's turn does; when unsure it stays open. */
+export function applyPrompts(open: string[], h: Hook) {
+  const drop = (agent: string) => { for (let i = open.length - 1; i >= 0; i--) if (open[i].startsWith(agent + '|')) open.splice(i, 1) }
+  if (h.event === 'PermissionRequest') { open.push(h.call ?? `${h.agentId ?? ''}|`) }
+  else if (h.event === 'PostToolUse' || h.event === 'PostToolUseFailure') { const i = h.call ? open.indexOf(h.call) : -1; if (i >= 0) open.splice(i, 1) }
+  else if (h.event === 'UserPromptSubmit' || h.event === 'Stop' || h.event === 'StopFailure' || h.event === 'Interrupt') drop('')
+  else if (h.event === 'SubagentStop' && h.agentId) drop(h.agentId)
 }
 
 /** Bash fields of a Pre/Post hook (api.md §3 "Bash command tracking"); undefined = not trackable. */

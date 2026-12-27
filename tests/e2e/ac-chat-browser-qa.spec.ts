@@ -200,7 +200,7 @@ test('several held notes are each submitted, in order, once the prompt is answer
   await expect.poll(async () => (await chat('c1')).needsReason).toBe('permission')
   for (const t of ['held-one', 'held-two', 'held-three']) {
     await startPick('/a'); await click('/a'); await note().fill(t); await note().press('Enter')
-    await expect(layer().getByRole('status')).toContainText('permission prompt')
+    await expect(layer().getByRole('status')).toContainText('answered what')
   }
   expect(await scroll(c.id)).not.toContain('held-')
   await api.write(h, c.id, ':work\n')

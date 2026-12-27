@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { copyFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -205,16 +205,53 @@ test('Point: the note, element and screenshot reach the chat; the page never see
   await pickIt()
   await note.fill('held note')
   await note.press('Enter')
-  await expect(layer().getByRole('status')).toContainText('once you answer its permission prompt')
+  await expect(layer().getByRole('status')).toContainText('once you\'ve answered what it\'s asking')
   await p.waitForTimeout(800)
   expect(await seen()).not.toContain('held note')
   await api.write(h, c.id, ':work\n')
   await expect.poll(seen).toContain('held note')
   await expect(layer().getByRole('status')).toHaveCount(0)
 
+  // another agent's hook turns the chat Working while the prompt is still up: the note's Enter would approve it
+  await p.waitForTimeout(900)
+  await api.write(h, c.id, ':ask\n')
+  await expect.poll(async () => (await chat('c1')).needsReason).toBe('permission')
+  await pickIt()
+  await note.fill('second held note')
+  await note.press('Enter')
+  await api.write(h, c.id, ':bashfail ls\n')
+  await expect.poll(async () => (await chat('c1')).status).toBe('working')
+  await p.waitForTimeout(800)
+  expect(await seen()).not.toContain('second held note')
+  await expect(layer().getByRole('status')).toBeVisible()
+  await api.write(h, c.id, ':answer\n')
+  await expect.poll(seen).toContain('second held note')
+
   // B6
   await p.evaluate((id) => window.agentControl.endChat(id), c.id)
   await expect.poll(() => existsSync(dir)).toBe(false)
+})
+
+test('Point: a chat still asking whether to trust the folder gets no typing', async () => {
+  h = await launchWith({ setup: (f) => writeFileSync(join(f.reposRoot, 'alpha', '.untrusted'), '') })
+  await newChatIn(h, 'alpha', undefined, 'c1')
+  await expect.poll(() => chat('c1')).toBeTruthy()
+  const c = await chat('c1')
+  const seen = async () => (await api.scrollback(h, c.id)).data
+  await browserTab().click()
+  await openPage('/p')
+  await layer().getByRole('button', { name: 'Point' }).click()
+  await expect.poll(() => guest('/p', `!!document.querySelector('[popover]')`)).toBe(true)
+  await h.app.evaluate(({ webContents }) => { const g = webContents.getAllWebContents().find((w) => w.getType() === 'webview')!
+    for (const type of ['mouseDown', 'mouseUp'] as const) g.sendInputEvent({ type, x: 150, y: 120, button: 'left', clickCount: 1 }) })
+  const note = layer().getByRole('textbox', { name: 'What should change?' })
+  await note.fill('too early')
+  await note.press('Enter')
+  await expect(layer().getByRole('status')).toBeVisible()
+  await h.page.waitForTimeout(800)
+  expect(await seen()).not.toContain('too early')
+  await api.write(h, c.id, ':trust\n')
+  await expect.poll(seen).toContain('too early')
 })
 
 test('Show browsers brings the chat itself on screen, not only its project', async () => {

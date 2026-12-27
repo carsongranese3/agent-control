@@ -14,7 +14,12 @@ function fire(event, extra = {}) {
     spawnSync('/bin/sh', ['-c', h.command], { input: JSON.stringify({ hook_event_name: event, ...extra }), env: process.env, timeout: 5000 })
   }
 }
+const ASKED = { tool_name: 'Bash', tool_use_id: 'asked', tool_input: { command: 'rm x' } }
 const cmds = {
+  ':trust': () => fire('SessionStart', { source: 'startup' }),
+  // a real permission prompt for one Bash call, and its answer
+  ':ask': () => { fire('PreToolUse', ASKED); fire('PermissionRequest', { ...ASKED, tool_use_id: undefined }) },
+  ':answer': () => fire('PostToolUse', { ...ASKED, tool_response: { stdout: '', stderr: '' } }),
   ':work': () => fire('UserPromptSubmit'),
   ':perm': () => fire('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }),
   ':idle': () => fire('Notification', { notification_type: 'idle_prompt' }),
@@ -22,6 +27,8 @@ const cmds = {
   ':esc': () => fire('Interrupt', { source: 'user', reason: 'stop' })
 }
 console.log('MCP_ARGS ' + JSON.stringify(argv))
+// a repo holding `.untrusted` acts like Claude Code's trust question: no hook until `:trust`
+if (!fs.existsSync('.untrusted')) fire('SessionStart', { source: 'startup' })
 console.log('stub claude ready')
 require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const t = line.trim()
