@@ -91,8 +91,8 @@ test('keyboard picks a chat, a project, a skill and Settings; the picking Enter 
   await p.keyboard.press('Enter')
   await expect(p.getByRole('heading', { level: 1, name: 'Settings' })).toBeFocused()
 
-  // every switch on the Settings page can be found by its name
-  const names = await p.getByRole('switch').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).labels![0].textContent!))
+  // every setting on the Settings page can be found by its name
+  const names = await p.locator('.settings').locator('select, [role=switch]').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).labels![0].textContent!))
   for (const n of names) {
     await find(n)
     await expect(options()).toHaveText([n])

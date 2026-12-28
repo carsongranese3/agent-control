@@ -146,3 +146,24 @@ describe('New subagent box', () => {
     expect(loadFlags(file).noNewSubagent).toBe(false)
   })
 })
+
+describe('Coding agent and Claude model', () => {
+  it('default to claude and no model, persist, and drop bad values', () => {
+    const dir = tmp(), def = tmp(), file = join(dir, 'roots.json')
+    const s = new RootStore(file, def)
+    expect([s.agent, s.model]).toEqual(['claude', ''])
+    s.setFlag('agent', 'codex')
+    s.setFlag('model', 'claude-opus-5-6')
+    const again = new RootStore(file, def)
+    expect([again.agent, again.model]).toEqual(['codex', 'claude-opus-5-6'])
+    s.setFlag('agent', 'claude')
+    s.setFlag('model', '')
+    expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')))).toEqual(['roots', 'entries'])
+    for (const model of ['--dangerously-skip-permissions', 'a b', 'opus\n', 5]) {
+      writeFileSync(file, JSON.stringify({ agent: 'rm', model }))
+      expect(loadFlags(file)).toMatchObject({ agent: 'claude', model: '' })
+    }
+    writeFileSync(file, '{"model":"opus[1m]"}')
+    expect(loadFlags(file).model).toBe('opus[1m]')
+  })
+})

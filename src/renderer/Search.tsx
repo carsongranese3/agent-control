@@ -6,8 +6,8 @@ import { guardKeys, LANE_COLOR } from './util'
 
 const api = window.agentControl
 const LISTS = [['skills', 'Skills'], ['agents', 'Agents'], ['plugins', 'Plugins']] as const
-// The switch labels on the Settings page (Settings.tsx); ac-search.spec.ts fails if they drift.
-const SWITCHES = ['Chats use Chrome', 'Show browsers Claude opens', 'New subagent box', 'Open at login']
+// The setting labels on the Settings page (Settings.tsx); ac-search.spec.ts fails if they drift.
+const SETTINGS = ['Coding agent', 'Claude model', 'Chats use Chrome', 'Show browsers Claude opens', 'New subagent box', 'Open at login']
 
 interface Props {
   chats: Chat[]
@@ -68,7 +68,7 @@ function Box({ chats, projects, roots, pages, onChat, onProject, onItem, onSetti
     ...(lists ?? []).flatMap((l, n) => l.map((it, i): Result => ({
       id: `${LISTS[n][0]}:${i}`, group: LISTS[n][1], title: it.name, note: it.group ?? undefined, open: () => onItem(LISTS[n][0], LISTS[n][1], it.file)
     }))),
-    ...SWITCHES.map((s): Result => ({ id: `set:${s}`, group: 'Settings', title: s, open: onSettings }))
+    ...SETTINGS.map((s): Result => ({ id: `set:${s}`, group: 'Settings', title: s, open: onSettings }))
   ]
   const groups = rank(all, query)
   const flat = groups.flatMap((g) => g.items)

@@ -1,8 +1,12 @@
 import { useEffect, useId, useState } from 'react'
+import type { NewChatSettings } from '../shared/types'
 
 const api = window.agentControl
 
-// The Settings page (rail gear). Each switch reads its value from main and shows what main saved.
+// Aliases follow the latest version; an exact ID stays on one.
+const MODELS = [['', "Claude Code's default"], ['opus', 'Opus'], ['fable', 'Fable'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']] as const
+
+// The Settings page (rail gear). Each control reads its value from main and shows what main saved.
 export function Settings() {
   const [chrome, setChrome] = useState<boolean | null>(null)
   const [login, setLogin] = useState<boolean | null>(null)
@@ -15,6 +19,7 @@ export function Settings() {
         <h1 id="board-h1" tabIndex={-1}>Settings</h1>
       </header>
       <section className="settings">
+        <NewChat />
         <Row label="Chats use Chrome" on={chrome} onChange={(v) => api.setChrome(v).then(setChrome)}
           hint="New chats use Claude in Chrome: your real Chrome, signed in as you. Off: chats use the in-app Browser tab. Chats already open keep their mode." />
         <Row label="Show browsers Claude opens" on={show} onChange={(v) => api.setShowBrowser(v).then(setShow)}
@@ -24,6 +29,51 @@ export function Settings() {
         <Row label="Open at login" on={login} onChange={(v) => api.setOpenAtLogin(v).then(setLogin)}
           hint="Start Agent Control in the menu bar when you log in to your Mac." />
       </section>
+    </>
+  )
+}
+
+function NewChat() {
+  const id = useId()
+  const [s, setS] = useState<NewChatSettings | null>(null)
+  const [exact, setExact] = useState(false) // the ID box is open
+  const [bad, setBad] = useState(false)
+  useEffect(() => { api.getNewChat().then((v) => { setS(v); setExact(!MODELS.some(([m]) => m === v.model)) }) }, [])
+  const saveModel = async (v: string) => {
+    const model = await api.setModel(v)
+    setS((o) => o && { ...o, model })
+    setBad(model !== v)
+    if (model === v) setExact(!MODELS.some(([m]) => m === v))
+  }
+  return (
+    <>
+      <div className="setrow">
+        <div>
+          <label htmlFor={`${id}-agent`} className="setname">Coding agent</label>
+          <p id={`${id}-agent-hint`} className="muted small">What New chat starts. Codex and Gemini run as a plain terminal: no status, browser tools or Resume.</p>
+        </div>
+        <select id={`${id}-agent`} className="field" aria-describedby={`${id}-agent-hint`} value={s?.agent ?? ''} disabled={!s}
+          onChange={(e) => api.setAgent(e.target.value).then((agent) => setS((o) => o && { ...o, agent }))}>
+          {s?.agents.map((a) => <option key={a.id} value={a.id} disabled={!a.found}>{a.name}{a.found ? '' : ' (not installed)'}</option>)}
+        </select>
+      </div>
+      <div className="setrow">
+        <div>
+          <label htmlFor={`${id}-model`} className="setname">Claude model</label>
+          <p id={`${id}-model-hint`} className="muted small">New Claude chats start on it. Change one chat with /model.</p>
+        </div>
+        <div className="setmodel">
+          <select id={`${id}-model`} className="field" aria-describedby={`${id}-model-hint`} value={exact ? 'exact' : s?.model ?? ''} disabled={!s}
+            onChange={(e) => { if (e.target.value === 'exact') setExact(true); else saveModel(e.target.value) }}>
+            {MODELS.map(([m, name]) => <option key={m} value={m}>{name}</option>)}
+            <option value="exact">Exact model ID…</option>
+          </select>
+          {exact && <input className="field" aria-label="Exact model ID" placeholder="claude-opus-5-6" spellCheck={false} defaultValue={s?.model}
+            aria-invalid={bad} aria-describedby={bad ? `${id}-bad` : undefined}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} onBlur={(e) => saveModel(e.target.value.trim())} />}
+          {bad && <p id={`${id}-bad`} role="alert" className="err small">Not saved. Check the model ID.</p>}
+        </div>
+      </div>
     </>
   )
 }

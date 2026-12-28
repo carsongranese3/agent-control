@@ -3,6 +3,7 @@ import { accessSync, chmodSync, constants, readFileSync, realpathSync, renameSyn
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { ErrorCode, Root } from '../shared/types'
+import { isAgentId, isModel, type AgentId } from './env'
 import { displayPath } from './repos'
 import { isUuid } from './status'
 
@@ -54,15 +55,18 @@ export function loadRoots(file: string): Stored[] {
   }
 }
 
-/** The Settings flags in roots.json: `"chrome": true` = Chats use Chrome, `"showBrowser": true` = Show browsers Claude opens, `"noNewSubagent": true` = New subagent box off. Anything but `true` is off. */
-export type Flags = { chrome: boolean; showBrowser: boolean; noNewSubagent: boolean }
+/** The Settings flags in roots.json: `"chrome": true` = Chats use Chrome, `"showBrowser": true` = Show browsers Claude opens, `"noNewSubagent": true` = New subagent box off. Anything but `true` is off.
+ *  `"agent"` = Coding agent (absent or unknown: claude), `"model"` = Claude model (absent or invalid: '', Claude Code's own default). */
+export type Flags = { chrome: boolean; showBrowser: boolean; noNewSubagent: boolean; agent: AgentId; model: string }
 export function loadFlags(file: string): Flags {
-  try { const j = JSON.parse(readFileSync(file, 'utf8')); return { chrome: j?.chrome === true, showBrowser: j?.showBrowser === true, noNewSubagent: j?.noNewSubagent === true } } catch { return { chrome: false, showBrowser: false, noNewSubagent: false } }
+  let j: any
+  try { j = JSON.parse(readFileSync(file, 'utf8')) } catch { /* defaults */ }
+  return { chrome: j?.chrome === true, showBrowser: j?.showBrowser === true, noNewSubagent: j?.noNewSubagent === true, agent: isAgentId(j?.agent) ? j.agent : 'claude', model: isModel(j?.model) ? j.model : '' }
 }
 
 function saveRoots(file: string, roots: Stored[], entries: Entries, f: Flags) {
   const tmp = join(dirname(file), `.roots.${process.pid}.tmp`)
-  writeFileSync(tmp, JSON.stringify({ roots, entries, ...(f.chrome ? { chrome: true } : {}), ...(f.showBrowser ? { showBrowser: true } : {}), ...(f.noNewSubagent ? { noNewSubagent: true } : {}) }, null, 2), { mode: 0o600 })
+  writeFileSync(tmp, JSON.stringify({ roots, entries, ...(f.chrome ? { chrome: true } : {}), ...(f.showBrowser ? { showBrowser: true } : {}), ...(f.noNewSubagent ? { noNewSubagent: true } : {}), ...(f.agent !== 'claude' ? { agent: f.agent } : {}), ...(f.model ? { model: f.model } : {}) }, null, 2), { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, file)
 }
@@ -76,8 +80,10 @@ export class RootStore {
   get chrome() { return this.flags.chrome }
   get showBrowser() { return this.flags.showBrowser }
   get noNewSubagent() { return this.flags.noNewSubagent }
+  get agent() { return this.flags.agent }
+  get model() { return this.flags.model }
   /** Throws if roots.json can't be written (nothing applied). */
-  setFlag(k: keyof Flags, on: boolean) { const f = { ...this.flags, [k]: on }; saveRoots(this.file, this.extras, this.entries, f); this.flags = f }
+  setFlag<K extends keyof Flags>(k: K, v: Flags[K]) { const f = { ...this.flags, [k]: v }; saveRoots(this.file, this.extras, this.entries, f); this.flags = f }
 
   /** The chosen folder for a rail entry, or undefined for its default. */
   entry(id: EntryId): string | undefined { return this.entries[id] }

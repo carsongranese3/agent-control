@@ -4,11 +4,11 @@ import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, statSync, unl
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DEVICES, type AppState, type Chat, type ErrorCode, type Result, type Root, type TerminalInfo } from '../shared/types'
+import { DEVICES, type AppState, type Chat, type ErrorCode, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
 import { laneOf, statusLabel } from '../shared/status'
 import { ChatManager } from './chats'
 import { readProjectDocs } from './docs'
-import { captureLoginEnv, claudeVersion, findClaude, knowsInterrupt, withoutClaudeSession } from './env'
+import { AGENTS, captureLoginEnv, claudeVersion, findAgent, findClaude, isAgentId, isModel, knowsInterrupt, withoutClaudeSession } from './env'
 import { createGit } from './git'
 import { createGitHub } from './github'
 import { OpenChats, type OpenRecord } from './resume'
@@ -256,9 +256,15 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   await setupPromise // right after launch: claude found, hooks ready
   const claude = findClaude(loginEnv.PATH)
   setState({ claudeFound: !!claude })
-  if (!claude) return err('CLAUDE_MISSING', 'claude not found on PATH')
+  // Settings: Coding agent. A resumed chat and a first prompt (HQ's /checkup) are Claude Code's own, whatever is chosen.
+  const agent = AGENTS.find((a) => a.id === (resume || prompt !== undefined ? 'claude' : store.agent))!
+  const isClaude = agent.id === 'claude'
+  const file = isClaude ? claude : findAgent(agent.id, loginEnv.PATH)
+  if (!file) return isClaude ? err('CLAUDE_MISSING', 'claude not found on PATH') : err('SPAWN_FAILED', `${agent.name} isn't installed. Choose another coding agent in Settings.`)
+  // Status, browser tools, subagents and Resume all come from Claude Code's hooks and flags: another agent is a plain terminal.
+  const hooks = status.on && isClaude
 
-  if (status.on) await writeHooks(claude).catch((e) => console.error('[status] hooks file not updated:', (e as Error).message)) // claude may have updated itself since launch
+  if (hooks) await writeHooks(file).catch((e) => console.error('[status] hooks file not updated:', (e as Error).message)) // claude may have updated itself since launch
   const id = randomUUID()
   const now = Date.now()
   const repoName = isEntry(root) ? repo as string : r.path.split('/').pop()!
@@ -267,19 +273,19 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   const takes = isUuid(browserId) && !usedBrowsers.has(browserId) && (!b || (b.root === root && b.repo === repoName))
   const chat: Chat = {
     id, root: root as string, repo: repoName, browserId: takes ? browserId as string : randomUUID(), startedAt: now, statusSince: now,
-    title: resume?.title ?? makeTitle(((name as string | undefined) ?? '').slice(0, 1000)), // cap work on an oversized name; the title keeps 80
-    ...(!status.on ? { status: 'unknown' } : { status: 'needs_you', needsReason: resume ? 'finished' : 'new' })
+    title: resume?.title ?? makeTitle(((name as string | undefined) || (isClaude ? '' : `${agent.name} chat`)).slice(0, 1000)), // cap work on an oversized name; the title keeps 80
+    ...(!hooks ? { status: 'unknown' } : { status: 'needs_you', needsReason: resume ? 'finished' : 'new' })
   }
   usedBrowsers.add(chat.browserId)
   // Args array only, never a shell string. The chat name stays in the app; only an optional first prompt is sent to claude.
-  const args = status.on ? ['--settings', settingsFile] : []
-  if (store.chrome) args.push('--chrome') // Settings: Chats use Chrome (the user's real Chrome and its sign-ins)
+  const args = hooks ? ['--settings', settingsFile] : []
+  if (isClaude && store.chrome) args.push('--chrome') // Settings: Chats use Chrome (the user's real Chrome and its sign-ins)
   const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
   // Settings: Show browsers Claude opens. Off: the Playwright plugin (mostly used by subagents) tests in a hidden browser. Agents read the flag.
   env.AGENT_CONTROL_SHOW_BROWSER = store.showBrowser ? '1' : '0'
   env.PLAYWRIGHT_MCP_HEADLESS = store.showBrowser ? 'false' : 'true'
   // api.md §9: the chat's own bearer token in a 0600 config file, so its claude can drive its own Browser.
-  if (status.on && mcp) {
+  if (hooks && mcp) {
     const file = join(mcpDir, `${id}.json`)
     const token = mcp.addChat(id)
     try {
@@ -293,11 +299,14 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   if (status.on) Object.assign(env, { PATH: `${shimDir}:${loginEnv.PATH ?? ''}`, BROWSER: join(shimDir, 'open') })
   // A fresh id we know, so the conversation can be resumed even before a hook names it; claude refuses the two flags together.
   const sessionId = resume?.sessionId ?? randomUUID()
-  args.push(resume ? '--resume' : '--session-id', sessionId)
+  if (isClaude) {
+    if (store.model && !resume) args.push('--model', store.model) // Settings: Claude model. A resumed chat may have switched with /model
+    args.push(resume ? '--resume' : '--session-id', sessionId)
+  }
   if (prompt !== undefined) args.push(prompt as string)
   const auto = resume ? resume.auto : chat.title === 'New chat'
   try {
-    chats.start({ autoTitle: auto, chat, file: claude, args, cwd: r.path, env })
+    chats.start({ autoTitle: auto, chat, file, args, cwd: r.path, env })
   } catch (e) {
     dropMcp(id)
     usedBrowsers.delete(chat.browserId)
@@ -826,6 +835,16 @@ function registerIpc() {
   handle('app:setNewSubagent', true, (v) => {
     if (typeof v === 'boolean') try { store.setFlag('noNewSubagent', !v) } catch (e) { console.error('[roots] could not save New subagent box:', (e as Error).message) }
     return !store.noNewSubagent
+  })
+  const newChat = (): NewChatSettings => ({ agent: store.agent, model: store.model, agents: AGENTS.map((a) => ({ ...a, found: !!findAgent(a.id, loginEnv.PATH) })) })
+  handle('app:getNewChat', { agent: 'claude', model: '', agents: [] }, async () => { await setupPromise; return newChat() }) // the login PATH is known by then
+  handle('app:setAgent', 'claude', (v) => {
+    if (isAgentId(v) && findAgent(v, loginEnv.PATH)) try { store.setFlag('agent', v) } catch (e) { console.error('[roots] could not save Coding agent:', (e as Error).message) }
+    return store.agent
+  })
+  handle('app:setModel', '', (v) => {
+    if (isModel(v)) try { store.setFlag('model', v) } catch (e) { console.error('[roots] could not save Claude model:', (e as Error).message) }
+    return store.model
   })
 }
 

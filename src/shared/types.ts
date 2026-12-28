@@ -90,6 +90,13 @@ export interface AppState {
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
 }
 
+/** Settings: what New chat starts. */
+export interface NewChatSettings {
+  agent: string    // the chosen agent's id
+  model: string    // for Claude Code: an alias or full model id; '' = Claude Code's own default
+  agents: Array<{ id: string; name: string; found: boolean }>   // found = its command is on the login PATH
+}
+
 export type ErrorCode =
   | 'INVALID_ROOT'      // v2: root id is not a known root
   | 'CANCELLED'         // v2: addRoot folder dialog cancelled
@@ -252,6 +259,9 @@ export interface AgentControlApi {
   setShowBrowser(value: boolean): Promise<boolean> // resolves to the saved value (unchanged if the save failed)
   getNewSubagent(): Promise<boolean>               // Settings: New subagent box (on unless roots.json `noNewSubagent`)
   setNewSubagent(value: boolean): Promise<boolean> // resolves to the saved value (unchanged if the save failed)
+  getNewChat(): Promise<NewChatSettings>           // Settings: Coding agent and Claude model
+  setAgent(id: string): Promise<string>            // resolves to the saved id (unchanged if unknown, not installed or the save failed)
+  setModel(model: string): Promise<string>         // resolves to the saved model (unchanged if invalid or the save failed)
   listGitHubRepos(): Promise<GitHubList>                               // never rejects
   cloneGitHubRepo(nameWithOwner: string): Promise<Result<GitHubCloneResult>>
   onBrowserOpen(cb: (m: { chatId: string; url: string; show: boolean }) => void): Unsubscribe  // a chat ran `open <http(s) url>`

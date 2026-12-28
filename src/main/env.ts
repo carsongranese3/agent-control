@@ -59,10 +59,18 @@ export const claudeVersion = (file: string, env: Record<string, string>) => new 
   execFile(file, ['--version'], { env, timeout: 5_000 }, (e, out) => resolve(e ? '' : out)).stdin?.end()
 })
 
-export function findClaude(pathVar: string | undefined): string | null {
+/** The coding agents a new chat can run (Settings: Coding agent). `id` is also the command looked up on PATH. */
+export const AGENTS = [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }, { id: 'gemini', name: 'Gemini CLI' }] as const
+export type AgentId = typeof AGENTS[number]['id']
+export const isAgentId = (v: unknown): v is AgentId => AGENTS.some((a) => a.id === v)
+/** An alias (`opus`) or a full model id. It becomes argv, so it can never start with a dash; '' = Claude Code's own default. */
+export const isModel = (v: unknown): v is string => typeof v === 'string' && /^([a-z0-9][\w.:/@[\]-]{0,199})?$/i.test(v)
+
+export const findClaude = (pathVar: string | undefined) => findAgent('claude', pathVar)
+export function findAgent(cmd: AgentId, pathVar: string | undefined): string | null {
   for (const dir of (pathVar ?? '').split(':')) {
     if (!dir.startsWith('/')) continue
-    const f = join(dir, 'claude')
+    const f = join(dir, cmd)
     try { if (statSync(f).isFile()) { accessSync(f, constants.X_OK); return f } } catch { /* next */ }
   }
   return null
