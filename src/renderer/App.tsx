@@ -214,9 +214,15 @@ export default function App() {
   const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, prev: null }), null)
   const openFromWs = (chatId: string) =>
     go(() => setView({ kind: 'chat', chatId, prev: view?.kind === 'chat' ? view.prev : view }), null)
-  // ⌘J, taken like ⌘K (Search.tsx): in the capture phase, so xterm never sees the key.
+  // ⌘J and ⌘/, taken like ⌘K (Search.tsx): in the capture phase, so xterm never sees the key.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === '/') { // the shortcut list, on the Settings page
+        e.preventDefault()
+        e.stopPropagation()
+        if (!e.repeat && !document.querySelector('dialog:modal')) guard(() => go(() => { setView(null); setTab('settings'); setTeam(null) }, 'keys-h2'))
+        return
+      }
       if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'j') return
       e.preventDefault()
       e.stopPropagation()

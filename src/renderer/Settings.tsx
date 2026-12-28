@@ -6,6 +6,21 @@ const api = window.agentControl
 // Aliases follow the latest version; an exact ID stays on one.
 const MODELS = [['', "Claude Code's default"], ['opus', 'Opus'], ['fable', 'Fable'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']] as const
 
+// Every key the app takes for itself; the rest go to claude. Shown on the Settings page, which ⌘/ opens here.
+const KEYS: [string, string, string][] = [
+  ['⌘K', 'Search chats, projects, pages, skills, agents, plugins and settings', 'Anywhere'],
+  ['⌘J', 'Open the next chat that needs an answer, in any project', 'Anywhere'],
+  ['⌘/', 'Show this list', 'Anywhere but a Browser-tab page'],
+  ['⌘Z', 'Bring back the chat you just ended', 'While the Undo bar shows'],
+  ['Esc', 'Close a menu, then the file preview, then go back', 'Outside a terminal'],
+  ['⌘Esc', 'Leave the terminal', 'In a chat or terminal'],
+  ['⌘F', 'Find', 'In a chat or terminal'],
+  ['⌘↑ ⌘↓', 'Jump between prompts', 'In a project terminal'],
+  ['⌘Enter', 'Commit', 'In Source control'],
+  ['⌘S', 'Save the file', 'While editing a file'],
+  ['Esc', 'Leave full screen', 'In the Browser tab'],
+]
+
 // The Settings page (rail gear). Each control reads its value from main and shows what main saved.
 export function Settings() {
   const [chrome, setChrome] = useState<boolean | null>(null)
@@ -29,6 +44,16 @@ export function Settings() {
         <Row label="Open at login" on={login} onChange={(v) => api.setOpenAtLogin(v).then(setLogin)}
           hint="Start Agent Control in the menu bar when you log in to your Mac." />
       </section>
+      <h2 id="keys-h2" tabIndex={-1} className="keys-h">Keyboard shortcuts</h2>
+      <table className="settings keys">
+        <thead><tr><th>Key</th><th>What it does</th><th>Where</th></tr></thead>
+        <tbody>
+          {KEYS.map(([key, what, where]) => (
+            <tr key={key + where}><th scope="row">{key.split(' ').map((k) => <kbd key={k} className="kbd">{k}</kbd>)}</th><td>{what}</td><td className="muted small">{where}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small keys-note">Every other key in a chat goes to Claude.</p>
     </>
   )
 }

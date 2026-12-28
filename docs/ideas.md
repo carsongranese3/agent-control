@@ -141,8 +141,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
   Start on the last project and tab instead of the Chats board.
 - **Light mode** · M
   Light / Auto / Dark in Settings, as you've picked for your other apps.
-- **Shortcut list** · S
-  Press ⌘/ to see every shortcut. Worth it once there are more than a few.
 - **App updates itself on quit** · S
   The install-on-quit script already does this from Claude Code, with a popup once it's installed. Add a small "New version ready · Restart" note in the app.
 
