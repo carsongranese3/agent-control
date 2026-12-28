@@ -151,6 +151,11 @@ describe('subagent hooks and settle rule', () => {
     expect(shellTrees(rows, 10, new Set([14])).map((c) => c.pid)).toEqual([11, 16])
     expect(shellTrees(rows, 10, new Set()).find((c) => c.pid === 16)?.tree).toEqual([16, 17])
   })
+  it("shellTrees leaves out Claude Code's own git watcher (a chat with only a dev server stayed Working)", () => {
+    const watcher = '/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh /usr/bin/git -c gc.auto=0'
+    const rows = parsePs([`20 10 ${watcher}`, '21 20 /usr/bin/git -c gc.auto=0', `22 20 ${watcher}`, '23 10 R -e shiny::runApp()', '24 10 /bin/zsh -c npm run build'].join('\n'))
+    expect(shellTrees(rows, 10, new Set()).map((c) => c.pid)).toEqual([24])
+  })
 })
 
 describe('ChatManager Stop with work in flight', () => {

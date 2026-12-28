@@ -318,7 +318,10 @@ export function parsePs(text: string): PsRow[] {
 const SHELLS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash'])
 const isShell = (command: string) => SHELLS.has((command.split(/\s+/)[0].split('/').pop() ?? '').replace(/^-/, ''))
 
-/** Shell processes under `root` (not in `baseline`, not the app's own hook scripts), each with its subtree pids. */
+/** Shells that are nobody's command: the app's hook scripts, and the git watcher Claude Code itself keeps running all session (it starts after the baseline). */
+const NOT_WORK = /hook\/(hook|ask)\.sh|^\S*sh -c exec 3<&0; "\$@" & watcher=/
+
+/** Shell processes under `root` (not in `baseline`, not NOT_WORK), each with its subtree pids. */
 export function shellTrees(rows: PsRow[], root: number, baseline: ReadonlySet<number>): { pid: number; tree: number[] }[] {
   const kids = new Map<number, PsRow[]>()
   for (const r of rows) kids.set(r.ppid, [...(kids.get(r.ppid) ?? []), r])
@@ -332,7 +335,7 @@ export function shellTrees(rows: PsRow[], root: number, baseline: ReadonlySet<nu
     for (const k of kids.get(pid) ?? []) {
       if (seen.has(k.pid)) continue
       seen.add(k.pid)
-      if (isShell(k.command) && !/hook\/(hook|ask)\.sh/.test(k.command) && !baseline.has(k.pid)) out.push({ pid: k.pid, tree: sub(k.pid) })
+      if (isShell(k.command) && !NOT_WORK.test(k.command) && !baseline.has(k.pid)) out.push({ pid: k.pid, tree: sub(k.pid) })
       walk(k.pid, seen)
     }
   }
