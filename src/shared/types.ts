@@ -52,6 +52,8 @@ export interface Chat {
   exitCode?: number            // present only when status === 'exited'
   subagents?: { running: number; type: string; since: number }   // running subagents: count, and the latest-started one's agent_type and start (epoch ms); absent when none
   stuck?: { kind: 'quiet' | 'repeating'; since: number }   // Working, but nothing has happened for 10 min, or one command failed 3 times in a row; absent when not
+  mem?: number                 // bytes its process tree holds (claude, its MCP servers, everything it started), sampled every 15 s; absent until the first sample and once exited
+  heavy?: true                 // mem is 2 GB or more, or macOS reports memory pressure and this is the heaviest chat at 500 MB or more
   copy?: { id: string; branch: string; dir: string }   // it runs in its own copy of the repo (Copy.id); dir = the copy's folder, repo-relative
   handingOff?: true            // Hand off was pressed and Claude's summary hasn't come yet (cleared when its turn ends)
   running?: { text: string; since: number }   // latest-started in-flight non-background Bash command: text = description if non-empty, else command; since = epoch ms; absent when none

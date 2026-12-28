@@ -26,3 +26,6 @@ export const waitingText = (w: NonNullable<Chat['waitingOn']>) => `Waiting on ${
 /** Why a Working chat is flagged (Chat.stuck). */
 export const stuckText = (s: NonNullable<Chat['stuck']>, now: number) =>
   s.kind === 'repeating' ? 'Same command failed 3 times' : `No activity for ${Math.max(1, Math.floor((now - s.since) / 60_000))} min`
+
+/** A chat's memory (Chat.mem, bytes): `340 MB`, `1.2 GB`. */
+export const memText = (bytes: number) => (bytes >= 1023.5 * 1024 ** 2 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)

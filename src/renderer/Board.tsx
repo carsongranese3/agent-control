@@ -6,7 +6,7 @@ import { OwnCopy } from './Copies'
 import { countText, useGitCounts } from './gitCounts'
 import { Resumable } from './Resumable'
 import { Suggested } from './Suggested'
-import { laneOf, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
+import { laneOf, memText, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
 import { ago, clock, elapsed, isNeeds, LANE_COLOR, sameProject, useNow, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
@@ -51,6 +51,7 @@ function Row({ chat, now, page, onOpen, onEnd, onDismiss }: RowProps) {
             {lane === 'answer' && chat.message && <span className="said">{chat.message}</span>}
             {lane === 'finished' && chat.lastMessage && <span className="said muted">{chat.lastMessage}</span>}
             {chat.stuck && <span className="status stuck">{stuckText(chat.stuck, now)}</span>}
+            {chat.mem !== undefined && <span className={`mono small mem ${chat.heavy ? 'heavy' : ''}`} title="Memory held by this chat and everything it started" aria-label={`${chat.heavy ? 'Heavy: using' : 'Using'} ${memText(chat.mem)} of memory`}>{chat.heavy && 'Heavy · '}{memText(chat.mem)}</span>}
             {w && <span className="mono small running" title={waitingText(w)}>{waitingText(w)} · {elapsed(w.since, now)}</span>}
             {chat.running && <span className="mono small running" title={chat.running.text} aria-label={`Running ${chat.running.text}`}>⏵ {chat.running.text} · {elapsed(chat.running.since, now)}</span>}
             {chat.subagents && <span className="mono small subs" title={`${chat.subagents.running} running, latest ${chat.subagents.type}`} aria-label={`${chat.subagents.running} subagent${chat.subagents.running > 1 ? 's' : ''} running`}>⎇ {chat.subagents.type} · {elapsed(chat.subagents.since, now)}{chat.subagents.running > 1 && ` +${chat.subagents.running - 1}`}</span>}

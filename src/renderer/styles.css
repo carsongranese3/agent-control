@@ -431,6 +431,8 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .crow .perm .status { color: var(--needs); }
 .crow .perm pre { border-color: #5A4720; }
 .stuck { color: var(--needs); }
+.mem { color: var(--muted); }
+.mem.heavy { color: var(--needs); }
 .q { display: flex; flex-direction: column; gap: 4px; }
 .q + .q { margin-top: 8px; }
 /* like .perm pre: every character of a question and its options is on screen, in order */

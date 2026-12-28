@@ -120,6 +120,7 @@ Errors: `invoke` rejections lose custom fields across the bridge, so the fallibl
 Added 2026-12-26 (`specs/next-four.md`):
 - `Chat.asks?: PermissionAsk[]`, oldest first: the main agent's open permission requests (§3 Permission asks). `interface PermissionAsk { id: string; tool: string; detail: string; clipped: boolean; questions?: AskQuestion[] }`; `id` is app-made; `questions` only for AskUserQuestion.
 - `Chat.stuck?: { kind: 'quiet' | 'repeating'; since }`: a Working chat that looks stuck (§3 Stuck chats); `since` = its last activity, or when the third failure came.
+- `Chat.mem?: number`, `Chat.heavy?: true` (2026-12-28): bytes the chat's process tree holds, and whether that is heavy (§3 Memory).
 - `interface ResumableChat { id: string; root: string; repo: string; title: string; closedAt: number }`: a chat that was open when the app last closed. `id` is app-made; the session id never reaches the renderer.
 
 ## 2. `window.agentControl`
@@ -391,6 +392,11 @@ Main accepts only: a first line that is a UUID of a **live** chat, valid JSON ob
 - `quiet`: 10 minutes with no hook from the chat, main agent or subagent. Not while `waitingOn` is set, nor after the turn unless a subagent runs. A Bash command under 10 minutes old is covered, since its `PreToolUse` restarts the clock. One timer per chat; one that fires over a minute late (the Mac slept) starts the clock again. The next hook clears it.
 - `repeating`: one agent's same Bash command text failed 3 times in a row (`PostToolUseFailure`). Cleared when that agent runs another command, one succeeds, its turn ends, or the subagent stops. Commands of 500 characters or more aren't counted (the hook parser cuts them there).
 
+**Memory** (2026-12-28, `src/main/procs.ts`, `ChatManager.memory`): every 15 s while a chat is open, main runs `/usr/bin/top -l 1 -stats pid,ppid,mem` once and sums the memory footprint over each chat's process tree, from its `claude` pid down (its MCP servers, everything it started). That is `Chat.mem`, in bytes, shown on the board card, except while the card shows a permission request or question (`340 MB`, `1.2 GB`; `memText` in `src/shared/status.ts`). In memory only; nothing is written.
+- Footprint, not `ps` rss: rss leaves out compressed and swapped memory, so on a full Mac a 1.3 GB job reads as 17 MB.
+- `Chat.heavy`: `mem` is 2 GB or more; or macOS reports memory pressure (`sysctl kern.memorystatus_vm_pressure_level` of 2 or 4) and this is the heaviest chat at 500 MB or more. Shown in amber as `Heavy · 2.4 GB`. One notification when it appears (`<repo> is using 2.4 GB`), unless the chat was heavy at some sample in the 10 minutes before (hovering at the threshold), and not while the user is looking at that chat.
+- A chat the sample missed keeps its last figure; a crashed chat has neither field. A job that detached from its chat (reparented to launchd) isn't counted. No sample runs under test: `__agentControlTest.memory` stands in.
+
 **Bash command tracking** (2026-11-29; `PreToolUse` / `PostToolUse` / `PostToolUseFailure` with `tool_name` `Bash`; no new hook events). Fields: `tool_use_id` (string of at most 128 chars, else the event is ignored for command tracking), `tool_input.command` (clipped to 500), `tool_input.description` (clipped to 200), `tool_input.run_in_background` (boolean), and `output` from `tool_response`: a string is used as is; an object gives `stdout` + (`stderr` ? `"\n"` + `stderr` : `""`); anything else, none. Output is clipped to 4096 chars keeping the **end** (the tail holds the errors).
 - Pre adds a running entry (`startedAt` = now). Post sets `endedAt`, `ok: true`, `output`; PostToolUseFailure sets `ok: false`. A Post with no matching Pre is ignored. A Post with `run_in_background: true` gives `ok: true`, `background: true` and no duration shown.
 - Caps per chat: 100 finished commands (oldest dropped) and 32 running (an extra Pre is ignored). Running entries are cleared on `Stop` / `StopFailure` / `Interrupt` / `UserPromptSubmit` / chat exit (a PostToolUse over the 1 MiB cap is dropped whole, so they would never close).
@@ -448,6 +454,7 @@ interface AgentControlTest {
   folderDialog: { answer: string | null; shown: number }  // v2: addRoot's dialog; answer = absolute path "picked" (null = cancel, the default); `shown` counts opens
   terminalAsk: { answer: 'allow' | 'deny' | null; shown: string[]; waitMs: number }  // terminal_read's Allow box (§9): null (default) = not answered yet; `shown` = message texts
   chatPids(): Record<string, number>                 // chatId -> pty pid (AC24, AC30, AC32)
+  memory(rows: { pid: number; ppid: number; mem: number }[], pressure: boolean): void   // one memory sample, as if `top` gave it (§3 Memory)
   shellPids(): Record<string, number>                // project Terminal shells: id -> pty pid
   trayShow(): void                                   // same as a tray left-click
   requestQuit(): void                                // same as Cmd+Q

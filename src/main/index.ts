@@ -5,8 +5,9 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEVICES, type AppState, type Chat, type ErrorCode, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
-import { laneOf, statusLabel, stuckText } from '../shared/status'
+import { laneOf, memText, statusLabel, stuckText } from '../shared/status'
 import { ChatManager, KILL_MS } from './chats'
+import { MEMORY_MS, sampleMemory, type MemRow } from './procs'
 import { readProjectDocs } from './docs'
 import { AGENTS, captureLoginEnv, claudeVersion, findAgent, findClaude, isAgentId, isModel, knowsInterrupt, withoutClaudeSession } from './env'
 import { createCopies } from './copies'
@@ -82,6 +83,7 @@ const T = {
   terminalAsk: { answer: null as 'allow' | 'deny' | null, shown: [] as string[], waitMs: 5 * 60_000, coolMs: 60_000 }, // null = not answered yet
   github: { desktopInstalled: true, opened: [] as string[] },
   chatPids: () => chats.pids(),
+  memory: (rows: MemRow[], pressure: boolean) => chats.memory(rows, pressure), // stands in for the 15 s sample, which doesn't run under test
   shellPids: () => shells.pids(),
   trayShow: () => showWindow(),
   requestQuit: () => app.quit(),
@@ -150,6 +152,10 @@ const chats: ChatManager = new ChatManager({
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return
     notify(chat, `${chat.repo} may be stuck`, `${stuckText(chat.stuck!, Date.now())}: ${chat.title}`)
   },
+  onHeavy(chat) {
+    if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return
+    notify(chat, `${chat.repo} is using ${memText(chat.mem!)}`, `Heavy on memory: ${chat.title}`)
+  },
   onRemoved(chatId, chat, gone) {
     openChats?.ended(chatId)
     armed.delete(chatId)
@@ -170,6 +176,13 @@ const chats: ChatManager = new ChatManager({
     if (viewedChat === chatId) viewedChat = null
   }
 }, undefined, (TEST && Number(process.env.AGENT_CONTROL_STUCK_MS)) || undefined)
+// Memory per chat (api.md §3 Memory): only while there are chats, and one sample at a time
+let sampling = false
+if (!TEST) setInterval(() => {
+  if (sampling || !chats.openCount()) return
+  sampling = true
+  void sampleMemory().then((s) => chats.memory(s.rows, s.pressure)).finally(() => { sampling = false })
+}, MEMORY_MS).unref()
 
 // Project terminals (api.md §2 Terminal): login shells cd'd into the project, several per project, alive until they exit or the app quits.
 // Same pty plumbing as chats, but never on the board, no status, no notifications.

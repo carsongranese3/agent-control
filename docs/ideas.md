@@ -64,8 +64,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
   From your original notes. Start with working time, which the app already measures, and add tokens later.
 - **Usage limit warning** · M
   Show how close you are to your Claude limit before you start several chats. Check first whether Claude Code gives the app that number.
-- **Memory per chat** · M
-  Show the memory each chat and its background shells use, and flag a heavy one. Worth it after the November lock-ups.
 
 ## Bigger bets
 
