@@ -66,7 +66,16 @@ test('`open <file>.html` inside the chat\'s project opens in the Browser tab, by
   } })
   await newChatIn(h, 'alpha', undefined, 'c1')
   const id = (await api.chats(h))[0].id
+  const box = () => h.app.evaluate(() => (globalThis as any).__agentControlTest.terminalAsk)
+  const answer = (a: 'allow' | 'deny' | null) => h.app.evaluate((_e, x) => { Object.assign((globalThis as any).__agentControlTest.terminalAsk, { answer: x, coolMs: 0 }) }, a)
+  // nothing loads until the user allows it: the page could read the project's files
   await api.write(h, id, ':open page.html\n') // the chat runs in the repo
+  await expect.poll(async () => (await box()).shown).toEqual(['Let "c1" open the page "page.html" in alpha?'])
+  await answer('deny')
+  await h.page.waitForTimeout(500)
+  expect(await guestTitle()).not.toBe('local one')
+  await answer('allow')
+  await api.write(h, id, ':open page.html\n')
   await expect.poll(guestTitle, { timeout: 10000 }).toBe('local one')
   await expect(h.page.getByRole('textbox', { name: 'Address' })).toHaveValue(/^agent-file:\/\/[0-9a-f]{16}\/page\.html$/)
   await api.write(h, id, `:open ${join(h.reposRoot, 'alpha', 'docs', 'two.html')}\n`)

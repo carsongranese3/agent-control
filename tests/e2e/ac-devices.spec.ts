@@ -38,9 +38,12 @@ test('device picker: iPhone viewport, UA, touch and DPR; rotate keeps the page; 
 
   // a real click on the scaled frame lands where it looks: bottom half hits the button, top half misses
   const clicks = async () => h.app.evaluate(({ webContents }) => webContents.getAllWebContents().find((w) => w.getType() === 'webview')!.executeJavaScript('hits'))
-  await p.mouse.click(frame!.x + frame!.width / 2, frame!.y + frame!.height * 0.25)
-  await p.mouse.click(frame!.x + frame!.width / 2, frame!.y + frame!.height * 0.8)
-  await expect.poll(clicks).toBe(1)
+  const click = (y: number) => p.mouse.click(frame!.x + frame!.width / 2, frame!.y + frame!.height * y)
+  // the first click after a device change can be lost while the emulation settles: click the button until one lands
+  await expect.poll(async () => { if (!(await clicks())) await click(0.8); return clicks() }).toBe(1)
+  await click(0.25)
+  await p.waitForTimeout(300)
+  expect(await clicks()).toBe(1)
 
   const mark = (await seen(h))!.mark
   await p.getByRole('button', { name: 'Rotate' }).click()

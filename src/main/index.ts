@@ -543,7 +543,11 @@ let asking: Promise<unknown> = Promise.resolve()
 const asks = new Map<string, Set<AbortController>>()
 const dropAsks = (chatId: string) => asks.get(chatId)?.forEach((c) => c.abort())
 const quietUntil = new Map<string, number>() // chat id -> no box before this: a steered chat can't keep the window covered until Allow is clicked
-function askTerminal(chatId: string, title: string, gone?: AbortSignal): Promise<boolean> {
+const askTerminal = (chatId: string, title: string, gone?: AbortSignal) => askBox(chatId, { what: `read the terminal "${boxName(title)}"`, note: 'Wants to read a terminal',
+  detail: 'Claude will see its recent output, including any passwords or keys printed there.' }, gone)
+const boxName = (s: string) => plain(s, 80).replaceAll('"', "'") // a title or path can come from Claude: it must not rewrite the question
+type Box = { what: string; note: string; detail: string }
+function askBox(chatId: string, box: Box, gone?: AbortSignal): Promise<boolean> {
   const ctl = new AbortController()
   gone?.addEventListener('abort', () => ctl.abort())
   const mine = asks.get(chatId) ?? new Set()
@@ -553,19 +557,18 @@ function askTerminal(chatId: string, title: string, gone?: AbortSignal): Promise
     if (!c || c.status === 'exited' || ctl.signal.aborted || Date.now() < (quietUntil.get(chatId) ?? 0)) return false
     const timer = setTimeout(() => ctl.abort(), T.terminalAsk.waitMs)
     try {
-      const ok = (await showAsk(c, title, ctl.signal)) && !ctl.signal.aborted
+      const ok = (await showAsk(c, box, ctl.signal)) && !ctl.signal.aborted
       if (!ok) quietUntil.set(chatId, Date.now() + T.terminalAsk.coolMs) // also when Claude stopped waiting: a shorter wait would let it reopen the box in a loop
       return ok
     } finally { clearTimeout(timer) }
-  }).catch((e) => { console.error('[terminal_read] not asked:', (e as Error).message); return false })
+  }).catch((e) => { console.error('[allow box] not asked:', (e as Error).message); return false })
     .finally(() => { mine.delete(ctl); if (!mine.size && asks.get(chatId) === mine) asks.delete(chatId) })
   asking = run
   return run
 }
-async function showAsk(c: Chat, title: string, signal: AbortSignal): Promise<boolean> {
-  const name = (s: string) => plain(s, 80).replaceAll('"', "'") // a title can come from Claude: it must not rewrite the question
-  const message = `Let "${name(c.title)}" read the terminal "${name(title)}" in ${c.repo}?`
-  if (!win?.isVisible() || !win.isFocused()) notify(c, `${c.repo} needs an answer`, `Wants to read a terminal: ${c.title}`)
+async function showAsk(c: Chat, box: Box, signal: AbortSignal): Promise<boolean> {
+  const message = `Let "${boxName(c.title)}" ${box.what} in ${c.repo}?`
+  if (!win?.isVisible() || !win.isFocused()) notify(c, `${c.repo} needs an answer`, `${box.note}: ${c.title}`)
   if (TEST) {
     T.terminalAsk.shown.push(message)
     while (!T.terminalAsk.answer && !signal.aborted) await new Promise((r) => setTimeout(r, 25))
@@ -576,7 +579,7 @@ async function showAsk(c: Chat, title: string, signal: AbortSignal): Promise<boo
   const onScreen = () => !!w && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
   while (!onScreen()) { if (!w || signal.aborted) return false; await new Promise((r) => setTimeout(r, 250)) }
   if (signal.aborted) return false
-  const r = await dialog.showMessageBox(w!, { type: 'question', message, detail: 'Claude will see its recent output, including any passwords or keys printed there.',
+  const r = await dialog.showMessageBox(w!, { type: 'question', message, detail: box.detail,
     buttons: ["Don't Allow", 'Allow'], defaultId: 0, cancelId: 0, signal })
   return r.response === 1
 }
@@ -672,7 +675,11 @@ function openFromChat(chatId: string, raw: unknown) {
   // An absolute path: an .html file in the chat's own project, by the same rules as the preview's Open in browser.
   if (chat && typeof raw === 'string' && raw.length <= 4096 && raw.startsWith('/') && /\.html?$/i.test(raw)) {
     const r = resolveIn(chat.root, chat.repo)
-    if (r.ok) url = fileUrl(chat.root, chat.repo, relative(r.path, raw))
+    const rel = r.ok ? relative(r.path, raw) : '', file = r.ok ? fileUrl(chat.root, chat.repo, rel) : null
+    // A local page's scripts can read the project's other files, and here no click chose it: the user allows each one (the same box as terminal_read).
+    if (file) void askBox(chatId, { what: `open the page "${boxName(rel)}"`, note: 'Wants to open a local page', detail: "The page's scripts can read the other files in this project and send them elsewhere." })
+      .then((ok) => { if (ok) win?.webContents.send('browser:open', { chatId, url: file, show: store.showBrowser }) })
+    if (file) return
   }
   if (!url || !chat) return console.error('[socket] dropped: bad open-url message')
   win?.webContents.send('browser:open', { chatId, url, show: store.showBrowser })
