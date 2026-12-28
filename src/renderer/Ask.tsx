@@ -48,7 +48,16 @@ function Ask({ chatId, title, ask, more }: AskProps) {
       </span>
       <pre>{ask.detail}</pre>
       {ask.clipped && <span className="muted">Too long to show in full. Open the chat to allow it.</span>}
-      {EDITS.has(ask.tool) && <span className="muted">Only the path is shown. Open the chat to see the change.</span>}
+      {ask.edit ? (
+        <>
+          {ask.edit.lines.length > 0 && (
+            <div className="code diff" role="group" aria-label="The change">
+              {ask.edit.lines.map((l, i) => <div key={i} className={l.kind === '+' ? 'dl add' : 'dl del'}><span className="ds">{l.kind}</span><span className="dt">{l.text}</span></div>)}
+            </div>
+          )}
+          {ask.edit.more > 0 && <span className="muted">{ask.edit.more} more {ask.edit.more === 1 ? 'line' : 'lines'} · open the chat to see it all</span>}
+        </>
+      ) : EDITS.has(ask.tool) && <span className="muted">Only the path is shown. Open the chat to see the change.</span>}
       </div>
       <div className="actions" ref={row}>
         {/* Deny last: it takes the place Open had, so a click meant for Open never allows */}

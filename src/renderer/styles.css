@@ -27,6 +27,8 @@ button:disabled, .btn[aria-disabled="true"], select:disabled, textarea:disabled 
 .rail { flex: 0 0 72px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0; background: var(--rail); border-right: 1px solid #24262D; }
 .rail-item { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; width: 56px; min-height: 44px; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 11px; }
 .rail-item[aria-current="page"] { background: #24262D; color: var(--needs); }
+.rail-item { position: relative; }
+.rail-count { position: absolute; top: 4px; right: 6px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--needs); color: var(--rail); font: 600 10px/16px var(--mono); }
 .rail-item[aria-disabled="true"] { opacity: .45; cursor: default; }
 .rail-end { margin-top: auto; }
 
@@ -58,6 +60,9 @@ button:disabled, .btn[aria-disabled="true"], select:disabled, textarea:disabled 
 .ctxmenu { position: fixed; z-index: 10; min-width: 150px; padding: 4px; background: var(--surface); border: 1px solid #3A3D46; border-radius: 8px; box-shadow: 0 8px 24px #0008; }
 .ctxmenu button { display: block; width: 100%; padding: 8px 10px; border: 0; background: none; text-align: left; border-radius: 6px; font-size: 13px; }
 .ctxmenu button:hover:not(:disabled) { background: #2C2F37; }
+.ctxmenu.runmenu { max-width: 360px; }
+.runmenu button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rundot { margin-right: 6px; background: var(--done); }
 .ctxmenu .menupath { max-width: 300px; padding: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repo { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 9px 12px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 14px; }
 .repo:hover:not(:disabled) { background: #202228; }
@@ -128,6 +133,9 @@ h1:focus { outline: none; }
 .headcard { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 .headcard h1 { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
 .pills { display: flex; gap: 6px; flex-wrap: wrap; }
+/* a project's run stage (CLAUDE.md "## Current run"): a full row of the head card; one clipped line on a chat row */
+.runstage { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; overflow-wrap: anywhere; }
+.runstep { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill { font: 11px var(--mono); padding: 2px 7px; border-radius: 5px; border: 1px solid #3A3D46; color: #B9B8B2; }
 .chatbody { flex: 1; min-height: 440px; display: flex; flex-direction: column; } .chatbody .termwrap { flex: 1; }
 .term { background: var(--term); border: 1px solid #24262D; border-radius: 12px; padding: 14px 8px 14px 16px; min-height: 0; overflow: hidden; }
@@ -207,6 +215,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .cout { margin: 2px 10px 6px 28px; max-height: 200px; overflow: auto; white-space: pre-wrap; color: var(--muted); background: #14151A; border-color: #24262D; }
 .gcommit { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
 .gcommit .field { min-height: 0; padding: 6px 8px; resize: vertical; font-size: 12px; border-radius: 6px; }
+.gall { margin: 0 10px 6px; align-self: flex-start; }
 .gbtn { background: #2F6FEB; color: #fff; border: 0; width: 100%; }
 .gbtn:hover:not(:disabled) { background: #3C7BFF; }
 .gerr { margin: 0; color: var(--git-del); font-size: 12px; overflow-wrap: anywhere; }
@@ -414,7 +423,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .chathead .field { min-height: 36px; padding-block: 0; border-radius: 8px; }
 .rows { container-type: inline-size; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
 .rows.needs { border-color: #5A4720; background: #2A2418; }
-.crow { display: grid; grid-template-columns: 240px minmax(0, 1fr) 84px 146px; gap: 6px 16px; align-items: center; padding: 10px 14px; min-height: 56px; border: 0; border-radius: 0; }
+.crow { display: grid; grid-template-columns: 240px minmax(0, 1fr) 84px 214px; gap: 6px 16px; align-items: center; padding: 10px 14px; min-height: 56px; border: 0; border-radius: 0; }
 .crow + .crow { border-top: 1px solid var(--border); }
 .rows.needs .crow + .crow { border-color: #5A4720; }
 .crow .who { grid-column: 1; gap: 2px; }
@@ -431,8 +440,22 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .crow .perm .status { color: var(--needs); }
 .crow .perm pre { border-color: #5A4720; }
 .stuck { color: var(--needs); }
+/* Context meter: a thin bar and its number; the lane's amber from 70%, red from 85%. */
+.ctx { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ctxbar { width: 48px; height: 3px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.ctxbar span { display: block; height: 100%; background: currentColor; }
+.ctx[data-level="high"] { color: var(--needs); }
+.ctx[data-level="full"] { color: var(--git-del); }
+.pills .ctx { align-self: center; }
+.rowmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.resumable .paused { color: var(--needs); }
 .q { display: flex; flex-direction: column; gap: 4px; }
 .q + .q { margin-top: 8px; }
+/* an edit's lines on the card: the diff rows without line numbers, never reordered (like .perm pre) */
+.perm .diff { padding: 4px 0; border-radius: 8px; }
+.perm .dl { grid-template-columns: 3ch minmax(0, 1fr); }
+.perm .dl > .dt { direction: ltr; unicode-bidi: bidi-override; white-space: break-spaces; tab-size: 2; padding-right: 10px; }
+.crow .perm .diff { border-color: #5A4720; }
 /* like .perm pre: every character of a question and its options is on screen, in order */
 .qtext, .qopt span { direction: ltr; unicode-bidi: isolate; white-space: break-spaces; overflow-wrap: anywhere; min-width: 0; }
 .qopts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 6px; margin-top: 2px; }
@@ -477,6 +500,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .owncopy:has(:disabled) { opacity: .5; cursor: not-allowed; }
 .copybar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .copybar .pill { overflow-wrap: anywhere; }
+.pill.incopy { flex: 0 1 auto; min-width: 0; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copyacts { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .copyacts .btn { min-height: 28px; padding: 0 10px; }
 .copyacts .field { flex: 1 1 100%; min-width: 0; min-height: 32px; padding: 0 10px; font-size: 13px; border-radius: 8px; }

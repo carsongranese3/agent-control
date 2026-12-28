@@ -1,23 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Chat, Project, Result, Root, TerminalInfo } from '../shared/types'
+import { createPortal } from 'react-dom'
+import type { Chat, Project, Result, Root, RunState, TerminalInfo } from '../shared/types'
+import { isLocalUrl } from '../shared/run'
 import { BackButton, ChatView } from './ChatView'
 import { SubagentPane, SubagentReport, useSubagents } from './Subagents'
 import { Terminal, type TermHandle } from './Terminal'
 import type { OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
-import { CopyDiff, Diff } from './Diff'
+import { AllDiff, CopyDiff, Diff } from './Diff'
 import { KeptCopies, OwnCopy } from './Copies'
 import { changeId, Chevron, GitPanel, useGit } from './GitPanel'
 import { GhMarkdown, Preview } from './Preview'
 import { guard } from './Unsaved'
 import { Suggested } from './Suggested'
 import { SendToChat, type SendFrom } from './SendToChat'
-import { chatFocusId, clock, go, guardKeys, isNeeds, LANE_COLOR, runCommand, sameProject, useNow, vtName } from './util'
+import { chatFocusId, clock, go, guardKeys, inCopy, isNeeds, LANE_COLOR, runCommand, sameProject, useNow, vtName } from './util'
 import { laneOf, statusLabel } from '../shared/status'
 
 const api = window.agentControl
 type CentreTab = 'project' | 'chats' | 'terminal' | 'browser'
 const TABS: Array<[CentreTab, string]> = [['project', 'Project'], ['chats', 'Chats'], ['terminal', 'Terminal'], ['browser', 'Browser']]
+const ALL = 'all' // a `report` that is the All changes diff
 const COPY = 'copy:' // a `report` of this form is that copy's diff: both cover the centre and close alike
 const NO_CLAUDE = "claude isn't on your PATH. Install Claude Code, then come back to this window."
 
@@ -46,6 +49,7 @@ interface Props {
   onRevealed(): void
   onBack(): void
   onEnd(): void
+  onPause(): void
   onOpenChat(id: string): void
   onNewChat(root: string, repo: string, name?: string, prompt?: string, ownCopy?: boolean): Promise<boolean>
   sendTarget?: Chat              // Send to chat: the open chat, else the one last opened here
@@ -107,6 +111,47 @@ function Sessions({ root, repo, chat, chats, pages, blockedReason, canCopy, subs
   )
 }
 
+/** Run this repo; while its command runs, a green dot and a menu: Stop, Restart, Open <address> (specs/round-four.md 8). */
+function RunButton({ root, repo, copy, disabled, title, onRun, onOpenUrl }: { root: string; repo: string; copy?: string; disabled: boolean; title?: string; onRun(): void; onOpenUrl(url: string): void }) {
+  const [state, setState] = useState<RunState>({ running: false, url: null })
+  const [menu, setMenu] = useState<{ right: number; top: number } | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    let live = true
+    const load = () => { void api.runState(root, repo, copy).then((s) => { if (live) setState(s) }, () => {}) }
+    load()
+    const off = api.onRunChanged((m) => { if (m.root === root && m.repo === repo && m.copy === copy) load() })
+    return () => { live = false; off() }
+  }, [root, repo, copy])
+  useEffect(() => {
+    if (!menu) return
+    const close = () => setMenu(null)
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { close(); button.current?.focus() } }
+    window.addEventListener('click', close)
+    window.addEventListener('blur', close)
+    window.addEventListener('keydown', key)
+    return () => { window.removeEventListener('click', close); window.removeEventListener('blur', close); window.removeEventListener('keydown', key) }
+  }, [menu])
+  const url = isLocalUrl(state.url) ? state.url : null // only ever a localhost address
+  return (
+    <>
+      <button ref={button} className="btn ghost" aria-label={state.running ? `Run ${repo}, running` : `Run ${repo}`} aria-haspopup={state.running ? 'menu' : undefined} aria-expanded={state.running ? !!menu : undefined}
+        disabled={disabled} title={title} onClick={(e) => {
+          if (!state.running) return onRun()
+          e.stopPropagation() // or this same click closes the menu it opens
+          const r = e.currentTarget.getBoundingClientRect()
+          setMenu(menu ? null : { right: window.innerWidth - r.right, top: r.bottom + 4 })
+        }}>{state.running && <span className="dot rundot" />}Run this repo</button>
+      {menu && state.running && createPortal(
+        <div role="menu" aria-label="Run this repo" className="ctxmenu runmenu" style={{ right: menu.right, top: menu.top }}>
+          <button role="menuitem" autoFocus onClick={() => api.runStop(root, repo, copy)}>Stop</button>
+          <button role="menuitem" onClick={() => api.runRestart(root, repo, copy)}>Restart</button>
+          {url && <button role="menuitem" onClick={() => onOpenUrl(url)}>Open {url}</button>}
+        </div>, document.body)}
+    </>
+  )
+}
+
 export function Workspace(p: Props) {
   const { root, repo, chat } = p
   const [readme, setReadme] = useState<{ path: string; text: string } | null | undefined>(undefined) // undefined = loading, null = none
@@ -117,14 +162,21 @@ export function Workspace(p: Props) {
   const [shown, setShown] = useState(chat?.id)
   if (shown !== chat?.id) { setShown(chat?.id); setTab((t) => (chat ? 'chats' : t === 'chats' ? 'project' : t)) }
   const mine = p.chats.filter((c) => sameProject(c, root, repo))
-  const project = useMemo(() => ({ root, repo }), [root, repo])
+  // A chat in its own copy: the tree, Source control, the Terminal tab and Run this repo act on the copy's folder (specs/round-four.md 2).
+  const own = chat?.copy, copy = own?.id
+  const project = useMemo(() => ({ root, repo, dir: own?.dir, copy }), [root, repo, own?.dir, copy])
+  const inOwn = (f: string) => inCopy(own?.dir, f) // a path in the copy -> the repo-relative one the preview reads
+  const copyPill = own && <span className="pill tag incopy" title={`These act on this chat's own copy of the repo, on ${own.branch}`}>In copy {own.branch}</span>
   // Project terminals (api.md §2 Terminal): several shells, split into side-by-side groups. null = not loaded yet.
   const [terms, setTerms] = useState<TerminalInfo[] | null>(null)
   const [active, setActive] = useState<string | null>(null)
   const [termErr, setTermErr] = useState<string | null>(null)
   const [hasOutput, setHasOutput] = useState<Record<string, boolean>>({})
   const handles = useRef(new Map<string, TermHandle>())
-  const loadTerms = (pick?: string) => api.listTerminals(root, repo).then((l) => {
+  const shellsOf = useRef(copy) // the repo's shells and each copy's are lists of their own
+  if (shellsOf.current !== copy) { shellsOf.current = copy; setTerms(null); setActive(null); setTermErr(null) }
+  const loadTerms = (pick?: string) => api.listTerminals(root, repo, copy).then((l) => {
+    if (shellsOf.current !== copy) return l // an answer for the list that was left
     setTerms(l)
     setActive((a) => pick ?? (l.some((t) => t.id === a) ? a : l[0]?.id ?? null))
     return l
@@ -138,9 +190,9 @@ export function Workspace(p: Props) {
   }
   useEffect(() => {
     if (tab !== 'terminal' || terms) return
-    startShell(() => api.openTerminal(root, repo)) // the first shell, or the live ones again after a remount
-  }, [tab, terms, root, repo]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => api.onTerminalExited(() => { setTermErr(null); loadTerms() }), [root, repo]) // eslint-disable-line react-hooks/exhaustive-deps
+    startShell(() => api.openTerminal(root, repo, copy)) // the first shell, or the live ones again after a remount
+  }, [tab, terms, root, repo, copy]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => api.onTerminalExited(() => { setTermErr(null); loadTerms() }), [root, repo, copy]) // eslint-disable-line react-hooks/exhaustive-deps
   const activeTerm = terms?.find((t) => t.id === active)
   const paneTerms = activeTerm ? terms!.filter((t) => t.group === activeTerm.group) : []
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -157,7 +209,7 @@ export function Workspace(p: Props) {
     setTimeout(() => setCopyNote(''), 1500)
   }
   const [filesOpen, setFilesOpen] = useState(p.land !== undefined)
-  const { git, refresh } = useGit(root, repo)
+  const { git, refresh } = useGit(root, repo, copy)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
   const [diffOf, setDiffOf] = useState<'staged' | 'unstaged' | null>(null) // `preview` shows as this diff, not as a file
   const byKey = useRef(false) // the preview was opened from the file tree or Changes by keyboard: closing returns to that row
@@ -171,13 +223,12 @@ export function Workspace(p: Props) {
   const runRepo = () => guard(async () => {
     if (!run) return
     setPreview(null); setReport(null); setTab('terminal')
-    const id = await startShell(() => api.openTerminal(root, repo)) // the first shell; a fresh one if none is alive
-    if (id) api.ptyWrite(id, run + '\r') // the pty buffers it until the shell reads
+    await startShell(() => api.runStart(root, repo, run, copy)) // main types it into the first shell (a fresh one if none is alive) and watches it
   })
   const openInBrowser = (url: string) => guard(() => { setPreview(null); setReport(null); setTab('browser'); p.onBrowserOpen(url) })
   const runBtn = (
-    <button className="btn ghost" aria-label={`Run ${repo}`} disabled={!p.project || !run} onClick={runRepo}
-      title={run || (run === null || !p.project ? "Couldn't tell how to run this repo." : undefined)}>Run this repo</button>
+    <RunButton root={root} repo={repo} copy={copy} disabled={!p.project || !run} onRun={runRepo} onOpenUrl={openInBrowser}
+      title={run || (run === null || !p.project ? "Couldn't tell how to run this repo." : undefined)} />
   )
   // A subagent's status or report in the centre (opened from the Sessions pane); dropped when the chat changes.
   const subs = useSubagents(chat?.id)
@@ -208,7 +259,8 @@ export function Workspace(p: Props) {
     return () => { live = false }
   }, [root, repo, p.projects])
 
-  const closePreview = () => guard(() => go(() => setPreview(null), chat && tab === 'chats' && !byKey.current ? chatFocusId(chat) : preview ? diffOf ? changeId(preview, diffOf === 'staged') : 'ti:' + preview : null))
+  const treePath = preview && own && !diffOf ? (preview.startsWith(own.dir + '/') ? preview.slice(own.dir.length + 1) : null) : preview // the copy's tree has no row for a repo file
+  const closePreview = () => guard(() => go(() => setPreview(null), chat && tab === 'chats' && !byKey.current ? chatFocusId(chat) : preview ? diffOf ? changeId(preview, diffOf === 'staged') : 'ti:' + treePath : null))
   const closeReport = () => go(() => setReport(null), chatFocusId(chat)) // a no-op focus while another tab hides the chat
   useEffect(() => {
     if (!preview && !report) return
@@ -218,19 +270,20 @@ export function Workspace(p: Props) {
   })
 
   const blockedReason = p.noClaude ? NO_CLAUDE : !p.project ? 'That repo is gone' : null
+  const stage = p.project?.name === repo ? p.project.docs.run : null // an HQ area borrows HQ's project: not its run
 
   return (
     <div className="ws">
       <div className={`pane files${filesOpen ? '' : ' shut'}`}>
         <div className="filesbody"><div>
-          <h2 className="ghead"><button aria-expanded={filesOpen} onClick={() => setFilesOpen(!filesOpen)}><Chevron open={filesOpen} />Files</button></h2>
+          <h2 className="ghead"><button aria-expanded={filesOpen} onClick={() => setFilesOpen(!filesOpen)}><Chevron open={filesOpen} />Files</button>{copyPill}</h2>
           {/* hidden, not unmounted, so expanded folders survive a collapse */}
           <div hidden={!filesOpen}>
             {!p.rootInfo ? <p className="muted small">This project's root was removed.</p>
-              : <FileTree root={root} repo={repo} startFile={p.initialPreview} land={p.land} onArea={p.onArea} selected={preview} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(f, undefined, key)} />}
+              : <FileTree key={copy ?? ''} root={root} repo={repo} copy={copy} startFile={p.initialPreview} land={p.land} onArea={p.onArea} selected={treePath} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(inOwn(f), undefined, key)} />}
           </div>
         </div></div>
-        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenDiff={openDiff} />}
+        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel key={copy ?? ''} root={root} repo={repo} copy={copy} git={git} refresh={refresh} onOpenDiff={openDiff} onOpenAll={() => guard(() => { setPreview(null); setReport(ALL) })} />}
       </div>
 
       <div className="pane centre">
@@ -242,21 +295,23 @@ export function Workspace(p: Props) {
           ))}
         </div>
         {report?.startsWith(COPY) && !preview && <CopyDiff key={report} id={report.slice(COPY.length)} onClose={closeReport} />}
-        {report && !report.startsWith(COPY) && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
+        {report === ALL && !preview && <AllDiff root={root} repo={repo} copy={copy} git={git} onClose={closeReport} />}
+        {report && report !== ALL && !report.startsWith(COPY) && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
           onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />}
-        {preview && diffOf && <Diff key={`${diffOf}:${preview}`} root={root} repo={repo} path={preview} staged={diffOf === 'staged'} git={git} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenFile={openFile} />}
+        {preview && diffOf && <Diff key={`${diffOf}:${preview}`} root={root} repo={repo} copy={copy} path={preview} staged={diffOf === 'staged'} git={git} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenFile={(f) => openFile(inOwn(f))} />}
         {preview && !diffOf && <Preview root={root} repo={repo} path={preview} line={previewLine} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
         <div ref={p.browserSlot} hidden={!browserOn} className="centre-body" />
         <div hidden={tab !== 'terminal' || !!preview || !!report} className="centre-body">
           {terms && terms.length > 0 ? (
             <div className="tview">
               <div className="ttools" role="toolbar" aria-label="Terminal actions">
-                <button className="btn ghost" onClick={() => startShell(() => api.newTerminal(root, repo))}>New terminal</button>
-                <button className="btn ghost" disabled={!active} onClick={() => startShell(() => api.newTerminal(root, repo, active ?? undefined))}>Split terminal</button>
+                <button className="btn ghost" onClick={() => startShell(() => api.newTerminal(root, repo, undefined, copy))}>New terminal</button>
+                <button className="btn ghost" disabled={!active} onClick={() => startShell(() => api.newTerminal(root, repo, active ?? undefined, copy))}>Split terminal</button>
                 <button className="btn ghost" disabled={!active} title="⌘F" onClick={() => active && handles.current.get(active)?.find()}>Find</button>
                 <button className="btn ghost" disabled={!active || !hasOutput[active]} onClick={copyLast}>Copy last command output</button>
                 <button className="btn ghost" disabled={!active} onClick={() => active && api.killTerminal(active)}>Kill terminal</button>
                 <span className="muted small" role="status">{copyNote || termErr}</span>
+                {copyPill}
               </div>
               <div className="tbody">
                 <div className="tpanes">
@@ -299,12 +354,13 @@ export function Workspace(p: Props) {
                 )}
               </div>
             </div>
-          ) : terms ? <p className="muted note">The shell exited. <button className="btn ghost" onClick={() => startShell(() => api.newTerminal(root, repo))}>New terminal</button></p>
+          ) : terms ? <p className="muted note">The shell exited. <button className="btn ghost" onClick={() => startShell(() => api.newTerminal(root, repo, undefined, copy))}>New terminal</button></p>
             : termErr ? <p className="muted note">{termErr}</p> : null}
         </div>
         <div hidden={tab !== 'chats' || !!preview || !!report} className="centre-body">
           {chat && (
-            <ChatView key={chat.id} chat={chat} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} actions={runBtn} onOpenFile={openFile} onCopyChanges={() => chat.copy && setReport(COPY + chat.copy.id)}
+            <ChatView key={chat.id} chat={chat} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} onPause={p.onPause} actions={<>{copyPill}{runBtn}</>} onOpenFile={openFile} onCopyChanges={() => chat.copy && setReport(COPY + chat.copy.id)}
+              onSetUp={() => guard(() => { setPreview(null); setReport(null); setTab('terminal'); if (terms) void loadTerms() })}
               onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
           )}
         </div>
@@ -314,6 +370,14 @@ export function Workspace(p: Props) {
             <div className="card headcard" style={{ viewTransitionName: chat ? undefined : p.vt ?? vtName('proj', `${root}-${repo}`) }}>
               <h1 id="project-h1" tabIndex={-1}>{repo}</h1>
               <span className="pills"><span className="pill">{p.rootInfo?.display ?? 'root removed'}</span></span>
+              {stage && (
+                <div className="runstage small" role="group" aria-label="Current run">
+                  <span><span className="muted">Run: </span>{stage.step}</span>
+                  {stage.waiting && <span style={{ color: 'var(--needs)' }}>Waiting on you: {stage.waiting}</span>}
+                  {mine.length === 0 && <button className="btn ghost" disabled={!!blockedReason} title={blockedReason ?? 'Start a chat that runs /feature resume'}
+                    onClick={() => guard(() => { void p.onNewChat(root, repo, 'Resume run', '/feature resume') })}>Resume run</button>}
+                </div>
+              )}
             </div>
             {readme === undefined ? null : readme === null ? <p className="muted note">No README.md or CLAUDE.md in this project.</p>
               : <GhMarkdown root={root} repo={repo} path={readme.path} text={readme.text} onOpenUrl={openInBrowser} onOpenFile={openFile} />}

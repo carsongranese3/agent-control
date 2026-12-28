@@ -199,6 +199,13 @@ export function createGit(d: GitDeps) {
     return lines.length ? { state: 'ok', lines, truncated } : { state: 'none' }
   }
 
+  /** All changes (api.md §11): everything uncommitted, staged or not, and untracked files, as one diff. */
+  async function diffAll(path: string): Promise<GitDiff> {
+    if (await notRepo(path)) return { state: 'unavailable' }
+    const head = await run(path, ['rev-parse', '--verify', '-q', 'HEAD'])
+    return diffFrom(path, head.code === 0 ? 'HEAD' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904') // no commit yet: against git's empty tree
+  }
+
   /** One row of the Changes list as a unified diff (api.md §10). Only a path `git status` lists now. */
   async function diff(path: string, rel: unknown, staged: unknown): Promise<GitDiff> {
     if (typeof rel !== 'string' || !rel || rel.length > 4096 || rel.includes('\0') || typeof staged !== 'boolean' || rel.split('/').some(isHidden)) return { state: 'invalid' }
@@ -242,5 +249,5 @@ export function createGit(d: GitDeps) {
     return counting ??= Promise.all(Array.from({ length: 4 }, worker)).then(() => out).finally(() => { counting = null })
   }
 
-  return { status, commit, push, diff, counts, run, fail, notRepo, diffFrom }
+  return { status, commit, push, diff, diffAll, counts, run, fail, notRepo, diffFrom }
 }

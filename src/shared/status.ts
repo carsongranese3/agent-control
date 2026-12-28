@@ -15,6 +15,7 @@ export function statusLabel(c: Pick<Chat, 'status' | 'needsReason' | 'needsTool'
   if (c.status === 'unknown') return 'Open'
   if (c.needsReason === 'finished') return 'Finished'
   if (c.needsReason === 'new') return 'Not started'
+  if (c.needsReason === 'asked') return 'Asked a question'
   if (c.needsReason !== 'permission') return 'Waiting for a reply'
   const t = c.needsTool
   return t === 'Bash' ? 'Wants to run' : t === 'Write' ? 'Wants to write' : t && EDITS.has(t) ? 'Wants to edit' : t === 'AskUserQuestion' ? 'Has a question' : t === 'ExitPlanMode' ? 'Has a plan' : 'Needs permission'
@@ -26,3 +27,8 @@ export const waitingText = (w: NonNullable<Chat['waitingOn']>) => `Waiting on ${
 /** Why a Working chat is flagged (Chat.stuck). */
 export const stuckText = (s: NonNullable<Chat['stuck']>, now: number) =>
   s.kind === 'repeating' ? 'Same command failed 3 times' : `No activity for ${Math.max(1, Math.floor((now - s.since) / 60_000))} min`
+
+/** Pause (specs/round-four.md 5): only a chat whose turn is over and that asks for nothing a keypress would answer. A chat with no conversation yet
+ *  (Not started) has nothing `claude --resume` could bring back, so End is its only way out. */
+export const canPause = (c: Pick<Chat, 'status' | 'needsReason' | 'asks' | 'noTyping' | 'handingOff'>) =>
+  c.status === 'needs_you' && (c.needsReason === 'finished' || c.needsReason === 'asked') && !c.asks?.length && !c.noTyping && !c.handingOff

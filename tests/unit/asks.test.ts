@@ -10,7 +10,7 @@ let exitCb: (e: { exitCode: number }) => void = () => {}
 vi.mock('node-pty', () => ({
   spawn: () => { const cbs: (typeof exitCb)[] = []; exitCb = (e) => cbs.forEach((f) => f(e)); return { pid: 42, onData: () => {}, onExit: (cb: typeof exitCb) => { cbs.push(cb) }, write: (d: string) => written.push(d), resize: () => {}, kill: () => {} } },
 }))
-import { ALLOW_REPLY, answersPrompt, DENY_REPLY, detailOf, DETAIL_LINES, DETAIL_MAX, parseAsk, QUESTION_MAX, questionsOf, startAsks, validPicks, visible, type AskTarget, type Held } from '../../src/main/asks'
+import { ALLOW_REPLY, answersPrompt, DENY_REPLY, detailOf, DETAIL_LINES, DETAIL_MAX, editOf, parseAsk, QUESTION_MAX, questionsOf, startAsks, validPicks, visible, type AskTarget, type Held } from '../../src/main/asks'
 import { ChatManager } from '../../src/main/chats'
 import { parseWire } from '../../src/main/status'
 
@@ -386,5 +386,73 @@ describe('ChatManager asks', () => {
     mgr.addAsk('c1', { ...make('a'), send: () => false })
     expect(mgr.answer('c1', 'a', false)).toBe(false)
     expect(chat().noTyping).toBe(true)
+  })
+})
+
+// specs/round-four.md 4
+describe('the change on an edit card', () => {
+  const texts = (e: ReturnType<typeof editOf>) => e!.lines.map((l) => l.kind + l.text)
+  it('Edit shows the removed lines, then the added ones', () => {
+    const e = editOf('Edit', { file_path: '/r/f', old_string: 'a\nb', new_string: 'c', replace_all: false })
+    expect(e).toEqual({ lines: [{ kind: '-', text: 'a' }, { kind: '-', text: 'b' }, { kind: '+', text: 'c' }], more: 0 })
+    expect(texts(editOf('Edit', { file_path: '/r/f', old_string: 'gone', new_string: '' }))).toEqual(['-gone'])
+  })
+  it('MultiEdit shows each edit in order', () => {
+    expect(texts(editOf('MultiEdit', { file_path: '/r/f', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd\ne', replace_all: true }] }))).toEqual(['-a', '+b', '-c', '+d', '+e'])
+  })
+  it('Write and NotebookEdit show added lines only', () => {
+    expect(texts(editOf('Write', { file_path: '/r/f', content: 'x\n\ny' }))).toEqual(['+x', '+', '+y'])
+    expect(texts(editOf('NotebookEdit', { notebook_path: '/r/n.ipynb', cell_id: 'c1', new_source: 'print(1)', edit_mode: 'replace' }))).toEqual(['+print(1)'])
+    expect(editOf('Write', { file_path: '/r/f', content: '' })).toEqual({ lines: [], more: 0 })
+  })
+  it('shows the first 30 lines of a longer change and counts the rest', () => {
+    const e = editOf('Write', { file_path: '/r/f', content: Array.from({ length: 100 }, (_, i) => `line ${i}`).join('\n') })!
+    expect(e.lines).toHaveLength(DETAIL_LINES); expect(e.more).toBe(70); expect(e.lines[29].text).toBe('line 29')
+    const both = editOf('Edit', { file_path: '/r/f', old_string: 'o\n'.repeat(39) + 'o', new_string: 'n' })!
+    expect(both.lines.every((l) => l.kind === '-')).toBe(true); expect(both.more).toBe(11)
+  })
+  it('shows at most 1,500 characters: the line that crosses is cut and counted as not shown', () => {
+    const e = editOf('Write', { file_path: '/r/f', content: 'a'.repeat(1000) + '\n' + 'b'.repeat(1000) + '\nc' })!
+    expect(e.lines.map((l) => l.text.length)).toEqual([1000, 501]); expect(e.lines[1].text.endsWith('b…')).toBe(true); expect(e.more).toBe(2)
+    expect(editOf('Write', { file_path: '/r/f', content: 'a'.repeat(DETAIL_MAX) })).toMatchObject({ more: 0 })
+    expect(editOf('Write', { file_path: '/r/f', content: 'a'.repeat(DETAIL_MAX) + '\nb' })).toMatchObject({ lines: [{ text: 'a'.repeat(DETAIL_MAX) }], more: 1 })
+    expect(editOf('Write', { file_path: '/r/f', content: '\x1b'.repeat(1000) })!.more).toBe(1) // judged as shown
+  })
+  it('writes out control and bidi characters', () => {
+    expect(texts(editOf('Edit', { file_path: '/r/f', old_string: 'a\u202eb', new_string: 'x\r\n\ty\u200b' }))).toEqual(['-a\\u{202e}b', '+x\\u{d}', '+\ty\\u{200b}'])
+  })
+  it.each([
+    ['an unknown field', 'Edit', { file_path: '/r/f', old_string: 'a', new_string: 'b', sneaky: 1 }],
+    ['a wrongly typed string', 'Edit', { file_path: '/r/f', old_string: 'a', new_string: 7 }],
+    ['a wrongly typed flag', 'Edit', { file_path: '/r/f', old_string: 'a', new_string: 'b', replace_all: 'yes' }],
+    ['no path', 'Write', { content: 'x' }], ['a path that is no string', 'Write', { file_path: ['/r/f'], content: 'x' }],
+    ['edits that are no list', 'MultiEdit', { file_path: '/r/f', edits: { old_string: 'a', new_string: 'b' } }],
+    ['an empty list', 'MultiEdit', { file_path: '/r/f', edits: [] }],
+    ['one bad edit among good ones', 'MultiEdit', { file_path: '/r/f', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c' }] }],
+    ['an edit with an unknown field', 'MultiEdit', { file_path: '/r/f', edits: [{ old_string: 'a', new_string: 'b', file_path: '/etc/x' }] }],
+    ['a notebook delete', 'NotebookEdit', { notebook_path: '/r/n', new_source: '', edit_mode: 'delete' }],
+    ['a notebook edit without a source', 'NotebookEdit', { notebook_path: '/r/n' }],
+    ['another tool', 'Bash', { file_path: '/r/f', content: 'x' }], ['an MCP tool with the same fields', 'mcp__x__Write', { file_path: '/r/f', content: 'x' }]
+  ])('falls back to the path for %s', (_, tool, input) => expect(editOf(tool, input)).toBeUndefined())
+  it('rides on the ask, beside the path, and never changes what Allow offers', () => {
+    const ask = (tool_name: string, tool_input: object) => parseAsk(wire({ tool_name, tool_input }))!.ask
+    expect(ask('Edit', { file_path: '/r/f', old_string: 'a', new_string: 'b' })).toMatchObject({ tool: 'Edit', detail: '/r/f', clipped: false, edit: { lines: [{ kind: '-', text: 'a' }, { kind: '+', text: 'b' }], more: 0 } })
+    const long = ask('Write', { file_path: '/r/f', content: 'x\n'.repeat(500) })
+    expect(long).toMatchObject({ detail: '/r/f', clipped: false, edit: { more: 471 } })
+    expect('edit' in ask('Edit', { file_path: '/r/f', old_string: 'a', new_string: 7 })).toBe(false)
+    expect('edit' in ask('Bash', { command: 'ls' })).toBe(false)
+  })
+})
+
+describe('replace_all on the card', () => {
+  const NOTE = '/r/a.ts\nReplaces every occurrence in the file'
+  it('says so under the path, for Edit and for any edit of a MultiEdit, and only then', () => {
+    expect(detailOf('Edit', { file_path: '/r/a.ts', old_string: 'a', new_string: 'b', replace_all: true }).detail).toBe(NOTE)
+    expect(detailOf('MultiEdit', { file_path: '/r/a.ts', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd', replace_all: true }] }).detail).toBe(NOTE)
+    expect(detailOf('Edit', { file_path: '/r/a.ts', old_string: 'a', new_string: 'b', replace_all: false }).detail).toBe('/r/a.ts')
+  })
+  it('10,000 lines: 30 shown, the rest counted', () => {
+    const r = editOf('Write', { file_path: '/r/a.ts', content: Array(10_000).fill('x').join('\n') })!
+    expect([r.lines.length, r.more]).toEqual([30, 9_970])
   })
 })

@@ -79,7 +79,7 @@ test('Settings (rail gear): switches save Chats use Chrome and Open at login', a
   expect((await h.app.evaluate(() => (globalThis as any).__agentControlTest.loginItemCalls)).at(-1)).toEqual({ openAtLogin: true })
   // Non-boolean input is ignored.
   expect(await h.page.evaluate(() => (window.agentControl.setChrome as any)('yes'))).toBe(true)
-  await h.page.getByRole('button', { name: 'Chats', exact: true }).click()
+  await h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Chats/ }).click()
   await startChat('web')
   await expect.poll(() => stubLog(h).length).toBe(1)
   expect(stubLog(h)[0].argv[2]).toBe('--chrome')

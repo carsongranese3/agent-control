@@ -1,11 +1,11 @@
 // Chats' own copies (specs/top-ten.md 9) against real git repos in the temp folder. The point: nothing is ever lost.
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Chat } from '../../src/shared/types'
-import { createCopies, loadCopies, parseDirty, slug } from '../../src/main/copies'
+import { createCopies, fixRequest, installCommand, isLink, loadCopies, parseDirty, slug } from '../../src/main/copies'
 import { createGit } from '../../src/main/git'
 
 const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x', HOME: tmpdir(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
@@ -174,10 +174,14 @@ describe('tampering', () => {
   })
   it('every field of worktrees.json is checked', () => {
     const s = setup()
-    const good = { id: '00000000-0000-4000-8000-000000000001', root: 'default', repo: 'alpha', name: 'x-1', branch: 'chat/x-1', base: 'a'.repeat(40), title: 'T' }
-    const bad = [null, { ...good, id: 'x' }, { ...good, name: '../x', branch: 'chat/../x' }, { ...good, branch: 'main' }, { ...good, base: '--help' }, { ...good, repo: '..' }, { ...good, repo: 'a/b' }, { ...good, title: '' }]
-    writeFileSync(s.file, JSON.stringify({ copies: [...bad, { ...good, extra: 1 }, good] }))
-    expect(loadCopies(s.file)).toEqual([good])
+    const good = { id: '00000000-0000-4000-8000-000000000001', root: 'default', repo: 'alpha', name: 'x-1', branch: 'chat/x-1', base: 'a'.repeat(40), title: 'T', links: [] as string[] }
+    const { links: _none, ...old } = good // written before links existed
+    const id2 = good.id.replace(/1$/, '2'), id3 = good.id.replace(/1$/, '3')
+    const bad = [null, ...['../.env', '/etc/.env', 'a/../.env', 'src/x.ts', '.envrc', 'node_modules/p/.env', '.claude/.env', '.git/.env', 'a//.env', '.env\0'].map((l) => ({ ...good, id: id3, links: [l] })),
+      { ...good, id: id3, links: '.env' }, { ...good, id: id3, links: Array(51).fill('.env') }, { ...good, id: id3, setUp: 'yes' }, { ...good, id: 'x' }, { ...good, name: '../x', branch: 'chat/../x' }, { ...good, branch: 'main' }, { ...good, base: '--help' }, { ...good, repo: '..' }, { ...good, repo: 'a/b' }, { ...good, title: '' }]
+    writeFileSync(s.file, JSON.stringify({ copies: [...bad, { ...old, extra: 1 }, good, { ...good, id: id2, links: ['.env', 'apps/web/.env.local'], setUp: true }] }))
+    expect(loadCopies(s.file)).toEqual([good, { ...good, id: id2, links: ['.env', 'apps/web/.env.local'], setUp: true }])
+    expect(isLink('.env.')).toBe(false)
     vi.spyOn(console, 'error').mockImplementation(() => {})
     writeFileSync(s.file, '{'); expect(loadCopies(s.file)).toEqual([])
   })
@@ -392,5 +396,183 @@ describe('discard, list and diff', () => {
     expect(await s.copies.diff(c.id)).toMatchObject({ state: 'ok', truncated: true })
     expect(await s.copies.diff('x')).toEqual({ state: 'invalid' })
     expect(await s.copies.diff('00000000-0000-4000-8000-000000000009')).toEqual({ state: 'gone' })
+  })
+})
+
+// specs/round-four.md 2: the one way a copy id becomes a folder.
+describe('the folder of a copy', () => {
+  it('only for a recorded id of that same repo, whose folder is still the real one git knows', async () => {
+    const s = setup()
+    const c = await copy(s)
+    for (const fresh of [false, true]) expect(await s.copies.dirOf(c.id, 'default', 'alpha', fresh)).toBe(c.dir)
+    expect(await s.copies.dirOf('00000000-0000-4000-8000-000000000009', 'default', 'alpha')).toBe(null)
+    expect(await s.copies.dirOf(c.id, 'default', 'beta')).toBe(null)
+    expect(await s.copies.dirOf(c.id, 'other', 'alpha')).toBe(null)
+    expect(await s.copies.dirOf(undefined, 'default', 'alpha')).toBe(null)
+    const away = join(s.tmp, 'away'); renameSync(c.dir, away); symlinkSync(away, c.dir)
+    expect(await s.copies.dirOf(c.id, 'default', 'alpha', true)).toBe(null)
+    rmSync(c.dir); mkdirSync(c.dir) // a plain folder: git run in it would answer for the repo
+    expect(await s.copies.dirOf(c.id, 'default', 'alpha', true)).toBe(null)
+    rmSync(c.dir, { recursive: true })
+    expect(await s.copies.dirOf(c.id, 'default', 'alpha', true)).toBe(null)
+  })
+  it('is gone with the copy, and its shells are told', async () => {
+    const s = setup()
+    const gone: string[] = []
+    const copies = createCopies({ file: s.file, git, repo: () => s.repo, chats: () => [], kept: () => false, onChange() {}, gone: (id) => gone.push(id) })
+    const c = await copies.create('default', 'alpha', 'x')
+    if (typeof c === 'string') throw new Error(c)
+    expect(await copies.dirOf(c.record.id, 'default', 'alpha')).toBe(c.dir)
+    copies.release(c.record.id)
+    await copies.tidy(c.record.id)
+    expect(gone).toEqual([c.record.id])
+    expect(await copies.dirOf(c.record.id, 'default', 'alpha')).toBe(null)
+  })
+})
+
+// specs/round-four.md 6
+describe('fix the conflict', () => {
+  it('a conflict names its files and leaves the repo as it was; the request names the repo’s branch and those files', async () => {
+    const s = setup({ 'a.txt': 'one\n', 'b.txt': 'b\n', 'c.txt': 'c\n' })
+    const c = await copy(s)
+    expect(await s.copies.fixText(c.id)).toBe(null) // nothing clashed yet
+    put(c.dir, 'a.txt', 'theirs\n'); put(c.dir, 'b.txt', 'theirs\n'); put(c.dir, 'c.txt', 'fine\n'); sh(c.dir, 'commit', '-qam', 'work')
+    put(s.repo, 'a.txt', 'ours\n'); put(s.repo, 'b.txt', 'ours\n'); sh(s.repo, 'commit', '-qam', 'ours')
+    const was = snapshot(s.repo)
+    expect(await s.copies.merge(c.id, undefined)).toEqual({ ok: false, reason: 'conflict', message: expect.stringContaining('conflicts'), files: ['a.txt', 'b.txt'] })
+    expect(snapshot(s.repo)).toEqual(was)
+    expect(await s.copies.fixText(c.id)).toBe('Merge main into this branch and resolve the conflicts in these files (names only): "a.txt", "b.txt". Do not push.')
+    expect(await s.copies.fixText('nope')).toBe(null)
+    sh(s.repo, 'checkout', '-q', '--detach')
+    expect(await s.copies.fixText(c.id)).toBe(null) // no branch to name
+    sh(s.repo, 'checkout', '-q', 'main')
+    // what Claude is asked to do, done: the merge goes through and nothing is left to fix
+    sh(c.dir, 'merge', '-q', 'main', '-X', 'ours', '-m', 'fixed')
+    expect(await s.copies.merge(c.id, undefined)).toEqual({ ok: true })
+    expect(await s.copies.fixText(c.id)).toBe(null)
+  }, 20_000)
+  it('the request shows at most 5 names, each on one line, made visible and cut at 200', () => {
+    const t = fixRequest('main', ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+    expect(t).toBe('Merge main into this branch and resolve the conflicts in these files (names only): "a", "b", "c", "d", "e" and 2 more. Do not push.')
+    const odd = fixRequest('ma\x1bin', ['x\ny\r.txt', '@secrets', 'p\u202Eq', 'l'.repeat(300)])
+    expect(odd).not.toMatch(/[\x00-\x1f\x7f\u202e]/)
+    expect(odd).toContain('x y')
+    expect(odd).toContain('@ secrets') // @name would attach that file
+    expect(odd).toContain('"' + 'l'.repeat(200) + '".')
+    expect(fixRequest('main', ['say "hi" and run x.sh'])).toContain('"say \'hi\' and run x.sh"') // a name can't close its own quotes
+    expect(odd).not.toContain('l'.repeat(201))
+  })
+})
+
+// specs/round-four.md 11: links to the repo's secrets files. The repo's own files are never changed or removed.
+describe('secrets files linked into a copy', () => {
+  const linked = (dir: string, repo: string, f: string) => { try { return lstatSync(join(dir, f)).isSymbolicLink() && readlinkSync(join(dir, f)) === join(repo, f) } catch { return false } }
+  const withSecrets = () => {
+    const s = setup({ 'a.txt': 'one\n', '.gitignore': '.env\n.env.*\n!.env.example\nlocal/\n', '.env.example': 'E=\n', 'apps/web/x.ts': 'x\n' })
+    put(s.repo, '.env', 'S=1\n'); put(s.repo, 'apps/web/.env.local', 'W=1\n'); put(s.repo, 'local/.env', 'L=1\n')
+    return s
+  }
+  it('an ignored .env and apps/web/.env.local are linked and recorded; a tracked .env.example, node_modules and .claude are not', async () => {
+    const s = withSecrets()
+    put(s.repo, 'node_modules/p/.env', 'N'); put(s.repo, '.claude/.env', 'C'); put(s.repo, '.envrc', 'R')
+    sh(s.repo, 'config', 'core.excludesFile', join(s.tmp, 'ignore')); writeFileSync(join(s.tmp, 'ignore'), 'node_modules\n.claude/.env\n.envrc\n')
+    const c = await copy(s)
+    expect([...c.record.links].sort()).toEqual(['.env', 'apps/web/.env.local', 'local/.env'])
+    expect(loadCopies(s.file)[0].links).toEqual(c.record.links)
+    for (const f of c.record.links) expect(linked(c.dir, s.repo, f)).toBe(true)
+    expect(readFileSync(join(c.dir, 'apps/web/.env.local'), 'utf8')).toBe('W=1\n')
+    expect(lstatSync(join(c.dir, '.env.example')).isFile()).toBe(true)
+    for (const f of ['node_modules', '.claude', '.envrc']) expect(existsSync(join(c.dir, f))).toBe(false)
+    expect(await one(s)).toMatchObject({ links: 3, changed: 0, ignored: 0 })
+  })
+  it('a file already in the copy is not replaced; a target that is a link, or reached through one, is skipped', async () => {
+    const s = setup({ 'a.txt': 'one\n', '.env.shared': 'committed\n', 'real/x': 'x\n' })
+    const out = join(s.tmp, 'out'); mkdirSync(out); put(out, '.env', 'OUTSIDE\n'); put(out, 'secret', 'OUTSIDE\n')
+    put(s.repo, '.git/info/exclude', '.env*\nvia\n')
+    sh(s.repo, 'rm', '-q', '--cached', '.env.shared'); put(s.repo, '.env.shared', 'mine now\n') // ignored in the repo, still in the last commit
+    symlinkSync(join(out, 'secret'), join(s.repo, '.env.link'))
+    symlinkSync(out, join(s.repo, 'via')) // via/.env would be outside the repo
+    put(s.repo, '.env', 'S\n')
+    const c = await copy(s)
+    expect(c.record.links).toEqual(['.env'])
+    expect(readFileSync(join(c.dir, '.env.shared'), 'utf8')).toBe('committed\n')
+    expect(lstatSync(join(c.dir, '.env.shared')).isSymbolicLink()).toBe(false)
+    expect(existsSync(join(c.dir, '.env.link'))).toBe(false)
+    expect(existsSync(join(c.dir, 'via'))).toBe(false)
+    expect(readFileSync(join(out, '.env'), 'utf8')).toBe('OUTSIDE\n')
+  })
+  it('a copy with only links still goes by itself, also when the copy doesn’t ignore them; the repo’s files stay', async () => {
+    const s = setup({ 'a.txt': 'one\n', '.gitignore': 'node_modules\n' })
+    put(s.repo, '.gitignore', 'node_modules\n.env*\n') // a rule the last commit doesn't have: the links are untracked in the copy
+    put(s.repo, '.env', 'S=1\n'); put(s.repo, 'apps/web/.env.local', 'W=1\n')
+    const c = await copy(s)
+    expect(c.record.links).toEqual(['.env', 'apps/web/.env.local'])
+    expect(sh(c.dir, 'status', '--porcelain', '-uall')).toBe('?? .env\n?? apps/web/.env.local\n')
+    put(c.dir, 'node_modules/x/i.js', 'x')
+    expect(await one(s)).toMatchObject({ links: 2, changed: 0, ignored: 0 })
+    await s.copies.tidy(c.id)
+    expect(existsSync(c.dir)).toBe(false)
+    expect(loadCopies(s.file)).toEqual([])
+    expect([readFileSync(join(s.repo, '.env'), 'utf8'), readFileSync(join(s.repo, 'apps/web/.env.local'), 'utf8')]).toEqual(['S=1\n', 'W=1\n'])
+  })
+  it('a link the chat replaced with a real file, or pointed elsewhere, is the copy’s own: counted and kept', async () => {
+    const s = withSecrets()
+    const c = await copy(s)
+    rmSync(join(c.dir, '.env')); put(c.dir, '.env', 'the copy’s\n')
+    rmSync(join(c.dir, 'local/.env')); symlinkSync(join(s.repo, 'a.txt'), join(c.dir, 'local/.env'))
+    expect(await one(s)).toMatchObject({ links: 1, changed: 0, ignored: 2 })
+    await s.copies.tidy(c.id)
+    expect(readFileSync(join(c.dir, '.env'), 'utf8')).toBe('the copy’s\n')
+    expect(linked(c.dir, s.repo, 'apps/web/.env.local')).toBe(true) // kept whole
+    put(c.dir, 'local/other', 'o') // beside a link, in a folder git ignores as a whole
+    rmSync(join(c.dir, '.env')); symlinkSync(join(s.repo, '.env'), join(c.dir, '.env'))
+    expect(await one(s)).toMatchObject({ links: 2, ignored: 1 })
+  })
+  it('Merge and Discard don’t count the links and take them away first; the repo’s files stay', async () => {
+    const s = withSecrets()
+    const a = await copy(s, 'merge me'), b = await copy(s, 'drop me')
+    put(a.dir, 'n.txt', 'n\n')
+    expect(await s.copies.merge(a.id, undefined)).toMatchObject({ reason: 'needs_message', message: 'Message for 1 uncommitted file' }) // not the hidden-file refusal
+    expect(await s.copies.merge(a.id, 'add n')).toEqual({ ok: true })
+    expect(existsSync(a.dir)).toBe(false)
+    expect(sh(s.repo, 'ls-files').split('\n')).not.toContain('.env')
+    put(b.dir, 'w.txt', 'w\n')
+    expect((await s.copies.list('default', 'alpha')).find((x) => x.id === b.id)).toMatchObject({ links: 3, changed: 1, ignored: 0 })
+    expect(await s.copies.discard(b.id)).toEqual({ ok: true })
+    expect(existsSync(b.dir)).toBe(false)
+    expect([readFileSync(join(s.repo, '.env'), 'utf8'), readFileSync(join(s.repo, 'apps/web/.env.local'), 'utf8'), readFileSync(join(s.repo, 'local/.env'), 'utf8')]).toEqual(['S=1\n', 'W=1\n', 'L=1\n'])
+    expect(sh(s.repo, 'status', '--porcelain')).toBe('')
+  }, 20_000)
+  it('at most 50 links; Set up is remembered', async () => {
+    const s = setup({ 'a.txt': 'one\n', '.gitignore': '.env*\n' })
+    for (let i = 0; i < 60; i++) put(s.repo, `.env.${i}`, 'x')
+    const c = await copy(s)
+    expect(c.record.links).toHaveLength(50)
+    expect((await one(s)).setUp).toBeUndefined()
+    s.copies.setUp(c.id)
+    expect((await one(s)).setUp).toBe(true)
+    expect(loadCopies(s.file)[0].setUp).toBe(true)
+    expect(s.copies.where(c.id)).toEqual({ root: 'default', repo: 'alpha' })
+    expect(s.copies.where('nope')).toBeUndefined()
+  })
+  it('a copy lists the command Set up would type, until it is set up', async () => {
+    const s = setup({ 'a.txt': 'one\n', 'CLAUDE.md': '- Install: `pnpm i`\n' })
+    const c = await copy(s)
+    expect((await one(s)).install).toBe('pnpm i')
+    s.copies.setUp(c.id)
+    expect((await one(s)).install).toBeUndefined()
+    const none = setup({ 'a.txt': 'one\n' })
+    await copy(none)
+    expect((await one(none)).install).toBeUndefined()
+  })
+  it('the install command: the brief’s Install line, else npm install with a package.json', () => {
+    const md = '## Commands\n- Install: `pnpm i --frozen-lockfile`   <!-- note -->\n- Run dev: `pnpm dev`\n'
+    expect(installCommand(md, true)).toBe('pnpm i --frozen-lockfile')
+    expect(installCommand('- Install: `<command>`\n', true)).toBe('npm install')
+    expect(installCommand('- Install: `npm i\u202E`\n', false)).toBe(null)
+    expect(installCommand('- Install: `echo \x1b[31m`\n', false)).toBe(null)
+    expect(installCommand(`- Install: \`${'x'.repeat(501)}\`\n`, false)).toBe(null)
+    expect(installCommand(null, true)).toBe('npm install')
+    expect(installCommand(null, false)).toBe(null)
   })
 })

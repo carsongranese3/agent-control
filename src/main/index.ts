@@ -5,16 +5,19 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEVICES, type AppState, type Chat, type ErrorCode, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
-import { laneOf, statusLabel, stuckText } from '../shared/status'
+import { canPause, laneOf, statusLabel, stuckText } from '../shared/status'
 import { ChatManager, KILL_MS } from './chats'
 import { readProjectDocs } from './docs'
 import { AGENTS, captureLoginEnv, claudeVersion, findAgent, findClaude, isAgentId, isModel, knowsInterrupt, withoutClaudeSession } from './env'
-import { createCopies } from './copies'
+import { createCopies, installCommand } from './copies'
 import { createGit } from './git'
+import { createRunTracker, validCommand, type RunTracker } from './run'
 import { createGitHub } from './github'
 import { OpenChats, type OpenRecord } from './resume'
 import { line, Suggestions } from './suggest'
 import { EndedChats } from './undo'
+import { IDLE_MS, idleChats, SAMPLE_MS, untilIdle } from './idle'
+import { treeMemory } from './procs'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
@@ -24,7 +27,7 @@ import { createCaller, HANDOFF_MAX, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PR
 import { startSocket } from './socket'
 import { pasteOf } from './sendTo'
 import { ASK_HOOK_TIMEOUT_S, startAsks, visible } from './asks'
-import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
+import { contextFromTranscript, isUuid, OPEN_URL, readTranscript, titleFromTranscript } from './status'
 
 const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -134,6 +137,7 @@ const chats: ChatManager = new ChatManager({
     tray?.setTitle(n > 0 ? String(n) : '')
     T.trayTitle = n > 0 ? String(n) : ''
     flushHeld()
+    watchIdle()
   },
   onCommandsChanged: (chatId) => win?.webContents.send('chats:commandsChanged', chatId),
   onSubagentsChanged: (chatId) => win?.webContents.send('chats:subagentsChanged', chatId),
@@ -154,7 +158,7 @@ const chats: ChatManager = new ChatManager({
     openChats?.ended(chatId)
     armed.delete(chatId)
     const copy = chat?.copy?.id
-    if (copy && !quitting) { // once it can't be undone: gone if there is nothing in it, else kept
+    if (copy && !quitting && !openChats?.usesCopy(copy)) { // once it can't be undone: gone if there is nothing in it, else kept. A paused chat's stays as it is
       copies?.left(copy)
       void gone.then(() => setTimeout(() => void copies?.tidy(copy), UNDO_MS + 100).unref())
     }
@@ -171,31 +175,65 @@ const chats: ChatManager = new ChatManager({
   }
 }, undefined, (TEST && Number(process.env.AGENT_CONTROL_STUCK_MS)) || undefined)
 
+// Chat.memMb (specs/round-four.md 5): one ps call a minute, only while some chat has been Finished for over an hour.
+// Before that a single timeout waits for the first Finished chat to get there; with no Finished chat nothing is scheduled.
+const IDLE = (TEST && Number(process.env.AGENT_CONTROL_IDLE_MS)) || IDLE_MS
+let idleTimer: NodeJS.Timeout | undefined
+function watchIdle(after = 0) {
+  if (idleTimer || quitting) return
+  const wait = untilIdle(chats.list(), Date.now(), IDLE)
+  if (wait === null) return
+  idleTimer = setTimeout(async () => {
+    const pids = chats.pids()
+    const mem = await treeMemory(idleChats(chats.list(), Date.now(), IDLE).map((c) => pids[c.id]))
+    for (const c of idleChats(chats.list(), Date.now(), IDLE)) chats.meter(c.id, 'memMb', mem.get(pids[c.id])) // listed again: one may have gone back to work meanwhile
+    idleTimer = undefined
+    watchIdle(SAMPLE_MS)
+  }, Math.max(after, wait))
+  idleTimer.unref()
+}
+
 // Project terminals (api.md §2 Terminal): login shells cd'd into the project, several per project, alive until they exit or the app quits.
 // Same pty plumbing as chats, but never on the board, no status, no notifications.
-const shellMeta = new Map<string, { title: string; group: string }>() // shell id -> its tab title and split group
-const shellSeq = new Map<string, number>() // `${root}/${repo}` -> shells started so far (for default titles)
+const shellMeta = new Map<string, { title: string; group: string; copy?: string }>() // shell id -> its tab title and split group; copy = it runs in that copy, listed apart from the repo's
+const shellSeq = new Map<string, number>() // `${root}/${repo}/${copy}` -> shells started so far (for default titles)
 const MAX_SHELLS = 10
+// Run this repo (api.md §11 Dev server status): each shell's command marks, and the shell a run command was typed into. Memory only; both go with the shell.
+const runMarks = new Map<string, RunTracker>()
+const runs = new Map<string, { root: string; repo: string; copy?: string; command: string; seen?: true; again?: NodeJS.Timeout }>() // seen: the command started; again: Restart waits for it to end
+function runChanged(id: string) {
+  const r = runs.get(id)
+  if (!r) return
+  const on = !!runMarks.get(id)?.state().running
+  if (on) r.seen = true
+  else if (r.again) { clearTimeout(r.again); r.again = undefined; delete r.seen; shells.write(id, r.command + '\r') }
+  else if (r.seen) runs.delete(id) // it ended: whatever is typed into that shell next is not the run
+  win?.webContents.send('run:changed', { root: r.root, repo: r.repo, ...(r.copy !== undefined && { copy: r.copy }) })
+}
 const shells: ChatManager = new ChatManager({
   onChange() {},
-  onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
+  onData: (chatId, data, end) => { win?.webContents.send('pty:data', { chatId, data, end }); runMarks.get(chatId)?.feed(data) },
   onNeedsYou(c) { shells.end(c.id) }, // a non-zero exit: drop it like a clean one
   onRemoved(id) {
+    const r = runs.get(id)
+    runMarks.delete(id)
+    if (r) { clearTimeout(r.again); r.again = undefined; runs.delete(id); win?.webContents.send('run:changed', { root: r.root, repo: r.repo, ...(r.copy !== undefined && { copy: r.copy }) }) }
     shellMeta.delete(id)
     win?.webContents.send('terminal:exited', id)
   }
 })
 const pty = (id: string) => (shells.get(id) ? shells : chats)
-const shellsIn = (root: unknown, repo: unknown) => shells.list().filter((c) => c.root === root && c.repo === repo)
+const shellsIn = (root: unknown, repo: unknown, copy?: unknown) => shells.list().filter((c) => c.root === root && c.repo === repo && shellMeta.get(c.id)?.copy === copy)
 
-function listTerminals(root: unknown, repo: unknown): TerminalInfo[] {
-  return shellsIn(root, repo).flatMap((c) => { const m = shellMeta.get(c.id); return m ? [{ id: c.id, ...m }] : [] })
+/** `copy` only picks the list: an id no shell was started with gives []. */
+function listTerminals(root: unknown, repo: unknown, copy?: unknown): TerminalInfo[] {
+  return shellsIn(root, repo, copy).flatMap((c) => { const m = shellMeta.get(c.id); return m ? [{ id: c.id, title: m.title, group: m.group }] : [] })
 }
 
-function spawnShell(root: unknown, repo: unknown, splitOf?: unknown): Result<{ id: string }> {
-  const r = resolveIn(root, repo)
-  if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
-  if (shellsIn(root, repo).length >= MAX_SHELLS) return err('INVALID_ARGUMENT', 'Too many terminals')
+async function spawnShell(root: unknown, repo: unknown, splitOf?: unknown, copy?: unknown): Promise<Result<{ id: string }>> {
+  const r = await resolveAt(root, repo, copy, true)
+  if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : r.code === 'INVALID_ARGUMENT' ? "This chat's own copy of the repo is gone" : 'Invalid repo')
+  if (shellsIn(root, repo, copy).length >= MAX_SHELLS) return err('INVALID_ARGUMENT', 'Too many terminals')
   const id = randomUUID()
   const now = Date.now()
   const shell = (TEST && process.env.AGENT_CONTROL_TERMINAL_SHELL) || loginEnv.SHELL || '/bin/zsh'
@@ -208,21 +246,55 @@ function spawnShell(root: unknown, repo: unknown, splitOf?: unknown): Result<{ i
     if (loginEnv.ZDOTDIR) env.AGENT_CONTROL_ZDOTDIR = loginEnv.ZDOTDIR
     else delete env.AGENT_CONTROL_ZDOTDIR
   } else if (name === 'bash') args = ['--init-file', join(RES, 'shell', 'bash', 'init.sh')]
-  const key = `${root}/${repo}`
+  const key = `${root}/${repo}/${copy ?? ''}`
   const n = (shellSeq.get(key) ?? 0) + 1
+  runMarks.set(id, createRunTracker(() => runChanged(id))) // before the first output
   try {
     shells.start({ chat: { id, root: root as string, repo: repo as string, browserId: '', title: 'Terminal', startedAt: now, statusSince: now, status: 'working' },
       file: shell, args, cwd: r.path, env })
-  } catch (e) { return err('SPAWN_FAILED', String((e as Error).message)) }
+  } catch (e) { runMarks.delete(id); return err('SPAWN_FAILED', String((e as Error).message)) }
   shellSeq.set(key, n)
-  const near = typeof splitOf === 'string' && shellsIn(root, repo).some((c) => c.id === splitOf) ? shellMeta.get(splitOf) : undefined
-  shellMeta.set(id, { title: n === 1 ? name : `${name} ${n}`, group: near?.group ?? id })
+  const near = typeof splitOf === 'string' && shellsIn(root, repo, copy).some((c) => c.id === splitOf) ? shellMeta.get(splitOf) : undefined
+  shellMeta.set(id, { title: n === 1 ? name : `${name} ${n}`, group: near?.group ?? id, ...(copy !== undefined && { copy: copy as string }) })
   return { ok: true, value: { id } }
 }
 
-function openTerminal(root: unknown, repo: unknown): Result<{ id: string }> {
-  const have = listTerminals(root, repo)[0]
-  return have ? { ok: true, value: { id: have.id } } : spawnShell(root, repo)
+const opening = new Map<string, Promise<Result<{ id: string }>>>() // one first shell per project or copy: a copy's folder is checked with git, which takes a moment
+async function openTerminal(root: unknown, repo: unknown, copy?: unknown): Promise<Result<{ id: string }>> {
+  const have = listTerminals(root, repo, copy)[0]
+  if (have) return { ok: true, value: { id: have.id } }
+  const key = JSON.stringify([root, repo, copy])
+  const p = opening.get(key) ?? spawnShell(root, repo, undefined, copy).finally(() => opening.delete(key))
+  opening.set(key, p)
+  return p
+}
+
+/** A shell to type a command into: the first one with nothing running (a busy one would take it as input), else a new one. */
+async function idleShell(root: unknown, repo: unknown, copy?: unknown): Promise<Result<{ id: string }>> {
+  const all = listTerminals(root, repo, copy)
+  const free = all.find((t) => !isRunning(t.id))
+  return free ? { ok: true, value: { id: free.id } } : all.length ? spawnShell(root, repo, undefined, copy) : openTerminal(root, repo, copy)
+}
+/** The shell Run this repo last typed into for this project (or copy), while it lives. */
+const runShell = (root: unknown, repo: unknown, copy?: unknown) => shellsIn(root, repo, copy).find((c) => runs.has(c.id))?.id
+const isRunning = (id: string) => !!runMarks.get(id)?.state().running
+async function runStart(root: unknown, repo: unknown, command: unknown, copy?: unknown): Promise<Result<{ id: string }>> {
+  if (!validCommand(command)) return err('INVALID_ARGUMENT', 'Invalid command')
+  const shell = await idleShell(root, repo, copy) // in the folder main resolved
+  if (!shell.ok) return shell
+  const id = shell.value.id
+  clearTimeout(runs.get(id)?.again)
+  runs.set(id, { root: root as string, repo: repo as string, ...(copy !== undefined && { copy: copy as string }), command })
+  shells.write(id, command + '\r') // the pty buffers it until the shell reads
+  runChanged(id)
+  return shell
+}
+function runRestart(root: unknown, repo: unknown, copy?: unknown) {
+  const id = runShell(root, repo, copy), r = id ? runs.get(id) : undefined
+  if (!id || !r || r.again) return
+  if (!isRunning(id)) { shells.write(id, r.command + '\r'); return }
+  shells.write(id, '\x03')
+  r.again = setTimeout(() => { r.again = undefined }, 5000) // still running after 5 s: nothing is typed into it
 }
 
 function appState(): AppState { return { roots: store ? store.list() : [], entries: store ? entryRoots() : [], claudeFound, status } }
@@ -261,6 +333,14 @@ const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 
   }
   const p = store.path(root)
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
+}
+
+/** `resolveIn`, or with `copy` (a Copy.id) that recorded copy's folder (api.md §11). The one place a copy id becomes a path. */
+async function resolveAt(root: unknown, repo: unknown, copy: unknown, fresh = false): Promise<Resolved | { ok: false; code: 'INVALID_ROOT' | 'INVALID_ARGUMENT' }> {
+  const r = resolveIn(root, repo)
+  if (!r.ok || copy === undefined) return r
+  const dir = isUuid(copy) && !isEntry(root) ? await copies?.dirOf(copy, root, repo, fresh) : null
+  return dir ? { ok: true, path: dir } : { ok: false, code: 'INVALID_ARGUMENT' }
 }
 
 async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: unknown, browserId?: unknown, resume?: OpenRecord,
@@ -358,6 +438,7 @@ async function startRecord(r: OpenRecord): Promise<Result<Chat>> {
 }
 const resumeChat = (id: unknown) => startOnce(id, async (id) => {
   await setupPromise // a click right after launch waits for claude to be found and hooks to be ready
+  await pausing.get(id) // just paused: two processes on one session lose messages (it is killed after KILL_MS at the latest)
   const r = openChats?.get(id)
   return r ? startRecord(r) : err('INVALID_ARGUMENT', 'That chat is no longer in the list')
 })
@@ -377,6 +458,16 @@ function endWithUndo(id: string) {
   win?.webContents.send('chats:ended', ended)
 }
 const undoEnd = (id: unknown) => startOnce(id, (id) => endedChats.undo(id, startRecord))
+
+// ---- Pause (specs/round-four.md 5): ended like End chat, but its record stays in open-chats.json, marked paused; no Undo.
+const pausing = new Map<string, Promise<void>>() // record id -> its process has exited
+function pauseChat(id: unknown): boolean {
+  const c = isUuid(id) ? chats.get(id) : undefined
+  if (!c || quitting || !canPause(c) || !openChats?.pause(c.id)) return false // the record is kept before anything is killed
+  const gone = chats.end(c.id).then(() => { pausing.delete(c.id) })
+  pausing.set(c.id, gone)
+  return true
+}
 
 // ---- Suggested chats (specs/top-ten.md 8)
 const suggestions = new Suggestions((list) => win?.webContents.send('suggestions:changed', list))
@@ -400,6 +491,29 @@ function handOff(id: unknown): boolean {
   armed.set(c.id, Date.now() + ARM_MS)
   chats.handingOff(c.id, true)
   typeNotes(c.id, [[HAND_OFF_ASK, '']])
+  return true
+}
+/** Ask Claude to fix it (specs/round-four.md 6): main's own text, typed and submitted in the chat open in that copy. */
+async function fixConflict(id: unknown): Promise<boolean> {
+  const text = isUuid(id) ? await copies?.fixText(id) : null
+  const c = text ? chats.list().find((c) => c.copy?.id === id && c.status === 'needs_you' && !c.noTyping && !c.handingOff) : undefined // checked after the wait
+  if (!text || !c) return false
+  typeNotes(c.id, [[text, '']])
+  return true
+}
+/** Set up (specs/round-four.md 11): the repo's install command, typed into the copy's first shell. */
+async function setUpCopy(id: unknown, shown: unknown): Promise<boolean> {
+  const at = isUuid(id) ? copies?.where(id) : undefined
+  const repo = at && resolveIn(at.root, at.repo)
+  const dir = repo?.ok ? await copies!.dirOf(id, at!.root, at!.repo, true) : null
+  if (!repo?.ok || !dir) return false
+  const md = readFile(repo.path, 'CLAUDE.md')
+  const command = installCommand(md.state === 'text' ? md.text : null, readFile(dir, 'package.json').state === 'text')
+  if (!command || command !== shown) return false // only the command the button showed: CLAUDE.md may have changed since
+  const shell = await idleShell(at!.root, at!.repo, id)
+  if (!shell.ok) return false
+  shells.write(shell.value.id, command + '\r') // the pty buffers it until the shell reads
+  copies!.setUp(id as string)
   return true
 }
 /** The hand_off tool. Null once the new chat runs; else why not, and the old chat may try again. */
@@ -589,10 +703,13 @@ async function setupStatus() {
       if (h.event === OPEN_URL) return openFromChat(id, h.url)
       if (!chats.hook(id, h)) return console.error('[socket] dropped: unknown chat', id)
       openChats?.hook(id, h)
-      if ((h.event === 'Stop' || h.event === 'StopFailure') && h.transcriptPath) {
-        const t = readTranscriptTitle(h.transcriptPath, join(CLAUDE_DIR, 'projects'))
+      if (h.event === 'Stop' || h.event === 'StopFailure') {
+        const text = h.transcriptPath ? readTranscript(h.transcriptPath, join(CLAUDE_DIR, 'projects')) : undefined
+        const t = text && titleFromTranscript(text)
         if (t) chats.autoRetitle(id, makeTitle(t))
+        if (h.event === 'Stop' && !h.agentId) chats.meter(id, 'context', text ? contextFromTranscript(text, h.window) : undefined)
       }
+      if (h.event === 'SessionStart' && h.source === 'clear') chats.meter(id, 'context') // /clear: an empty conversation
     },
       TEST && process.env.AGENT_CONTROL_FORCE_SOCKET_FAIL === '1')
     socketPath = s.path
@@ -765,7 +882,7 @@ const own = (e: IpcMainInvokeEvent | { sender: unknown }) => !!win && e.sender =
 const handle = (ch: string, empty: unknown, fn: (...a: any[]) => unknown) => ipcMain.handle(ch, (e, ...a) => (own(e) ? fn(...a) : empty))
 const listen = (ch: string, fn: (...a: any[]) => void) => ipcMain.on(ch, (e, ...a) => { if (own(e)) fn(...a) })
 
-const NO_DOCS = { next: null, decisions: [], description: null }
+const NO_DOCS: import('../shared/types').ProjectDocs = { next: null, decisions: [], description: null, run: null }
 
 /** Folder dialog → a realpath'd, allowed, readable folder. */
 async function pickFolder(): Promise<Result<string>> {
@@ -811,8 +928,8 @@ function removeRoot(id: unknown): Result<Root[]> {
   return { ok: true, value: store.list() }
 }
 
-function fileCall<T extends { state: string }>(root: unknown, repo: unknown, fn: (path: string) => T): T | { state: 'gone' | 'invalid' } {
-  const r = resolveIn(root, repo)
+async function fileCall<T extends { state: string }>(root: unknown, repo: unknown, copy: unknown, fn: (path: string) => T | Promise<T>): Promise<T | { state: 'gone' | 'invalid' }> {
+  const r = await resolveAt(root, repo, copy)
   return r.ok ? fn(r.path) : { state: r.code === 'REPO_GONE' ? 'gone' : 'invalid' }
 }
 
@@ -843,8 +960,8 @@ function registerIpc() {
   })
   // HQ area folders may link out to the folders that area grants (api.md §5); view only, so not write/url/terminal links.
   const grants = (root: unknown, repo: unknown, p: string, rel: unknown) => root !== 'hq' ? [] : repo === ENTRY_NAMES.hq ? areaGrants(p, rel) : areaGrants(dirname(p), repo)
-  handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel, grants(root, repo, p, rel))))
-  handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel, grants(root, repo, p, rel))))
+  handle('files:listDir', { state: 'invalid' }, (root, repo, rel, copy) => fileCall(root, repo, copy, (p) => listDir(p, rel, grants(root, repo, p, rel))))
+  handle('files:readFile', { state: 'invalid' }, (root, repo, rel, copy) => fileCall(root, repo, copy, (p) => readFile(p, rel, grants(root, repo, p, rel))))
   handle('files:write', { ok: false, message: 'Invalid sender' }, (root, repo, rel, text, base) => {
     const r = resolveIn(root, repo)
     return r.ok ? writeFile(r.path, rel, text, base) : { ok: false, message: "Can't save: this project isn't available." }
@@ -858,32 +975,32 @@ function registerIpc() {
     fileHosts.set(host, { root: root as string, repo: repo as string })
     return `agent-file://${host}/${rel.split('/').map(encodeURIComponent).join('/')}`
   })
-  handle('git:status', { state: 'invalid' }, (root, repo) => {
-    const r = resolveIn(root, repo)
-    return r.ok ? git.status(r.path) : { state: r.code === 'REPO_GONE' ? 'gone' : 'invalid' }
-  })
-  const gitWrite = (fn: (p: string, ...a: unknown[]) => Promise<unknown>) => (root: unknown, repo: unknown, ...a: unknown[]) => {
-    const r = resolveIn(root, repo)
-    return r.ok ? fn(r.path, ...a) : { ok: false, message: 'That project is gone.' }
-  }
-  handle('git:diff', { state: 'invalid' }, (root, repo, rel, staged) => {
-    const r = resolveIn(root, repo)
-    return r.ok ? git.diff(r.path, rel, staged) : { state: r.code === 'REPO_GONE' ? 'gone' : 'invalid' }
-  })
+  handle('git:status', { state: 'invalid' }, (root, repo, copy) => fileCall(root, repo, copy, (p) => git.status(p)))
+  handle('git:diff', { state: 'invalid' }, (root, repo, rel, staged, copy) => fileCall(root, repo, copy, (p) => git.diff(p, rel, staged)))
+  handle('git:diffAll', { state: 'invalid' }, (root, repo, copy) => fileCall(root, repo, copy, (p) => git.diffAll(p)))
   handle('git:counts', [], () => git.counts(store.list().flatMap((x) => discoverProjects(x.id, x.path)).flatMap(({ root, name }) => {
     const r = resolveIn(root, name)
     return r.ok ? [{ root, name, path: r.path }] : []
   })))
-  handle('git:commit', { ok: false, message: 'Invalid sender' }, gitWrite((p, m) => git.commit(p, m)))
-  handle('git:push', { ok: false, message: 'Invalid sender' }, gitWrite((p) => git.push(p)))
+  handle('git:commit', { ok: false, message: 'Invalid sender' }, async (root, repo, message, copy) => {
+    const r = await resolveAt(root, repo, copy, true)
+    return r.ok ? git.commit(r.path, message) : { ok: false, message: 'That project is gone.' }
+  })
+  handle('git:push', { ok: false, message: 'Invalid sender' }, (root, repo) => { // never from a copy: Merge is its way out
+    const r = resolveIn(root, repo)
+    return r.ok ? git.push(r.path) : { ok: false, message: 'That project is gone.' }
+  })
   handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name, prompt, browserId, ownCopy) =>
     ownCopy !== undefined && typeof ownCopy !== 'boolean' ? err('INVALID_ARGUMENT', 'Invalid own copy') : startChat(root, repo, name, prompt, browserId, undefined, { copy: ownCopy || undefined }))
   handle('copies:list', [], (root, repo) => copies?.list(root, repo) ?? [])
   handle('copies:diff', { state: 'invalid' }, (id) => copies?.diff(id) ?? { state: 'unavailable' })
   handle('copies:merge', { ok: false, reason: 'failed', message: 'Invalid sender' }, (id, message) => copies?.merge(id, message))
   handle('copies:discard', { ok: false, message: 'Invalid sender' }, (id) => copies?.discard(id))
+  handle('copies:fixConflict', false, (id) => fixConflict(id))
+  handle('copies:setUp', false, (id, shown) => setUpCopy(id, shown))
   handle('chats:handOff', false, (id) => handOff(id))
   handle('chats:end', undefined, (id) => { if (isUuid(id)) endWithUndo(id) })
+  handle('chats:pause', false, (id) => pauseChat(id))
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
   handle('chats:answerPermission', false, (id, askId, allow) => isUuid(id) && isUuid(askId) && typeof allow === 'boolean' && chats.answer(id, askId, allow))
@@ -909,19 +1026,27 @@ function registerIpc() {
     return agentNames([join(CLAUDE_DIR, 'agents'), ...(r.ok ? [join(r.path, c.copy?.dir ?? '', '.claude', 'agents')] : [])])
   })
   listen('chats:setViewed', (id) => { viewedChat = isUuid(id) ? id : null })
-  handle('terminal:open', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo) => openTerminal(root, repo))
-  handle('terminal:new', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, splitOf) => spawnShell(root, repo, splitOf))
-  handle('terminal:list', [], (root, repo) => listTerminals(root, repo))
+  handle('terminal:open', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, copy) => openTerminal(root, repo, copy))
+  handle('terminal:new', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, splitOf, copy) => spawnShell(root, repo, splitOf, copy))
+  handle('terminal:list', [], (root, repo, copy) => listTerminals(root, repo, copy))
   listen('terminal:rename', (id, title) => {
     const m = isUuid(id) ? shellMeta.get(id) : undefined
     const t = typeof title === 'string' ? title.trim() : ''
     if (m && t.length >= 1 && t.length <= 40 && !/[\x00-\x1f\x7f]/.test(t)) m.title = t
   })
   listen('terminal:kill', (id) => { if (isUuid(id) && shells.get(id)) shells.end(id) })
-  handle('terminal:link', null, (root, repo, text, cwd) => {
-    const r = resolveIn(root, repo)
+  handle('terminal:link', null, async (root, repo, text, cwd, copy) => {
+    const r = await resolveAt(root, repo, copy)
     return r.ok ? resolveLink(r.path, text, cwd) : null
   })
+  handle('run:state', { running: false, url: null }, (root, repo, copy) => runMarks.get(runShell(root, repo, copy) ?? '')?.state() ?? { running: false, url: null })
+  handle('run:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, command, copy) => runStart(root, repo, command, copy))
+  listen('run:stop', (root, repo, copy) => {
+    const id = runShell(root, repo, copy), r = id ? runs.get(id) : undefined
+    if (r) { clearTimeout(r.again); r.again = undefined } // a Restart still waiting must not type it again
+    if (id && isRunning(id)) shells.write(id, '\x03')
+  })
+  listen('run:restart', (root, repo, copy) => runRestart(root, repo, copy))
   handle('pty:scrollback', { data: '', end: 0 }, (id) => (isUuid(id) ? pty(id).scrollback(id) : { data: '', end: 0 }))
   listen('pty:write', (id, data) => { if (isUuid(id) && typeof data === 'string') pty(id).write(id, data) })
   listen('pty:resize', (id, c, r) => { if (isUuid(id)) pty(id).resize(id, c, r) })
@@ -1007,7 +1132,8 @@ app.whenReady().then(async () => {
     file: join(app.getPath('userData'), 'worktrees.json'), git, chats: () => chats.list(),
     repo: (root, repo) => { const r = isEntry(root) ? undefined : resolveIn(root, repo); return r?.ok ? r.path : null },
     kept: (id) => !!openChats?.usesCopy(id) || endedChats.usesCopy(id),
-    onChange: () => win?.webContents.send('copies:changed')
+    onChange: () => win?.webContents.send('copies:changed'),
+    gone: (id) => { for (const [shell, m] of shellMeta) if (m.copy === id) void shells.end(shell) }
   })
   pointsDir = join(app.getPath('userData'), 'points')
   rmSync(pointsDir, { recursive: true, force: true }) // left by a crash

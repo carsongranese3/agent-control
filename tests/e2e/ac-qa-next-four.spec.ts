@@ -204,12 +204,12 @@ test('accessible names of two Allow buttons, and contrast of the card text', asy
     await api.write(h, c.id, ':askfor ' + JSON.stringify({ tool_name: 'Write', tool_input: { file_path: '/x/y.txt', content: 'secret' } }) + '\n')
   }
   await expect(h.page.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(2)
-  await expect(card(h, 'aye')).toContainText('Only the path is shown')
+  await expect(card(h, 'aye').getByRole('group', { name: 'The change' })).toHaveText('+secret') // round four: the change is shown
   for (const n of ['aye', 'bee']) await expect(h.page.getByRole('group', { name: `Permission request: Write, ${n}` })).toBeVisible()
   const ratios = await h.page.evaluate(() => {
     const rgb = (s: string) => s.match(/[\d.]+/g)!.slice(0, 3).map(Number)
     const lum = (s: string) => rgb(s).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0)
-    const bg = (e: Element | null): string => { const c = getComputedStyle(e!).backgroundColor; return c === 'rgba(0, 0, 0, 0)' ? bg(e!.parentElement) : c }
+    const bg = (e: Element | null): string => { const c = getComputedStyle(e!).backgroundColor; return /^rgba\(.*, 0(\.[01]\d*)?\)$/.test(c) ? bg(e!.parentElement) : c } // a faint tint (the diff lines) counts as what is under it
     return [...document.querySelectorAll('.perm span, .perm pre, .perm button')].map((e) => { const [a, b] = [lum(getComputedStyle(e).color), lum(bg(e))]; return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) })
   })
   expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5)

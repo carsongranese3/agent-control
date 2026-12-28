@@ -51,17 +51,37 @@ export function CopyDiff({ id, onClose }: { id: string; onClose(): void }) {
   )
 }
 
+/** Centre view of everything uncommitted (All changes). `git` is the panel's state: each new one refetches. */
+export function AllDiff({ root, repo, copy, git, onClose }: { root: string; repo: string; copy?: string; git: GitState | null; onClose(): void }) {
+  const [diff, setDiff] = useState<GitDiff | null>(null)
+  useEffect(() => {
+    let live = true
+    api.gitDiffAll(root, repo, copy).catch(() => ({ state: 'unavailable' as const }))
+      .then((d) => { if (live) setDiff((o) => (JSON.stringify(o) === JSON.stringify(d) ? o : d)) })
+    return () => { live = false }
+  }, [root, repo, copy, git])
+  return (
+    <div className="preview" data-preview role="region" aria-label="All changes">
+      <div className="toprow">
+        <span className="pactions" style={{ alignSelf: 'center' }}>All changes</span>
+        <span className="pactions"><button className="btn ghost" onClick={onClose}>Close <span className="kbd">esc</span></button></span>
+      </div>
+      {diff?.state === 'none' ? <p className="muted note">No changes.</p> : <Rows diff={diff} />}
+    </div>
+  )
+}
+
 /** Centre view of one Changes row. `git` is the panel's state: each new one refetches the diff. */
-export function Diff({ root, repo, path, staged, git, back, onClose, onOpenFile }: {
-  root: string; repo: string; path: string; staged: boolean; git: GitState | null; back: ReactNode; onClose(): void; onOpenFile(path: string): void
+export function Diff({ root, repo, copy, path, staged, git, back, onClose, onOpenFile }: {
+  root: string; repo: string; copy?: string; path: string; staged: boolean; git: GitState | null; back: ReactNode; onClose(): void; onOpenFile(path: string): void
 }) {
   const [diff, setDiff] = useState<GitDiff | null>(null)
   useEffect(() => {
     let live = true
-    api.gitDiff(root, repo, path, staged).catch(() => ({ state: 'unavailable' as const }))
+    api.gitDiff(root, repo, path, staged, copy).catch(() => ({ state: 'unavailable' as const }))
       .then((d) => { if (live) setDiff((o) => (JSON.stringify(o) === JSON.stringify(d) ? o : d)) })
     return () => { live = false }
-  }, [root, repo, path, staged, git])
+  }, [root, repo, copy, path, staged, git])
   const rows = git?.state === 'ok' ? git.changes.filter((c) => c.path === path) : []
   const onDisk = rows.find((c) => !c.staged) ?? rows[0] // the working tree's state wins: staged M, then deleted
   return (

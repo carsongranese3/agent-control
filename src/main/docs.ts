@@ -5,13 +5,29 @@ import type { Decision, ProjectDocs } from '../shared/types'
 export const stripMd = (s: string) =>
   s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*+|__|`/g, '').replace(/\s+/g, ' ').trim()
 
-export function parseNext(claudeMd: string): string | null {
+/** The body of "## Current run"; null = no such section. */
+function currentRun(claudeMd: string): string | null {
   const start = claudeMd.search(/^##\s+Current run\s*$/m)
-  if (start < 0) return null
-  const rest = claudeMd.slice(start).replace(/^.*\n/, '')
-  const section = rest.split(/^##\s/m)[0]
-  const m = section.match(/^\s*(?:[-*]\s+)?\*{0,2}Next:?\*{0,2}:?\s*(.+)$/im)
+  return start < 0 ? null : claudeMd.slice(start).replace(/^.*\n/, '').split(/^##\s/m)[0]
+}
+/** First line after `<name>:` in that section, with or without bold markers and a list dash. */
+function runField(section: string, name: string): string | null {
+  const m = section.match(new RegExp(`^\\s*(?:[-*]\\s+)?\\*{0,2}${name}(?::\\*{0,2}|\\*{0,2}:)[ \\t]*(.+)$`, 'im'))
   return m ? stripMd(m[1]) || null : null
+}
+
+export function parseNext(claudeMd: string): string | null {
+  const m = currentRun(claudeMd)?.match(/^\s*(?:[-*]\s+)?\*{0,2}Next:?\*{0,2}:?\s*(.+)$/im)
+  return m ? stripMd(m[1]) || null : null
+}
+
+/** The run's stage for the cards (specs/round-four.md 3). A section without a Step line has nothing to show: null. */
+export function parseRun(claudeMd: string): ProjectDocs['run'] {
+  const section = currentRun(claudeMd)
+  const step = section === null ? null : runField(section, 'Step')
+  if (!step) return null
+  const waiting = runField(section!, 'Waiting on user')
+  return { step: step.slice(0, 80), waiting: !waiting || /^\W*nothing\W*$/i.test(waiting) ? null : waiting.slice(0, 200) }
 }
 
 /** Last 3 `- ` list lines, newest first. `truncated`: the text began mid-file, so line 1 may be partial. */
@@ -89,5 +105,5 @@ function readme(repoPath: string): string | null {
 export function readProjectDocs(repoPath: string): ProjectDocs {
   const c = readBytes(join(repoPath, 'CLAUDE.md'), 'start', 256 * 1024)
   const d = readBytes(join(repoPath, 'docs', 'decisions.md'), 'end', 64 * 1024)
-  return { next: c ? parseNext(c.text) : null, decisions: d ? parseDecisions(d.text, d.truncated) : [], description: (c && parseDescription(c.text)) ?? readme(repoPath) }
+  return { run: c ? parseRun(c.text) : null, next: c ? parseNext(c.text) : null, decisions: d ? parseDecisions(d.text, d.truncated) : [], description: (c && parseDescription(c.text)) ?? readme(repoPath) }
 }

@@ -13,6 +13,7 @@ const MAX_HELD = 20 // permission asks on one card; past it the terminal asks
 interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; lastOutput: number; exited: boolean
   cmds: ChatCommand[]; subs: SubState; prompts: string[]; held: Held[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number; tasks?: Task[]
   turnOver?: boolean // the main turn ended (Stop); only background work may still send hooks
+  asked?: boolean // ...and its last message ended in a question
   fails: Fails; quiet?: NodeJS.Timeout; told?: 'quiet' | 'repeating' // stuck.ts; told = the episode already notified about
   interrupted?: { at: number; byUser: boolean } } // the turn ended by an Interrupt, not a Stop
 
@@ -115,6 +116,7 @@ export class ChatManager {
       this.cancel(e)
       e.turnOver = true
       e.tasks = hook.tasks
+      e.asked = hook.asked
       this.handingOff(id, false) // the turn ended without the tool
       if (hook.lastMessage) { e.chat.lastMessage = hook.lastMessage; this.h.onChange() }
       if (ev === 'Interrupt') e.interrupted = { at: e.lastHook, byUser: hook.source === 'user' }
@@ -128,7 +130,7 @@ export class ChatManager {
     if (next?.status === 'working' && !hook.agentId) e.turnOver = false // not on a notification: it names no agent
     // a background subagent at work after the turn: not a resumed turn, so the wait goes on (or starts again, after its permission request)
     const background = e.turnOver && next?.status === 'working'
-    if (background && e.chat.needsReason === 'finished' && !e.subs.list.some((a) => a.state === 'running')) return true // a hook that came late
+    if (background && (e.chat.needsReason === 'finished' || e.chat.needsReason === 'asked') && !e.subs.list.some((a) => a.state === 'running')) return true // a hook that came late
     if (next && !background) this.cancel(e) // a resumed turn cancels a pending finish; a hook that says nothing (SubagentStop, other notifications) must not
     if (ev === 'UserPromptSubmit' && e.chat.lastMessage) { delete e.chat.lastMessage; this.h.onChange() }
     if (ev === 'UserPromptSubmit' && !e.baseline) { // shells already there (MCP servers) never count as background work
@@ -238,7 +240,7 @@ export class ChatManager {
 
   private apply(e: Entry, next: ReturnType<typeof mapHook>, quiet = false) {
     const { changed, entered } = applyStatus(e.chat, next, Date.now())
-    if (changed) { this.watch(e); this.h.onChange() }
+    if (changed) { delete e.chat.memMb; this.watch(e); this.h.onChange() } // memMb: only while Finished for over an hour
     if (entered && !quiet) this.h.onNeedsYou({ ...e.chat })
   }
 
@@ -291,7 +293,7 @@ export class ChatManager {
     const step = settleStep({ busy, waiting: e.waitStart !== undefined, quietMs: now - e.lastHook })
     this.waitingOn(e, count > 0 && e.tasks ? { count, ...(e.tasks.length === 1 && e.tasks[0].text && { text: e.tasks[0].text }), since: e.waitStart ?? now } : undefined)
     const i = e.interrupted
-    if (step === 'finish') { this.cancel(e); this.apply(e, { status: 'needs_you', reason: 'finished' }, i?.byUser && now - i.at < INTERRUPT_QUIET_MS); return this.typing(e) }
+    if (step === 'finish') { this.cancel(e); this.apply(e, { status: 'needs_you', reason: e.asked ? 'asked' : 'finished' }, i?.byUser && now - i.at < INTERRUPT_QUIET_MS); return this.typing(e) }
     if (i && e.chat.needsReason === 'permission') { this.apply(e, { status: 'working' }); this.typing(e) } // Esc at the prompt: it's gone, background work isn't
     e.timer = setTimeout(() => void this.settle(e), RECHECK_MS)
   }
@@ -301,6 +303,14 @@ export class ChatManager {
     const e = this.entries.get(id)
     if (!e?.autoTitle || e.chat.title === title) return
     e.chat.title = title
+    this.h.onChange()
+  }
+
+  /** Chat.context (from the transcript at Stop) and Chat.memMb (the idle sample): undefined clears. */
+  meter(id: string, key: 'context' | 'memMb', v?: number) {
+    const c = this.entries.get(id)?.chat
+    if (!c || c[key] === v) return
+    if (v === undefined) delete c[key]; else c[key] = v
     this.h.onChange()
   }
 
