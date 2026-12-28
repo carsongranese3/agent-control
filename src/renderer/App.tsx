@@ -7,6 +7,7 @@ import { Board } from './Board'
 import { GitHub } from './GitHub'
 import { Entry } from './Entry'
 import { Settings } from './Settings'
+import { ContextPage } from './Context'
 import { Search } from './Search'
 import { UndoBar } from './UndoBar'
 import { chatFocusId, go, guardKeys, nextChat, nextNeedsYou, vtName } from './util'
@@ -20,13 +21,14 @@ const api = window.agentControl
 interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; file?: string; land?: string; prev: View }  // land: opened from HQ's file tree; the row to focus there ('' = the first)
 interface ChatV { kind: 'chat'; chatId: string; vt?: string; prev: View }
 type View = ProjView | ChatV | null
-export type Tab = 'chats' | 'projects' | 'github' | 'hq' | 'skills' | 'agents' | 'plugins' | 'settings'
+export type Tab = 'chats' | 'projects' | 'github' | 'hq' | 'skills' | 'agents' | 'plugins' | 'context' | 'settings'
 
 const TABS: [Tab, string, string][] = [
   ['chats', 'Chats', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
   ['projects', 'Projects', 'M3 6.5A1.5 1.5 0 014.5 5H9l2 2h8.5A1.5 1.5 0 0121 8.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 17.5z']
 ]
 const GEAR_ICON = 'M12.22 2h-.44a2 2 0 00-2 2v.18a2 2 0 01-1 1.73l-.43.25a2 2 0 01-2 0l-.15-.08a2 2 0 00-2.73.73l-.22.38a2 2 0 00.73 2.73l.15.1a2 2 0 011 1.72v.51a2 2 0 01-1 1.74l-.15.09a2 2 0 00-.73 2.73l.22.38a2 2 0 002.73.73l.15-.08a2 2 0 012 0l.43.25a2 2 0 011 1.73V20a2 2 0 002 2h.44a2 2 0 002-2v-.18a2 2 0 011-1.73l.43-.25a2 2 0 012 0l.15.08a2 2 0 002.73-.73l.22-.39a2 2 0 00-.73-2.73l-.15-.08a2 2 0 01-1-1.74v-.5a2 2 0 011-1.74l.15-.09a2 2 0 00.73-2.73l-.22-.38a2 2 0 00-2.73-.73l-.15.08a2 2 0 01-2 0l-.43-.25a2 2 0 01-1-1.73V4a2 2 0 00-2-2zM15 12a3 3 0 11-6 0 3 3 0 016 0z'
+const CONTEXT_ICON = 'M4 18a8 8 0 1116 0M12 18l4-6'
 const GITHUB_ICON = 'M8.5 6a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM8.5 18a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM20.5 9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM6 8.5v7M18 11.5c0 3-3 4-9.5 5.5'
 
 // Rail entries (AppState.entries, docs/api.md §2): each opens its folder in the project view; right-click picks the folder.
@@ -261,7 +263,7 @@ export default function App() {
   const openRail = (e: Root, open: (root: string, repo: string) => void) =>
     !projects?.some((p) => p.root === e.id) ? void setEntryFolder(e.id) : isListed(e.id as Tab) ? openTab(e.id as Tab) : open(e.id, ENTRY[e.id][0])
 
-  const noSb = tab === 'github' || tab === 'settings' || isListed(tab)
+  const noSb = tab === 'github' || tab === 'settings' || tab === 'context' || isListed(tab)
   const roots = appState?.roots ?? []
   const entries = appState?.entries ?? []
   const sel = roots.some((r) => r.id === selRoot) ? selRoot : 'default'
@@ -327,7 +329,7 @@ export default function App() {
   useEffect(() => setPages((p) => { const k = Object.keys(p).filter((id) => chats.some((c) => c.id === id)); return k.length === Object.keys(p).length ? p : Object.fromEntries(k.map((id) => [id, p[id]])) }), [chats])
   // Where `back` goes: the project view the chat was opened from, else the tab's page.
   const answers = chats.filter((c) => laneOf(c) === 'answer').length // the board's first group
-  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : tab === 'hq' ? 'HQ' : tab === 'github' ? 'GitHub' : tab === 'settings' ? 'Settings' : `All ${tab}`
+  const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : tab === 'hq' ? 'HQ' : tab === 'github' ? 'GitHub' : tab === 'settings' ? 'Settings' : tab === 'context' ? 'Context' : `All ${tab}`
 
   return (
     <div className="shell">
@@ -355,7 +357,9 @@ export default function App() {
         })}
         <button className="rail-item" aria-current={tab === 'github' && !isEntry(wsRoot) ? 'page' : undefined}
           onClick={() => openTab('github')}>{icon(GITHUB_ICON)}GitHub</button>
-        <button className="rail-item rail-end" aria-current={tab === 'settings' && !isEntry(wsRoot) ? 'page' : undefined}
+        <button className="rail-item rail-end" aria-current={tab === 'context' && !isEntry(wsRoot) ? 'page' : undefined}
+          onClick={() => openTab('context')}>{icon(CONTEXT_ICON)}Context</button>
+        <button className="rail-item" aria-current={tab === 'settings' && !isEntry(wsRoot) ? 'page' : undefined}
           onClick={() => openTab('settings')}>{icon(GEAR_ICON)}Settings</button>
       </nav>
       {entryMenu && (
@@ -395,6 +399,8 @@ export default function App() {
             onCheckup={() => newChat('hq', 'HQ', 'Checkup', '/checkup')} />
         ) : tab === 'settings' ? (
           <Settings />
+        ) : tab === 'context' ? (
+          <ContextPage chats={chats} onOpen={openFromBoard} />
         ) : tab !== 'github' && (
           <Board tab={tab} projects={projects} roots={roots} selRoot={sel} loadError={loadError} appState={appState} chats={chats} lastProj={lastProj} pages={pages}
             onOpen={openFromBoard} onEnd={end} onDismiss={dismiss} onNewChat={newChat} onOpenProject={openProject} />
@@ -411,6 +417,7 @@ export default function App() {
           ...TABS.map(([t, name]) => ({ name, open: () => openTab(t) })),
           ...entries.filter((e) => isEntry(e.id)).map((e) => ({ name: ENTRY[e.id][0], open: () => openRail(e, openFound) })),
           { name: 'GitHub', open: () => openTab('github') },
+          { name: 'Context', open: () => openTab('context') },
           { name: 'Settings', open: () => openTab('settings') }
         ]} />
       <UndoBar onOpen={(id) => guard(() => openFromWs(id))} />

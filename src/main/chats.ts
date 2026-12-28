@@ -330,8 +330,8 @@ export class ChatManager {
     this.h.onChange()
   }
 
-  /** Chat.context (from the transcript at Stop): undefined clears. */
-  meter(id: string, key: 'context', v?: number) {
+  /** Chat.context and Chat.model (from the transcript at Stop): undefined clears. */
+  meter<K extends 'context' | 'model'>(id: string, key: K, v?: Chat[K]) {
     const c = this.entries.get(id)?.chat
     if (!c || c[key] === v) return
     if (v === undefined) delete c[key]; else c[key] = v

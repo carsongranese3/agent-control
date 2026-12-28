@@ -26,7 +26,7 @@ import { createCaller, HANDOFF_MAX, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PR
 import { startSocket } from './socket'
 import { pasteOf } from './sendTo'
 import { ASK_HOOK_TIMEOUT_S, startAsks, visible } from './asks'
-import { contextFromTranscript, isUuid, OPEN_URL, readTranscript, titleFromTranscript } from './status'
+import { contextFromTranscript, isUuid, modelFromTranscript, OPEN_URL, readTranscript, titleFromTranscript } from './status'
 
 const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -724,6 +724,8 @@ async function setupStatus() {
         const t = text && titleFromTranscript(text)
         if (t) chats.autoRetitle(id, makeTitle(t))
         if (h.event === 'Stop' && !h.agentId) chats.meter(id, 'context', text ? contextFromTranscript(text, h.window) : undefined)
+        const model = text && modelFromTranscript(text)
+        if (model) chats.meter(id, 'model', model) // kept when a later read has none
       }
       if (h.event === 'SessionStart' && h.source === 'clear') chats.meter(id, 'context') // /clear: an empty conversation
     },

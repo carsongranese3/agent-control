@@ -60,6 +60,7 @@ export interface Chat {
   handingOff?: true            // Hand off was pressed and Claude's summary hasn't come yet (cleared when its turn ends)
   running?: { text: string; since: number }   // latest-started in-flight non-background Bash command: text = description if non-empty, else command; since = epoch ms; absent when none
   context?: number             // how full its context is, 0-100, whole; from the last Stop; absent when unknown
+  model?: string               // the model id of its last answer (e.g. claude-opus-5-6), max 100 chars; from the transcript at Stop; absent until known
 }
 
 /** A chat that was open when the app last closed (specs/next-four.md C). id is app-made; the session id stays in main. */

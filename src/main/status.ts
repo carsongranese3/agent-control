@@ -297,17 +297,29 @@ export function titleFromTranscript(text: string): string | undefined {
 /** How full the context is, 0-100 (specs/round-four.md 10): the main agent's last assistant entry's input tokens over the window
  *  (the hook's, else 1M for a `[1m]` model id, else 200,000). undefined = no such entry or no usage in it. */
 export function contextFromTranscript(text: string, window?: number): number | undefined {
+  const m = lastAssistant(text)
+  const u = m?.usage
+  const parts = [u?.input_tokens, u?.cache_read_input_tokens ?? 0, u?.cache_creation_input_tokens ?? 0]
+  if (!m || !parts.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)) return undefined
+  const size = window ?? (typeof m.model === 'string' && m.model.endsWith('[1m]') ? 1_000_000 : 200_000)
+  return Math.min(100, Math.round((parts[0] + parts[1] + parts[2]) / size * 100))
+}
+
+/** Chat.model: the model id in that same entry, control characters dropped, max 100 chars. undefined = no such entry or no id in it. */
+export function modelFromTranscript(text: string): string | undefined {
+  const m = lastAssistant(text)?.model
+  return (typeof m === 'string' && m.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 100)) || undefined
+}
+
+/** The `message` of the main agent's last assistant entry. */
+function lastAssistant(text: string): any {
   const lines = text.split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i].includes('"assistant"')) continue
     let r: any
     try { r = JSON.parse(lines[i]) } catch { continue }
     if (r?.type !== 'assistant' || r.isSidechain || r.message?.model === '<synthetic>') continue // a subagent's, or an error text Claude Code wrote itself
-    const u = r.message?.usage
-    const parts = [u?.input_tokens, u?.cache_read_input_tokens ?? 0, u?.cache_creation_input_tokens ?? 0]
-    if (!parts.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)) return undefined
-    const size = window ?? (typeof r.message.model === 'string' && r.message.model.endsWith('[1m]') ? 1_000_000 : 200_000)
-    return Math.min(100, Math.round((parts[0] + parts[1] + parts[2]) / size * 100))
+    return r.message ?? {}
   }
   return undefined
 }

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('node-pty', () => ({ spawn: () => ({ pid: 42, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {} }) }))
 import { ChatManager } from '../../src/main/chats'
 import { loadOpenChats, OpenChats } from '../../src/main/resume'
-import { contextFromTranscript, parseWire, readTranscript } from '../../src/main/status'
+import { contextFromTranscript, modelFromTranscript, parseWire, readTranscript } from '../../src/main/status'
 import { canPause } from '../../src/shared/status'
 import type { Chat } from '../../src/shared/types'
 
@@ -90,6 +90,10 @@ describe('context meter', () => {
     const t = [asst(use(1, 1, 1)), JSON.stringify({ type: 'user', message: { role: 'user' } }), asst(use(2, 120_000, 6_000)),
       asst(use(5, 199_000, 0), { isSidechain: true }), asst(use(0, 0, 0), { message: { model: '<synthetic>' } }), '{"type":"ai-title","aiTitle":"an assistant"}', 'junk "assistant"'].join('\n')
     expect(contextFromTranscript(t)).toBe(63) // 126,002 / 200,000
+    expect(modelFromTranscript(t)).toBe('claude-x') // the same entry: not the subagent's, not <synthetic>
+    expect(modelFromTranscript(asst(undefined, { message: { model: 'a\u001b[1m' + 'b'.repeat(200) } }))).toBe('a[1m' + 'b'.repeat(96))
+    expect(modelFromTranscript(asst(undefined, { message: { model: 7 } }))).toBeUndefined()
+    expect(modelFromTranscript('')).toBeUndefined()
     expect(contextFromTranscript(t, 1_000_000)).toBe(13) // the hook's window
     expect(contextFromTranscript(asst(use(0, 500_000, 0), { message: { model: 'claude-x[1m]' } }))).toBe(50)
     expect(contextFromTranscript(asst({ input_tokens: 50_000 }))).toBe(25) // no cache fields
