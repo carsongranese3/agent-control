@@ -70,13 +70,13 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
     fs.appendFileSync(p, JSON.stringify({ type: 'ai-title', aiTitle: t.slice(7), sessionId: 's' }) + '\n')
     fire('Stop', { transcript_path: p })
   }
-  // `:usage <input tokens> [window]` appends an assistant entry with that usage to the same transcript, then fires Stop with transcript_path
+  // `:usage <input tokens> [window|-] [model]` appends an assistant entry with that usage to the same transcript, then fires Stop with transcript_path
   // (and context_window when a window is given)
   else if (t.startsWith(':usage ')) {
-    const [, n, w] = t.split(/\s+/)
+    const [, n, win, model] = t.split(/\s+/); const w = win === '-' ? undefined : win
     const d = require('path').join(process.env.AGENT_CONTROL_CLAUDE_DIR, 'projects', 'x'); fs.mkdirSync(d, { recursive: true })
     const p = require('path').join(d, process.env.AGENT_CONTROL_CHAT_ID + '.jsonl')
-    fs.appendFileSync(p, JSON.stringify({ type: 'assistant', isSidechain: false, message: { model: 'claude-stub', usage: { input_tokens: 0, cache_read_input_tokens: Number(n), cache_creation_input_tokens: 0, output_tokens: 1 } } }) + '\n')
+    fs.appendFileSync(p, JSON.stringify({ type: 'assistant', isSidechain: false, message: { model: model || 'claude-stub', usage: { input_tokens: 0, cache_read_input_tokens: Number(n), cache_creation_input_tokens: 0, output_tokens: 1 } } }) + '\n')
     fire('Stop', { transcript_path: p, ...(w && { context_window: { context_window_size: Number(w) } }) })
   }
   // `:askfor <json>` is a PermissionRequest with those hook fields: tool_name (default Bash), tool_input, agent_id
@@ -127,6 +127,8 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
   else if (t.startsWith(':hook ')) { const [, ev] = t.split(' '); fire(ev, JSON.parse(t.slice(7 + ev.length))) }
   else if (t.startsWith(':stopwith ')) fire('Stop', JSON.parse(t.slice(10)))
   else if (t.startsWith(':bgsh ')) spawn('/bin/sh', ['-c', `sleep ${Number(t.slice(6))}; :`], { stdio: 'ignore' })
+  // `:print <json string>` writes that text to the terminal (the screenshots' stand-in for a conversation)
+  else if (t.startsWith(':print ')) process.stdout.write(JSON.parse(t.slice(7)))
   else if (t.startsWith(':exit')) process.exit(Number(t.split(/\s+/)[1] || 0))
   else console.log('echo: ' + line)
 })
