@@ -35,8 +35,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Keeping context when chats end
 
-- **Context meter** · M
-  A thin bar showing how full a chat's context is, so you know when to hand off. Check first that reading it doesn't replace your own status line.
 - **What happened today** · M
   One page of the day's chats by project: name, time spent, commits made. Useful for picking up the next morning.
 - **Did it get written down?** · M
@@ -100,8 +98,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Browser and testing
 
-- **Dev server status** · M
-  A dot on **Run this repo** showing whether it is running, with **Stop** and **Restart**, and its address opening in the Browser tab.
 - **Phone and desktop side by side** · M
   Show one page on two devices at once. The device picker shows one per tab.
 - **Send page errors to a chat** · M
@@ -169,8 +165,6 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 
 ## Small things that slow you down
 
-- **Needs an answer count on the Chats button** · S
-  Inside a project, nothing on screen shows that another project is waiting.
 - **Projects remember their state** · M
   Keep the open tab, file and folders when you leave a project and come back.
 - **Push while files are changed, and Pull** · M
@@ -244,9 +238,8 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 
 Checked against the official docs and `claude` 2.1.358 on 2026-12-26, except where noted. None of it has been tried in the app.
 
-- **Context meter:** partly. Hooks give the size of the context window but not how much is used; that is in the status line data.
 - **Usage limit warning:** partly. Reported to be only in the status line data, so the app would have to wrap your own status line. Not double-checked.
-- **Check on chats from your phone:** `claude --remote-control` may do this without a server of our own. Check its login and security first.
+- **Check on chats from your phone:** set aside on 2026-12-28. `claude --remote-control "<name>"` (or `/remote-control` in a chat) does it with no server of ours: outgoing connections only, same claude.ai sign-in, and the phone can answer permission requests and questions. The Mac must stay awake and online, so it doesn't work with the lid closed. Not tested: whether the board's hooks fire for prompts sent from the phone. If built, a Settings switch like **Chats use Chrome**, and keep the Mac awake while such a chat needs an answer.
 
 # Round 4
 
@@ -256,14 +249,8 @@ Added 2026-12-28. From four subagents (friction found by reading the code, Claud
 
 ## Own copy
 
-- **Everything follows the copy** · M
-  In a chat with its own copy, **Run this repo**, new terminals and Source control still act on the main repo, so you can test the version without the chat's changes and not notice. Make them follow the copy, with a label saying which one you're in.
-- **Fix the conflict** · M
-  A conflicting Merge is undone and you get one sentence. Name the clashing files and add **Ask Claude to fix it**, which has the copy's chat bring in the repo's latest commits and resolve them, ready to Merge again.
 - **Update a copy from main** · M
   A copy shows "3 behind" once the repo has moved on, with **Update**. Today you find out only at Merge. (From Nimbalyst and Vibe Kanban)
-- **Set up a copy** · M
-  A copy starts without `.env` and `node_modules`, so its chat often can't run the app. A per-project list of files to copy in and one command to run, such as `npm install`. Left out of the first build on purpose: the app would be writing a secrets file into the repo folder, so it needs your say first. (From Conductor and Superset)
 - **A port for each copy** · S
   Each copy's chat gets its own port number, and **Run this repo** uses it, so two copies can both run their dev server. (From Conductor)
 - **Checks before Merge** · M
@@ -277,12 +264,6 @@ Added 2026-12-28. From four subagents (friction found by reading the code, Claud
 
 ## The board
 
-- **Asked a question** · M
-  Claude often ends a turn with a question in plain text, and the chat lands in Finished although it needs you. When its last message ends in a question, put it under Needs an answer as "Asked a question".
-- **Stop** · S
-  A button on Working cards and in the chat header that interrupts Claude without ending the chat. Most useful on a chat marked stuck, which today offers only Open.
-- **Show the edit on the Allow card** · M
-  When Claude asks to edit a file the card shows only the path. Show the old and new lines there, so you can allow it without opening the chat.
 - **Readable Allow cards for long commands** · S
   For a very long command, show its start and end with the middle folded. (From Paradev)
 - **Allow always** · M
@@ -321,8 +302,6 @@ Added 2026-12-28. From four subagents (friction found by reading the code, Claud
 
 ## Your /feature flow
 
-- **Run stage on the card** · M
-  A chat's row shows where its `/feature` run is, such as "Step 5 · Gate", and the open checkpoint question. Large runs already write this to `## Current run` in the repo's `CLAUDE.md`; smaller ones would report it through a new MCP tool. A project with a run and no chat gets **Resume run**.
 - **Gate verdict on the card** · M
   When a qa-agent or security-auditor subagent finishes, the row shows "QA: GO" or "Security: NO-GO · 2 High", from the report the app already keeps.
 - **Changed since the gate** · M
@@ -342,8 +321,6 @@ Added 2026-12-28. From four subagents (friction found by reading the code, Claud
 
 ## Source control
 
-- **All changes in one view** · S
-  One scrollable diff of everything uncommitted, as copies already have. Today you open each file in turn.
 - **Discard one file's changes** · M
   An undo button on each row under Changes, with a question first, plus **Stash all** and **Bring back**.
 - **Undo a chunk from the diff** · M
@@ -376,8 +353,6 @@ Added 2026-12-28. From four subagents (friction found by reading the code, Claud
 
 ## Memory and safety
 
-- **Pause a chat** · M
-  Stops a chat's process to free memory but keeps its row as Paused; one click resumes it. A chat Finished for hours shows "idle 17 h · 340 MB" with **Pause** and **End**. (From cmux)
 - **Low-memory brake** · L
   When macOS memory turns critical, pause the heaviest process a chat started (not Claude itself) and show **Resume** or **Stop it**. The November freeze was one 11 GB Python loop. Check that pausing is safe first.
 - **Real-data tripwire** · M
@@ -419,3 +394,4 @@ Added 2026-12-28. From four subagents (friction found by reading the code, Claud
 - **A custom chat screen instead of the terminal**: you rejected it on 2026-11-21, and the real CLI gets Claude Code's updates for free.
 - **Renaming chats**: you chose against it on 2026-11-22.
 - **Review dates on HQ cards**: you removed them on 2026-12-22.
+- **A Stop button on cards**: you chose against it on 2026-12-28, as Esc in the chat already interrupts Claude.
