@@ -143,22 +143,6 @@ test("R4-5 a paused chat's own copy is kept, and Resume runs in it", async () =>
   expect(stubLog(h).at(-1)!.cwd).toBe(dir)
 })
 
-test('R4-5 a chat Finished past the idle time shows its memory on the row; a Working chat never has it', async () => {
-  await boot({ env: { AGENT_CONTROL_IDLE_MS: '1500' } })
-  const w = await api.startWorking(h, 'Beta', 'busy')
-  const c = await finished('alpha', 'sits there')
-  expect((await chat(c.id))?.memMb).toBeUndefined() // not idle yet
-  await expect.poll(async () => (await chat(c.id))?.memMb, { timeout: 10_000 }).toBeGreaterThan(0)
-  expect(Number.isInteger((await chat(c.id))!.memMb)).toBe(true)
-  await expect(card(h, 'sits there')).toContainText(/idle 1 h · \d+ MB/)
-  expect((await chat(w.id))?.memMb).toBeUndefined()
-  await expect(card(h, 'busy')).not.toContainText('idle')
-  await say(c.id, ':work')
-  await expect.poll(() => status(c.id)).toBe('working ')
-  expect((await chat(c.id))?.memMb).toBeUndefined()
-  await expect(card(h, 'sits there')).not.toContainText('idle')
-})
-
 test('R4-10 the context meter comes from the transcript at Stop, on the row and in the chat header; amber from 70, red from 85; the hook can name the window', async () => {
   await boot()
   const c = await api.startWorking(h, 'alpha', 'filling up')

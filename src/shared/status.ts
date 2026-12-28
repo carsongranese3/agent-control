@@ -32,3 +32,5 @@ export const stuckText = (s: NonNullable<Chat['stuck']>, now: number) =>
  *  (Not started) has nothing `claude --resume` could bring back, so End is its only way out. */
 export const canPause = (c: Pick<Chat, 'status' | 'needsReason' | 'asks' | 'noTyping' | 'handingOff'>) =>
   c.status === 'needs_you' && (c.needsReason === 'finished' || c.needsReason === 'asked') && !c.asks?.length && !c.noTyping && !c.handingOff
+/** A chat's memory (Chat.mem, bytes): `340 MB`, `1.2 GB`. */
+export const memText = (bytes: number) => (bytes >= 1023.5 * 1024 ** 2 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)

@@ -1,7 +1,7 @@
 import * as pty from 'node-pty'
 import type { Chat, ChatCommand, ChatSubagent } from '../shared/types'
 import { applyPrompts, applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState, type Task } from './status'
-import { backgroundShells } from './procs'
+import { backgroundShells, heavyOf, treeMem, type MemRow } from './procs'
 import { answersPrompt, validPicks, type Held } from './asks'
 import { applyFails, canGoQuiet, quietSince, repeating, STUCK_MS, type Fails } from './stuck'
 
@@ -9,13 +9,15 @@ import { applyFails, canGoQuiet, quietSince, repeating, STUCK_MS, type Fails } f
 const MAX_SCROLLBACK = 2_000_000
 export const KILL_MS = 2000 // End chat: SIGHUP, then SIGKILL after this
 const MAX_HELD = 20 // permission asks on one card; past it the terminal asks
+const HEAVY_AGAIN_MS = 10 * 60_000 // a chat that turns heavy again this soon after it last was heavy doesn't notify again (hovering at the threshold)
 
 interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; lastOutput: number; exited: boolean
   cmds: ChatCommand[]; subs: SubState; prompts: string[]; held: Held[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number; tasks?: Task[]
   turnOver?: boolean // the main turn ended (Stop); only background work may still send hooks
   asked?: boolean // ...and its last message ended in a question
   fails: Fails; quiet?: NodeJS.Timeout; told?: 'quiet' | 'repeating' // stuck.ts; told = the episode already notified about
-  interrupted?: { at: number; byUser: boolean } } // the turn ended by an Interrupt, not a Stop
+  interrupted?: { at: number; byUser: boolean } // the turn ended by an Interrupt, not a Stop
+  heavyLast?: number } // the last sample that found it heavy
 
 /** Background shell pids under a chat's claude pid, minus the baseline. Injectable for tests. */
 export type Probe = (pid: number, baseline: ReadonlySet<number>) => Promise<number[]>
@@ -26,6 +28,7 @@ interface Handlers {
   onData(chatId: string, data: string, end: number): void
   onNeedsYou(chat: Chat): void  // a transition into the Needs you lane (hook or non-zero exit)
   onStuck?(chat: Chat): void    // Chat.stuck appeared: once per episode
+  onHeavy?(chat: Chat): void    // Chat.heavy appeared, and it wasn't heavy in the last HEAVY_AGAIN_MS
   onRemoved(chatId: string, chat: Chat | undefined, gone: Promise<void>): void  // gone: its process has exited
 }
 export interface StartOpts { chat: Chat; file: string; args: string[]; cwd: string; env: Record<string, string>; autoTitle?: boolean }
@@ -79,6 +82,8 @@ export class ChatManager {
       delete e.chat.message
       delete e.chat.needsTool
       delete e.chat.noTyping
+      delete e.chat.mem
+      delete e.chat.heavy
       this.watch(e)
       this.h.onChange()
       this.h.onNeedsYou({ ...e.chat })
@@ -240,7 +245,7 @@ export class ChatManager {
 
   private apply(e: Entry, next: ReturnType<typeof mapHook>, quiet = false) {
     const { changed, entered } = applyStatus(e.chat, next, Date.now())
-    if (changed) { delete e.chat.memMb; this.watch(e); this.h.onChange() } // memMb: only while Finished for over an hour
+    if (changed) { this.watch(e); this.h.onChange() }
     if (entered && !quiet) this.h.onNeedsYou({ ...e.chat })
   }
 
@@ -298,6 +303,25 @@ export class ChatManager {
     e.timer = setTimeout(() => void this.settle(e), RECHECK_MS)
   }
 
+  /** Chat.mem and Chat.heavy from one process sample (procs.ts). A chat the sample missed keeps its last figure. */
+  memory(rows: MemRow[], pressure: boolean, now = Date.now()) {
+    const live = [...this.entries.values()].filter((e) => !e.exited)
+    const mem = treeMem(rows, live.map((e) => e.proc.pid)), heavy = heavyOf(mem, pressure)
+    let changed = false
+    live.forEach((e, i) => {
+      if (!mem[i]) return
+      if (mem[i] !== e.chat.mem) { e.chat.mem = mem[i]; changed = true }
+      const last = e.heavyLast ?? -Infinity
+      if (heavy[i]) e.heavyLast = now
+      if (heavy[i] === !!e.chat.heavy) return
+      changed = true
+      if (!heavy[i]) return void delete e.chat.heavy
+      e.chat.heavy = true
+      if (now - last >= HEAVY_AGAIN_MS) this.h.onHeavy?.({ ...e.chat })
+    })
+    if (changed) this.h.onChange()
+  }
+
   /** Retitle a chat that started unnamed (Claude Code's session title); named chats never change. */
   autoRetitle(id: string, title: string) {
     const e = this.entries.get(id)
@@ -306,8 +330,8 @@ export class ChatManager {
     this.h.onChange()
   }
 
-  /** Chat.context (from the transcript at Stop) and Chat.memMb (the idle sample): undefined clears. */
-  meter(id: string, key: 'context' | 'memMb', v?: number) {
+  /** Chat.context (from the transcript at Stop): undefined clears. */
+  meter(id: string, key: 'context', v?: number) {
     const c = this.entries.get(id)?.chat
     if (!c || c[key] === v) return
     if (v === undefined) delete c[key]; else c[key] = v

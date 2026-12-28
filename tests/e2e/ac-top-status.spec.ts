@@ -121,3 +121,17 @@ test('the same command failing three times is flagged until another one runs', a
   await say(id, ':bash 0 ls')
   await expect(card(h, 'one').locator('.stuck')).toHaveCount(0)
 })
+
+test('a card shows its chat\'s memory, and a heavy chat is marked and notifies once', async () => {
+  const id = await begin()
+  const pid = (await T(h)).pids[id]
+  const sample = (mb: number) => h.app.evaluate((_e, rows) => { (globalThis as any).__agentControlTest.memory(rows, false) }, [{ pid, ppid: 1, mem: 300 * 1024 ** 2 }, { pid: 999_999, ppid: pid, mem: (mb - 300) * 1024 ** 2 }])
+  await sample(340)
+  await expect(card(h, 'one').locator('.mem')).toHaveText('340 MB')
+  await expect(card(h, 'one').locator('.mem.heavy')).toHaveCount(0)
+  await sample(2560)
+  await expect(card(h, 'one').locator('.mem.heavy')).toHaveText('Heavy · 2.5 GB')
+  expect((await T(h)).notifications.map((n) => [n.title, n.body])).toEqual([['alpha is using 2.5 GB', 'Heavy on memory: one']])
+  await sample(340)
+  await expect(card(h, 'one').locator('.mem')).toHaveText('340 MB')
+})

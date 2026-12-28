@@ -39,9 +39,9 @@ Builders run `npm run typecheck` and `npm test` only. The main session runs `npm
 
 ## 5. Pause a chat
 - **Pause** beside End on a chat that is Finished or Asked a question (not Working, not with an open permission request, not while handing off). A Not started chat has no conversation to resume, so it can't be paused; End loses nothing there. It stops the chat's process and moves it to the board's resume list, marked **Paused**, first in that list; one click resumes it with `claude --resume`, in its copy if it had one. No Undo bar. A paused chat's copy is kept. **Dismiss all** leaves paused chats in the list.
-- A chat that has been Finished for over an hour shows `idle 3 h · 340 MB` on its row (memory of its process tree, sampled once a minute for such chats only, with `/bin/ps`).
-- Contract: `pauseChat(chatId): Promise<boolean>` (false = not allowed now). `ResumableChat` gains `paused?: true`. `Chat` gains `memMb?: number` (only while Finished for over an hour).
-- AC: Pause ends the pty and lists the chat as Paused; resume brings it back with the same session and copy; Pause refused while Working or asking; paused chats survive an app restart; `memMb` absent on a Working chat.
+- A chat that has been Finished for over an hour shows `idle 3 h · ` before its memory on its row (the figure is Memory per chat's `Chat.mem`, `docs/api.md` §3 Memory; this run's own `ps` sample was dropped when that merged).
+- Contract: `pauseChat(chatId): Promise<boolean>` (false = not allowed now). `ResumableChat` gains `paused?: true`.
+- AC: Pause ends the pty and lists the chat as Paused; resume brings it back with the same session and copy; Pause refused while Working or asking; paused chats survive an app restart.
 
 ## 6. Fix the conflict
 - A Merge that conflicts is still aborted, and now names the clashing files (up to 5, then "and N more"). When a chat is open in that copy and can take text: **Ask Claude to fix it** types and submits, in that chat: `Merge <repo branch> into this branch and resolve the conflicts in these files (names only): <files, each in quotes>. Do not push.` Then Merge can be pressed again.

@@ -5,8 +5,9 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEVICES, type AppState, type Chat, type ErrorCode, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
-import { canPause, laneOf, statusLabel, stuckText } from '../shared/status'
+import { canPause, laneOf, memText, statusLabel, stuckText } from '../shared/status'
 import { ChatManager, KILL_MS } from './chats'
+import { MEMORY_MS, sampleMemory, type MemRow } from './procs'
 import { readProjectDocs } from './docs'
 import { AGENTS, captureLoginEnv, claudeVersion, findAgent, findClaude, isAgentId, isModel, knowsInterrupt, withoutClaudeSession } from './env'
 import { createCopies, installCommand } from './copies'
@@ -16,8 +17,6 @@ import { createGitHub } from './github'
 import { OpenChats, type OpenRecord } from './resume'
 import { line, Suggestions } from './suggest'
 import { EndedChats } from './undo'
-import { IDLE_MS, idleChats, SAMPLE_MS, untilIdle } from './idle'
-import { treeMemory } from './procs'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
@@ -85,6 +84,7 @@ const T = {
   terminalAsk: { answer: null as 'allow' | 'deny' | null, shown: [] as string[], waitMs: 5 * 60_000, coolMs: 60_000 }, // null = not answered yet
   github: { desktopInstalled: true, opened: [] as string[] },
   chatPids: () => chats.pids(),
+  memory: (rows: MemRow[], pressure: boolean) => chats.memory(rows, pressure), // stands in for the 15 s sample, which doesn't run under test
   shellPids: () => shells.pids(),
   trayShow: () => showWindow(),
   requestQuit: () => app.quit(),
@@ -137,7 +137,6 @@ const chats: ChatManager = new ChatManager({
     tray?.setTitle(n > 0 ? String(n) : '')
     T.trayTitle = n > 0 ? String(n) : ''
     flushHeld()
-    watchIdle()
   },
   onCommandsChanged: (chatId) => win?.webContents.send('chats:commandsChanged', chatId),
   onSubagentsChanged: (chatId) => win?.webContents.send('chats:subagentsChanged', chatId),
@@ -153,6 +152,10 @@ const chats: ChatManager = new ChatManager({
   onStuck(chat) {
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return
     notify(chat, `${chat.repo} may be stuck`, `${stuckText(chat.stuck!, Date.now())}: ${chat.title}`)
+  },
+  onHeavy(chat) {
+    if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return
+    notify(chat, `${chat.repo} is using ${memText(chat.mem!)}`, `Heavy on memory: ${chat.title}`)
   },
   onRemoved(chatId, chat, gone) {
     openChats?.ended(chatId)
@@ -174,24 +177,14 @@ const chats: ChatManager = new ChatManager({
     if (viewedChat === chatId) viewedChat = null
   }
 }, undefined, (TEST && Number(process.env.AGENT_CONTROL_STUCK_MS)) || undefined)
+// Memory per chat (api.md §3 Memory): only while there are chats, and one sample at a time
+let sampling = false
+if (!TEST) setInterval(() => {
+  if (sampling || !chats.openCount()) return
+  sampling = true
+  void sampleMemory().then((s) => chats.memory(s.rows, s.pressure)).finally(() => { sampling = false })
+}, MEMORY_MS).unref()
 
-// Chat.memMb (specs/round-four.md 5): one ps call a minute, only while some chat has been Finished for over an hour.
-// Before that a single timeout waits for the first Finished chat to get there; with no Finished chat nothing is scheduled.
-const IDLE = (TEST && Number(process.env.AGENT_CONTROL_IDLE_MS)) || IDLE_MS
-let idleTimer: NodeJS.Timeout | undefined
-function watchIdle(after = 0) {
-  if (idleTimer || quitting) return
-  const wait = untilIdle(chats.list(), Date.now(), IDLE)
-  if (wait === null) return
-  idleTimer = setTimeout(async () => {
-    const pids = chats.pids()
-    const mem = await treeMemory(idleChats(chats.list(), Date.now(), IDLE).map((c) => pids[c.id]))
-    for (const c of idleChats(chats.list(), Date.now(), IDLE)) chats.meter(c.id, 'memMb', mem.get(pids[c.id])) // listed again: one may have gone back to work meanwhile
-    idleTimer = undefined
-    watchIdle(SAMPLE_MS)
-  }, Math.max(after, wait))
-  idleTimer.unref()
-}
 
 // Project terminals (api.md §2 Terminal): login shells cd'd into the project, several per project, alive until they exit or the app quits.
 // Same pty plumbing as chats, but never on the board, no status, no notifications.

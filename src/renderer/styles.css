@@ -457,6 +457,8 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .pills .ctx { align-self: center; }
 .rowmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .resumable .paused { color: var(--needs); }
+.mem { color: var(--muted); }
+.mem.heavy { color: var(--needs); }
 .q { display: flex; flex-direction: column; gap: 4px; }
 .q + .q { margin-top: 8px; }
 /* an edit's lines on the card: the diff rows without line numbers, never reordered (like .perm pre) */

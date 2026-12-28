@@ -6,7 +6,7 @@ import { OwnCopy } from './Copies'
 import { countText, useGitCounts } from './gitCounts'
 import { Resumable } from './Resumable'
 import { Suggested } from './Suggested'
-import { canPause, laneOf, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
+import { canPause, laneOf, memText, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
 import { ContextMeter } from './Context'
 import { ago, clock, elapsed, isNeeds, LANE_COLOR, sameProject, useNow, vtName } from './util'
 
@@ -54,10 +54,10 @@ function Row({ chat, now, page, step, onOpen, onEnd, onDismiss }: RowProps) {
             {chat.needsReason === 'asked' && chat.lastMessage && <span className="said">{chat.lastMessage}</span>}
             {lane === 'finished' && chat.lastMessage && <span className="said muted">{chat.lastMessage}</span>}
             {chat.stuck && <span className="status stuck">{stuckText(chat.stuck, now)}</span>}
-            {(chat.context !== undefined || chat.memMb !== undefined) && (
+            {(chat.context !== undefined || chat.mem !== undefined) && (
               <span className="rowmeta">
                 {chat.context !== undefined && <ContextMeter value={chat.context} />}
-                {chat.memMb !== undefined && <span className="mono small muted">idle {Math.max(1, Math.floor((now - chat.statusSince) / 3_600_000))} h · {chat.memMb} MB</span>}
+                {chat.mem !== undefined && <span className={`mono small mem ${chat.heavy ? 'heavy' : ''}`} title="Memory held by this chat and everything it started" aria-label={`${chat.heavy ? 'Heavy: using' : 'Using'} ${memText(chat.mem)} of memory`}>{lane === 'finished' && now - chat.statusSince >= 3_600_000 && `idle ${Math.floor((now - chat.statusSince) / 3_600_000)} h · `}{chat.heavy && 'Heavy · '}{memText(chat.mem)}</span>}
               </span>
             )}
             {w && <span className="mono small running" title={waitingText(w)}>{waitingText(w)} · {elapsed(w.since, now)}</span>}

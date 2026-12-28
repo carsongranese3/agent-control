@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('node-pty', () => ({ spawn: () => ({ pid: 42, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {} }) }))
 import { ChatManager } from '../../src/main/chats'
-import { idleChats, treeMb, untilIdle } from '../../src/main/idle'
 import { loadOpenChats, OpenChats } from '../../src/main/resume'
 import { contextFromTranscript, parseWire, readTranscript } from '../../src/main/status'
 import { canPause } from '../../src/shared/status'
@@ -70,31 +69,14 @@ describe('Pause', () => {
   })
 })
 
-describe('idle memory', () => {
-  const PS = ['  100     1  20480', '  101   100  10240', '  102   101   1024', '  200     1   4096', '  201   999  99999', 'junk'].join('\n')
-  it('sums a process tree in whole MB; an unlisted pid has no value', () => {
-    const m = treeMb(PS, [100, 200, 555])
-    expect([...m]).toEqual([[100, 31], [200, 4]]) // (20480 + 10240 + 1024) KiB = 31 MB
-    expect(treeMb('', [100]).size).toBe(0)
-    expect(treeMb('1 1 1024\n', [1]).get(1)).toBe(1) // a pid that is its own parent doesn't loop
-  })
-  const chat = (o: Partial<Chat>) => ({ id: 'x', status: 'needs_you', needsReason: 'finished', statusSince: 0, ...o }) as Chat
-  it('only chats Finished for over the threshold; no timer without a Finished chat', () => {
-    const list = [chat({ id: 'old' }), chat({ id: 'young', statusSince: 900 }), chat({ id: 'w', status: 'working', needsReason: undefined }), chat({ id: 'q', needsReason: 'asked' })]
-    expect(idleChats(list, 1000, 500).map((c) => c.id)).toEqual(['old'])
-    expect(untilIdle(list, 1000, 500)).toBe(0)
-    expect(untilIdle([list[1]], 1000, 500)).toBe(400)
-    expect(untilIdle([list[2], list[3]], 1000, 500)).toBeNull()
-    expect(untilIdle([], 1000)).toBeNull()
-  })
-  it('memMb and context are set on a chat, and memMb goes when it works again', () => {
+describe('context on a chat', () => {
+  it('context is set on a chat, kept while it works, and cleared', () => {
     const mgr = new ChatManager({ onChange() {}, onData() {}, onRemoved() {}, onNeedsYou() {} } as never, async () => [])
     mgr.start({ chat: { id: 'c1', repo: 'r', status: 'needs_you', needsReason: 'finished', statusSince: 0, startedAt: 0 } as never, file: 'x', args: [], cwd: '/', env: {} })
-    mgr.meter('c1', 'memMb', 340); mgr.meter('c1', 'context', 63); mgr.meter('nope', 'memMb', 1)
-    expect(mgr.list()[0]).toMatchObject({ memMb: 340, context: 63 })
+    mgr.meter('c1', 'context', 63); mgr.meter('nope', 'context', 1)
+    expect(mgr.list()[0]).toMatchObject({ context: 63 })
     mgr.hook('c1', { event: 'UserPromptSubmit' })
     expect(mgr.list()[0].status).toBe('working')
-    expect(mgr.list()[0].memMb).toBeUndefined()
     expect(mgr.list()[0].context).toBe(63)
     mgr.meter('c1', 'context')
     expect('context' in mgr.list()[0]).toBe(false)
