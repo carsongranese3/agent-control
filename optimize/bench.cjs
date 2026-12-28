@@ -1,4 +1,5 @@
-// Benchmark: node optimize/bench.cjs [runs=5] [--profile <dir>]   (build first: npx electron-vite build)
+// Benchmark: node optimize/bench.cjs [runs=5] [--profile <dir>] [--memory]   (build first: npx electron-vite build)
+// --memory: memory of the app's own processes (not claude's) idle, with 1 and 8 chats of full history, and after opening a chat 20 times; with --profile, heap snapshots too.
 // Starts the built app under test mode with throwaway data and a fake claude/login shell. Never touches real chats, repos or ~/.claude.
 const fs = require('fs'), os = require('os'), path = require('path')
 const ROOT = path.resolve(__dirname, '..')
@@ -37,6 +38,7 @@ function runner() {
       AGENT_CONTROL_REPOS_ROOT: `${tmp}/repos`, AGENT_CONTROL_HQ_DIR: `${tmp}/hq`, AGENT_CONTROL_CLAUDE_DIR: `${tmp}/claude`, AGENT_CONTROL_SHELL_ENV: 'capture',
       AGENT_CONTROL_TERMINAL_SHELL: '/bin/sh', AGENT_CONTROL_GH: path.join(ROOT, 'tests/fixtures/gh-bin/gh') }
     delete env.ELECTRON_RUN_AS_NODE
+    if (process.argv.includes('--memory')) env.BENCH_MEM = '1'
     if (pi > 0 && i === runs - 1) env.BENCH_PROFILE = path.resolve(process.argv[pi + 1])
     const r = spawnSync(require(path.join(ROOT, 'node_modules/electron')), [__filename, `--user-data-dir=${tmp}/ud`], { env, encoding: 'utf8', timeout: 90_000 })
     let m
@@ -46,8 +48,9 @@ function runner() {
     fs.rmSync(tmp, { recursive: true, force: true }) // made above, by this run
     if (i >= 0) all.push(m)
   }
+  const r1 = (x) => Math.round(x * 10) / 10
   const med = (a) => a.sort((x, y) => x - y)[a.length >> 1]
-  for (const k of Object.keys(all[0])) { const v = all.map((m) => m[k]); console.log(`${k.padEnd(46)} ${String(Math.round(med(v))).padStart(6)}   (${Math.round(Math.min(...v))}-${Math.round(Math.max(...v))})`) }
+  for (const k of Object.keys(all[0])) { const v = all.map((m) => m[k]); console.log(`${k.padEnd(46)} ${String(r1(med(v))).padStart(7)}   (${r1(Math.min(...v))}-${r1(Math.max(...v))})`) }
 }
 
 // ---- inside Electron
@@ -91,6 +94,7 @@ function inApp() {
     if (ins) await new Promise((r) => ins.post('Profiler.stop', (_e, x) => { fs.writeFileSync(path.join(P, 'main-launch.cpuprofile'), JSON.stringify(x.profile)); r() }))
     await new Promise((r) => setTimeout(r, 1200)) // let launch work settle
 
+    if (process.env.BENCH_MEM) return memory(wc, js, until)
     const click = (sel, cond) => js(`(() => { window.__t = Date.now(); (${sel}).click() })()`).then(() => until(cond)).then(async (t) => t - (await js('window.__t')))
     const byName = (n) => `document.querySelector('[aria-label="${n}"]')`
     const text = (n) => `[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('${n}'))`
@@ -104,5 +108,57 @@ function inApp() {
     await js(`(${text('Chats')}).click()`); await until(`document.querySelector('article button.open') && !document.querySelector('.xterm')`)
     await new Promise((r) => setTimeout(r, 500))
     await cpu('open-chat.cpuprofile', async () => { out['open a chat with full history: end shown'] = await click(`document.querySelector('article button.open')`, end) })
+  }
+
+  // Memory of Electron's own processes (main, window, webviews, GPU, helpers) after a garbage collection. The fake claude is not counted.
+  async function memory(wc, js, until) {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    const mins = new (require('inspector').Session)(); mins.connect()
+    const mainCmd = (m, a) => new Promise((r) => mins.post(m, a, (_e, x) => r(x)))
+    wc.debugger.attach()
+    const snap = async (label) => {
+      await sleep(800)
+      await mainCmd('HeapProfiler.collectGarbage'); await wc.debugger.sendCommand('HeapProfiler.collectGarbage')
+      await sleep(800)
+      const m = app.getAppMetrics(), mb = (f) => m.filter(f).reduce((n, x) => n + x.memory.workingSetSize, 0) / 1024
+      out[`${label}: app total (MB)`] = mb(() => true)
+      out[`${label}: main process (MB)`] = mb((x) => x.type === 'Browser')
+      out[`${label}: window and webviews (MB)`] = mb((x) => x.type === 'Tab')
+      out[`${label}: GPU and helpers (MB)`] = mb((x) => x.type !== 'Browser' && x.type !== 'Tab')
+      out[`${label}: processes (count)`] = m.length
+      out[`${label}: main JS heap (MB)`] = process.memoryUsage().heapUsed / 1e6
+      out[`${label}: page JS heap (MB)`] = (await wc.debugger.sendCommand('Runtime.getHeapUsage')).usedSize / 1e6
+      out['peak: app total (MB)'] = Math.max(out['peak: app total (MB)'] || 0, m.reduce((n, x) => n + x.memory.peakWorkingSetSize, 0) / 1024)
+    }
+    const heap = async (name) => {
+      if (!P) return
+      const chunks = []; const on = (_e, m, p) => { if (m === 'HeapProfiler.addHeapSnapshotChunk') chunks.push(p.chunk) }
+      wc.debugger.on('message', on); await wc.debugger.sendCommand('HeapProfiler.takeHeapSnapshot', { reportProgress: false }); wc.debugger.off('message', on)
+      fs.writeFileSync(path.join(P, `page-${name}.heapsnapshot`), chunks.join(''))
+      require('v8').writeHeapSnapshot(path.join(P, `main-${name}.heapsnapshot`))
+    }
+    const press = (sel) => js(`(${sel}).click()`)
+    const byName = (n) => `document.querySelector('[aria-label="${n}"]')`
+    const text = (n) => `[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('${n}'))`
+    const end = `(document.querySelector('.xterm-rows')?.textContent ?? '').includes('END-MARK')`
+    const chatIn = async (n) => {
+      await press(text('Projects')); await until(byName(`Open r${n}`))
+      await press(byName(`Open r${n}`)); await until(`${byName(`New chat in r${n}`)} && !document.querySelector('.xterm')`)
+      await press(byName(`New chat in r${n}`)); await until(end)
+    }
+    await snap('idle')
+    await chatIn(0); await snap('1 chat')
+    for (let n = 1; n < 8; n++) await chatIn(n)
+    await snap('8 chats')
+    const reopen = async () => {
+      await press(text('Chats')); await until(`document.querySelector('article button.open') && !document.querySelector('.xterm')`)
+      await press(`document.querySelector('article button.open')`); await until(end)
+    }
+    await reopen(); await snap('8 chats, one opened 1 time'); await heap('opened-1')
+    for (let n = 0; n < 20; n++) await reopen()
+    await snap('8 chats, one opened 21 times'); await heap('opened-21')
+    out['growth per extra chat (MB)'] = (out['8 chats: app total (MB)'] - out['1 chat: app total (MB)']) / 7
+    out['growth per reopen: page JS heap (MB)'] = (out['8 chats, one opened 21 times: page JS heap (MB)'] - out['8 chats, one opened 1 time: page JS heap (MB)']) / 20
+    wc.debugger.detach()
   }
 }

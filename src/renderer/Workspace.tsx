@@ -195,6 +195,14 @@ export function Workspace(p: Props) {
   useEffect(() => { if (p.revealBrowser) { setPreview(null); setTab('browser'); p.onRevealed() } }, [p.revealBrowser]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const browserOn = tab === 'browser' && !preview && !report
+  // Parsing the README takes 60-80 ms: do it once per text, and not until the Project tab has been shown (optimize S2).
+  const [readmeSeen, setReadmeSeen] = useState(tab === 'project')
+  if (tab === 'project' && !readmeSeen) setReadmeSeen(true)
+  const mdCb = useRef({ openInBrowser, openFile })
+  mdCb.current = { openInBrowser, openFile }
+  const readmeEl = useMemo(() => readmeSeen && readme && (
+    <GhMarkdown root={root} repo={repo} path={readme.path} text={readme.text} onOpenUrl={(u) => mdCb.current.openInBrowser(u)} onOpenFile={(f) => mdCb.current.openFile(f)} />
+  ), [readmeSeen, readme?.path, readme?.text, root, repo]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { p.onBrowserShown(browserOn); return () => p.onBrowserShown(false) }, [browserOn]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refetch whenever the project list refreshes (mount + window focus).
@@ -316,7 +324,7 @@ export function Workspace(p: Props) {
               <span className="pills"><span className="pill">{p.rootInfo?.display ?? 'root removed'}</span></span>
             </div>
             {readme === undefined ? null : readme === null ? <p className="muted note">No README.md or CLAUDE.md in this project.</p>
-              : <GhMarkdown root={root} repo={repo} path={readme.path} text={readme.text} onOpenUrl={openInBrowser} onOpenFile={openFile} />}
+              : readmeEl}
           </div>
         </div>
         {p.sendTarget && <SendToChat chat={p.sendTarget} terminal={() => (active ? handles.current.get(active) : undefined)} onSend={p.onSend} />}

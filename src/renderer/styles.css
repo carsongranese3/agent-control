@@ -427,7 +427,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .crow .btn { min-height: 32px; }
 .crow .perm { display: contents; }
 .crow:has(.perm) .who { align-self: start; }
-.crow .perm .actions { align-self: end; } /* beside the request's last line: Allow is never on screen without the end of it */
+.crow .perm .actions { align-self: end; } /* beside or under the request's last line: Allow is never on screen without the end of it */
 .crow .perm .status { color: var(--needs); }
 .crow .perm pre { border-color: #5A4720; }
 .stuck { color: var(--needs); }
@@ -442,6 +442,16 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .qopt.many::before { border-radius: 3px; }
 .qopt[aria-pressed="true"] { border-color: var(--needs); }
 .qopt[aria-pressed="true"]::before { border-color: var(--needs); background: var(--needs); box-shadow: inset 0 0 0 2px #2A2418; }
+/* questions take the card's full width under the title, so options sit side by side and the card stays short */
+.crow:has(.q) .what { grid-column: 1 / -1; grid-row: 2; }
+.crow:has(.q) .time { grid-column-end: -1; }
+.crow:has(.q) .actions { grid-column: 1 / -1; grid-row: 3; }
+.crow:has(.q) .actions:empty { display: none; }
+/* a permission request takes the time and button columns too: wider lines, so a long command is a shorter card; the buttons go under it */
+@container (min-width: 680.01px) {
+  .crow:has(.perm):not(:has(.q)) .what { grid-column: 2 / -1; }
+  .crow:has(.perm):not(:has(.q)) .time, .crow:has(.perm):not(:has(.q)) .actions { grid-row: 2; }
+}
 @container (max-width: 680px) {
   .crow { grid-template-columns: minmax(0, 1fr) auto; }
   .crow .time { grid-column: 2; }

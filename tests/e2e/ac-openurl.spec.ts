@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import { api, card, closeApp, launchWith, newChatIn, tab, type Harness } from './helpers'
 
 let h: Harness
@@ -54,6 +56,21 @@ test('chat links open in the Browser tab: `open <url>` from the chat, a clicked 
   await card(h, 'c1').getByRole('button', { name: 'Open c1' }).click()
   await expect(browserTab).toHaveAttribute('aria-selected', 'true')
   await expect.poll(guestTitle, { timeout: 10000 }).toBe('page/three')
+})
+
+test('`open <file>.html` inside the chat\'s project opens in the Browser tab, by relative or absolute path', async () => {
+  h = await launchWith({ setup: (f) => {
+    mkdirSync(join(f.reposRoot, 'alpha', 'docs'))
+    writeFileSync(join(f.reposRoot, 'alpha', 'page.html'), '<title>local one</title>')
+    writeFileSync(join(f.reposRoot, 'alpha', 'docs', 'two.html'), '<title>local two</title>')
+  } })
+  await newChatIn(h, 'alpha', undefined, 'c1')
+  const id = (await api.chats(h))[0].id
+  await api.write(h, id, ':open page.html\n') // the chat runs in the repo
+  await expect.poll(guestTitle, { timeout: 10000 }).toBe('local one')
+  await expect(h.page.getByRole('textbox', { name: 'Address' })).toHaveValue(/^agent-file:\/\/[0-9a-f]{16}\/page\.html$/)
+  await api.write(h, id, `:open ${join(h.reposRoot, 'alpha', 'docs', 'two.html')}\n`)
+  await expect.poll(guestTitle, { timeout: 10000 }).toBe('local two')
 })
 
 test('Browser tabs: an open request adds a tab, the same URL focuses it, tabs switch, and closing the last leaves a New tab', async () => {

@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notificati
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEVICES, type AppState, type Chat, type ErrorCode, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
 import { laneOf, statusLabel, stuckText } from '../shared/status'
@@ -302,7 +302,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   // Args array only, never a shell string. The chat name stays in the app; only an optional first prompt is sent to claude.
   const args = hooks ? ['--settings', settingsFile] : []
   if (isClaude && store.chrome) args.push('--chrome') // Settings: Chats use Chrome (the user's real Chrome and its sign-ins)
-  const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath }
+  const env: Record<string, string> = { ...loginEnv, TERM: 'xterm-256color', AGENT_CONTROL_CHAT_ID: id, AGENT_CONTROL_SOCKET: socketPath, AGENT_CONTROL_PROJECT: r.path }
   // Settings: Show browsers Claude opens. Off: the Playwright plugin (mostly used by subagents) tests in a hidden browser. Agents read the flag.
   env.AGENT_CONTROL_SHOW_BROWSER = store.showBrowser ? '1' : '0'
   env.PLAYWRIGHT_MCP_HEADLESS = store.showBrowser ? 'false' : 'true'
@@ -549,9 +549,25 @@ function dropMcp(chatId: string) {
 
 // ---- hooks settings + socket
 let shimDir = ''
-function openFromChat(chatId: string, url: unknown) {
-  const ok = typeof url === 'string' && url.length <= 4096 && (urlProto(url) === 'http:' || urlProto(url) === 'https:')
-  if (!ok || !chats.get(chatId)) return console.error('[socket] dropped: bad open-url message')
+/** agent-file:// URL of a file in a project (api.md §2 Files, §8); null unless it is a confined, existing file. */
+function fileUrl(root: unknown, repo: unknown, rel: unknown): string | null {
+  const r = resolveIn(root, repo)
+  if (!r.ok || typeof rel !== 'string') return null
+  const c = confine(r.path, rel, false)
+  try { if (!c.ok || !statSync(c.real).isFile()) return null } catch { return null }
+  const host = createHash('sha256').update(`${root}|${repo}`).digest('hex').slice(0, 16)
+  fileHosts.set(host, { root: root as string, repo: repo as string })
+  return `agent-file://${host}/${rel.split('/').map(encodeURIComponent).join('/')}`
+}
+function openFromChat(chatId: string, raw: unknown) {
+  const chat = chats.get(chatId)
+  let url = typeof raw === 'string' && raw.length <= 4096 && (urlProto(raw) === 'http:' || urlProto(raw) === 'https:') ? raw : null
+  // An absolute path: an .html file in the chat's own project, by the same rules as the preview's Open in browser.
+  if (chat && typeof raw === 'string' && raw.length <= 4096 && raw.startsWith('/') && /\.html?$/i.test(raw)) {
+    const r = resolveIn(chat.root, chat.repo)
+    if (r.ok) url = fileUrl(chat.root, chat.repo, relative(r.path, raw))
+  }
+  if (!url || !chat) return console.error('[socket] dropped: bad open-url message')
   win?.webContents.send('browser:open', { chatId, url, show: store.showBrowser })
 }
 const hookSh = join(RES, 'hook', 'hook.sh')
@@ -849,15 +865,7 @@ function registerIpc() {
     const r = resolveIn(root, repo)
     return r.ok ? writeFile(r.path, rel, text, base) : { ok: false, message: "Can't save: this project isn't available." }
   })
-  handle('files:url', null, (root, repo, rel) => {
-    const r = resolveIn(root, repo)
-    if (!r.ok || typeof rel !== 'string') return null
-    const c = confine(r.path, rel, false)
-    try { if (!c.ok || !statSync(c.real).isFile()) return null } catch { return null }
-    const host = createHash('sha256').update(`${root}|${repo}`).digest('hex').slice(0, 16)
-    fileHosts.set(host, { root: root as string, repo: repo as string })
-    return `agent-file://${host}/${rel.split('/').map(encodeURIComponent).join('/')}`
-  })
+  handle('files:url', null, fileUrl)
   handle('git:status', { state: 'invalid' }, (root, repo) => {
     const r = resolveIn(root, repo)
     return r.ok ? git.status(r.path) : { state: r.code === 'REPO_GONE' ? 'gone' : 'invalid' }
