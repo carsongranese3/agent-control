@@ -1,22 +1,23 @@
 // Own copies and Hand off (specs/top-ten.md 9 and 10). The git rules themselves: tests/unit/copies.test.ts.
 import { _electron as electron, expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { alive, api, closeApp, launchWith, ROOT, sessions, sleep, startUI, stubLog, tab, type Harness } from './helpers'
+import { alive, api, closeApp, expandPanel, launchWith, refocus, ROOT, sessions, sleep, startUI, stubLog, tab, type Harness } from './helpers'
 
 const GIT_ENV = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
 const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' })
 
 let h: Harness
 test.afterEach(async () => { if (h) await closeApp(h) })
-const start = async (undoMs = 1500) => {
+const start = async (undoMs = 1500, more?: (repo: string) => void) => {
   h = await launchWith({
     env: { ...GIT_ENV, AGENT_CONTROL_UNDO_MS: String(undoMs) },
     setup: (f) => {
       const a = join(f.reposRoot, 'alpha'); rmSync(join(a, '.git'), { recursive: true })
       git(a, 'init', '-q', '-b', 'main')
       writeFileSync(join(a, 'a.txt'), 'one\n'); git(a, 'add', '-A'); git(a, 'commit', '-qm', 'c1')
+      more?.(a)
     }
   })
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
@@ -271,4 +272,174 @@ test('once the asked-for turn ends, hand_off is refused again until the next pre
   await expect(btn()).toBeEnabled()
   expect(await tool(id, { title: 'T', summary: 'S' })).toContain("hasn't pressed Hand off")
   expect((await api.chats(h)).map((c) => c.title)).toEqual(['old'])
+})
+
+// ---- Round four (specs/round-four.md 2, 6, 11)
+const NO_COPY = '00000000-0000-4000-8000-000000000000'
+const shellCount = async () => Object.keys(await h.app.evaluate(() => (globalThis as any).__agentControlTest.shellPids())).length
+const term = () => h.page.getByRole('group', { name: 'Terminal in alpha' })
+
+test('in a copy’s chat the file tree, Source control, the Terminal tab and Run this repo act on the copy; an unknown copy id is refused', async () => {
+  const repo = await start(1500, (a) => { writeFileSync(join(a, 'CLAUDE.md'), '# alpha\n\n## Commands\n- Run dev: `echo ran-$((6*7))`\n'); git(a, 'add', '-A'); git(a, 'commit', '-qm', 'brief') })
+  await openAlpha()
+  const c = await inCopy('own')
+  writeFileSync(join(c.dir, 'only.txt'), 'x\n')
+  await refocus(h)
+  await expect(h.page.locator('.incopy').first()).toHaveText(`In copy ${c.copy!.branch}`)
+
+  // the tree and Changes are the copy's; the project itself has nothing changed
+  await expandPanel(h, 'Files')
+  await expect(h.page.getByRole('treeitem', { name: 'only.txt' })).toBeVisible()
+  await expandPanel(h, 'Source control')
+  await expect(h.page.getByRole('button', { name: 'only.txt, U', exact: true })).toBeVisible()
+  const own = (fn: string, ...a: unknown[]) => h.page.evaluate(([f, id, more]) => (window.agentControl as any)[f]('default', 'alpha', ...more, id), [fn, c.copy!.id, a] as const)
+  expect((await h.page.evaluate(() => window.agentControl.gitStatus('default', 'alpha')) as { changes: unknown[] }).changes).toEqual([])
+  expect((await own('gitStatus')).changes).toEqual([{ path: 'only.txt', status: 'U', staged: false }])
+  expect((await own('readFile', 'only.txt')).text).toBe('x\n')
+  expect((await h.page.evaluate(() => window.agentControl.readFile('default', 'alpha', 'only.txt'))).state).toBe('gone')
+
+  // a row's diff and its file open from the copy
+  await h.page.getByRole('button', { name: 'only.txt, U', exact: true }).click()
+  await expect(h.page.getByRole('region', { name: 'Diff of only.txt', exact: true }).locator('.dl.add')).toHaveText('1+x')
+  await h.page.getByRole('region', { name: 'Diff of only.txt', exact: true }).getByRole('button', { name: 'Open file' }).click()
+  await expect(h.page.locator('.ppath')).toHaveText(`${c.copy!.dir}/only.txt`)
+  await h.page.keyboard.press('Escape')
+
+  // Commit commits on the copy's branch; Push is never offered there
+  await h.page.locator('#git-msg').fill('in the copy')
+  await h.page.getByRole('button', { name: 'Commit all 1' }).click()
+  await expect.poll(() => git(c.dir, 'log', '-1', '--format=%s %D').trim()).toBe(`in the copy HEAD -> ${c.copy!.branch}`)
+  expect(git(repo, 'log', '-1', '--format=%s').trim()).toBe('brief')
+  await expect(h.page.locator('.gcommit .gbtn')).toHaveText('Commit')
+  await expect(h.page.locator('.gcommit .gbtn')).toBeDisabled()
+
+  // the Terminal tab opens a shell in the copy, listed apart from the repo's
+  await h.page.getByRole('tab', { name: 'Terminal' }).click()
+  await expect(term()).toBeVisible()
+  await term().click()
+  await h.page.keyboard.type('pwd\n')
+  await expect(term().locator('.xterm-rows')).toContainText(c.dir)
+  expect(await own('listTerminals')).toHaveLength(1)
+  expect(await h.page.evaluate(() => window.agentControl.listTerminals('default', 'alpha'))).toEqual([])
+  await h.page.getByRole('button', { name: 'New terminal' }).click()
+  await expect.poll(async () => (await own('listTerminals')).length).toBe(2)
+
+  // Run this repo types into the copy's first shell
+  await h.page.getByRole('tab', { name: 'Chats' }).click()
+  await h.page.locator('.centre').getByRole('button', { name: 'Run alpha' }).click()
+  await h.page.getByRole('list', { name: 'Terminals' }).getByRole('button', { name: 'sh', exact: true }).click()
+  await expect(term().locator('.xterm-rows')).toContainText('ran-42')
+  expect(await h.page.evaluate(() => window.agentControl.listTerminals('default', 'alpha'))).toEqual([])
+
+  // an id main doesn't hold: every call's invalid result, nothing started
+  const bad = (fn: string, ...a: unknown[]) => h.page.evaluate(([f, id, more]) => (window.agentControl as any)[f]('default', 'alpha', ...more, id), [fn, NO_COPY, a] as const)
+  expect(await bad('listDir', '')).toEqual({ state: 'invalid' })
+  expect(await bad('readFile', 'a.txt')).toEqual({ state: 'invalid' })
+  expect(await bad('gitStatus')).toEqual({ state: 'invalid' })
+  expect(await bad('gitDiff', 'a.txt', false)).toEqual({ state: 'invalid' })
+  expect(await bad('gitCommit', 'm')).toMatchObject({ ok: false })
+  expect(await bad('openTerminal')).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
+  expect(await bad('newTerminal', undefined)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
+  expect(await bad('listTerminals')).toEqual([])
+  expect(await bad('resolveTerminalLink', 'a.txt', undefined)).toBe(null)
+  expect(await h.page.evaluate((id) => window.agentControl.gitStatus('default', 'Beta', id), c.copy!.id)).toEqual({ state: 'invalid' }) // another project's copy
+  expect(await shellCount()).toBe(2)
+
+  // the copy goes (nothing uncommitted, but a commit keeps it): Discard removes it and its shells
+  await h.page.getByRole('tab', { name: 'Chats' }).click()
+  await endChat()
+  await openAlpha()
+  await kept().getByRole('button', { name: 'Discard own' }).click()
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click()
+  await expect.poll(shellCount).toBe(0)
+  expect(existsSync(c.dir)).toBe(false)
+})
+
+test('a conflict names the clashing files; Ask Claude to fix it types the request into the copy’s chat, never while it works', async () => {
+  const repo = await start(300)
+  await openAlpha()
+  const c = await inCopy('clash')
+  writeFileSync(join(c.dir, 'a.txt'), 'copy\n'); git(c.dir, 'commit', '-qam', 'w')
+  writeFileSync(join(repo, 'a.txt'), 'main\n'); git(repo, 'commit', '-qam', 'm')
+  const fix = () => h.page.getByRole('button', { name: 'Ask Claude to fix it' })
+  expect(await h.page.evaluate((id) => window.agentControl.fixConflict(id), c.copy!.id)).toBe(false) // nothing clashed yet
+  await sleep(700) // Merge takes no click until it has been still for half a second
+  await h.page.getByRole('button', { name: 'Merge clash' }).click()
+  await expect(h.page.locator('.copyacts').getByRole('alert')).toContainText('Nothing was merged. Clashing: a.txt.')
+  expect(git(repo, 'status', '--porcelain')).toBe('')
+  expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('main\n')
+  await expect(fix()).toBeVisible()
+
+  await api.write(h, c.id, ':work\n')
+  await expect.poll(() => status(c.id)).toBe('working ')
+  await expect(fix()).toHaveCount(0)
+  expect(await h.page.evaluate((id) => window.agentControl.fixConflict(id), c.copy!.id)).toBe(false)
+  await api.write(h, c.id, ':stop\n')
+  await expect.poll(() => status(c.id)).toBe('needs_you finished')
+  expect(await h.page.evaluate(() => window.agentControl.fixConflict('nope'))).toBe(false)
+
+  await fix().click()
+  await expect.poll(async () => (await api.scrollback(h, c.id)).data).toContain('echo: Merge main into this branch and resolve the conflicts in these files (names only): "a.txt". Do not push.')
+  await expect(h.page.locator('.copyacts').getByRole('status')).toContainText('Asked Claude to fix it')
+  await expect(fix()).toHaveCount(0)
+
+  // a kept copy has no chat to ask
+  await endChat()
+  await openAlpha()
+  await expect(kept()).toContainText('1 commit')
+  await sleep(700)
+  await kept().getByRole('button', { name: 'Merge clash' }).click()
+  await expect(kept().getByRole('alert')).toContainText('Clashing: a.txt.')
+  await expect(fix()).toHaveCount(0)
+  expect(await h.page.evaluate((id) => window.agentControl.fixConflict(id), c.copy!.id)).toBe(false)
+})
+
+test('a new copy links the repo’s ignored .env files; Set up types the install command into its Terminal once; the links go with the copy', async () => {
+  const repo = await start(1500, (a) => {
+    writeFileSync(join(a, '.gitignore'), '.env\n.env.*\n!.env.example\n'); writeFileSync(join(a, '.env.example'), 'E=\n')
+    writeFileSync(join(a, 'CLAUDE.md'), '# alpha\n\n## Commands\n- Install: `echo set-$((2*4))-up`\n'); git(a, 'add', '-A'); git(a, 'commit', '-qm', 'brief')
+    writeFileSync(join(a, '.env'), 'S=1\n'); writeFileSync(join(a, '.env.local'), 'L=1\n')
+  })
+  await openAlpha()
+  await expect(h.page.locator('.owncopy')).toHaveAttribute('title', /Secrets files \(\.env\) are shared with the repo: an edit in the copy changes the repo's\./)
+  const c = await inCopy('env')
+  for (const f of ['.env', '.env.local']) { expect(lstatSync(join(c.dir, f)).isSymbolicLink()).toBe(true); expect(readlinkSync(join(c.dir, f))).toBe(join(repo, f)) }
+  expect(lstatSync(join(c.dir, '.env.example')).isFile()).toBe(true)
+  expect((records() as any[])[0].links).toEqual(['.env', '.env.local'])
+  expect((await h.page.evaluate(() => window.agentControl.listCopies('default', 'alpha')))[0]).toMatchObject({ links: 2, changed: 0, ignored: 0 })
+  // hidden as in the repo: the tree and the file viewer never show them
+  expect(await h.page.evaluate((id) => window.agentControl.readFile('default', 'alpha', '.env', id), c.copy!.id)).toEqual({ state: 'invalid' })
+
+  const setUp = h.page.locator('.copybar').getByRole('button', { name: 'Set up' })
+  await setUp.click()
+  await expect(h.page.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true')
+  await expect(term().locator('.xterm-rows')).toContainText('set-8-up')
+  await term().click()
+  await h.page.keyboard.type('pwd\n')
+  await expect(term().locator('.xterm-rows')).toContainText(c.dir)
+  await h.page.getByRole('tab', { name: 'Chats' }).click()
+  await expect(setUp).toHaveCount(0)
+  expect((records() as any[])[0].setUp).toBe(true)
+  expect(await h.page.evaluate(() => window.agentControl.setUpCopy('nope', 'npm install'))).toBe(false)
+
+  // only links in it: it goes by itself once Undo is over, with its shell; the repo's files stay
+  await endChat()
+  await expect.poll(() => existsSync(c.dir), { timeout: 10_000 }).toBe(false)
+  await expect.poll(shellCount).toBe(0)
+  expect(records()).toEqual([])
+  expect([readFileSync(join(repo, '.env'), 'utf8'), readFileSync(join(repo, '.env.local'), 'utf8')]).toEqual(['S=1\n', 'L=1\n'])
+})
+
+test('Set up refuses a command that changed since the tooltip, then offers the new one', async () => {
+  const brief = (cmd: string) => `# alpha\n\n## Commands\n- Install: \`${cmd}\`\n`
+  const repo = await start(1500, (a) => { writeFileSync(join(a, 'CLAUDE.md'), brief('echo old-$((1+1))')); git(a, 'add', '-A'); git(a, 'commit', '-qm', 'brief') })
+  await openAlpha()
+  await inCopy('setup')
+  const setUp = h.page.locator('.copybar').getByRole('button', { name: 'Set up' })
+  await expect(setUp).toHaveAttribute('title', /echo old-/)
+  writeFileSync(join(repo, 'CLAUDE.md'), brief('echo new-$((2+2))'))
+  await setUp.click()
+  await expect(h.page.locator('.copybar').getByRole('alert')).toBeVisible()
+  expect(await shellCount()).toBe(0) // nothing typed
+  await expect(setUp).toHaveAttribute('title', /echo new-/)
 })

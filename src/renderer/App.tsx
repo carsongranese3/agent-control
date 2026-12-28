@@ -11,6 +11,7 @@ import { Search } from './Search'
 import { UndoBar } from './UndoBar'
 import { chatFocusId, go, guardKeys, nextChat, nextNeedsYou, vtName } from './util'
 import type { SendFrom } from './SendToChat'
+import { laneOf } from '../shared/status'
 import { AskDialog, guard, isUnsaved, useUnsaved } from './Unsaved'
 import { BrowserLayer, type BrowserRef, type EnsureReq, type OpenUrl } from './Browser'
 
@@ -94,7 +95,7 @@ export default function App() {
           ? go(() => setView({ kind: 'chat', chatId: id, prev: null }), null)
           : go(() => { setView(null); setTab('chats') }, 'board-h1')))
     ]
-    api.listChats().then(setChats)
+    api.listChats().then((l) => { setChats(l); document.documentElement.dataset.ready = '' }) // e2e waits for this: a chat started earlier would be missed
     return () => { window.removeEventListener('focus', load); offs.forEach((f) => f()) }
   }, [load])
 
@@ -199,14 +200,15 @@ export default function App() {
   const end = (id: string) => { api.endChat(id) }
   const dismiss = (id: string) => { api.dismissChat(id) }
   // End chat or Dismiss from the chat view: on to the project's next chat, else the Chats board.
-  const endOpen = (open: Chat) => guard(() => {
+  const endOpen = (open: Chat, pause = false) => guard(() => {
     const ended = chatsRef.current.find((c) => c.id === open.id) ?? open // it may have changed while the question was up
     const next = nextChat(chatsRef.current, ended)
     go(() => {
       if (next) setView({ kind: 'chat', chatId: next.id, prev: null })
       else { setView(null); setTab('chats'); setTeam(null) }
       // Ended only now, so chats:changed can't arrive before the view has left this chat.
-      ;(ended.status === 'exited' ? dismiss : end)(ended.id)
+      if (pause) void api.pauseChat(ended.id) // refused (it went back to work meanwhile): it simply stays open
+      else (ended.status === 'exited' ? dismiss : end)(ended.id)
     }, next ? null : 'board-h1')
   })
   const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, prev: null }), null)
@@ -318,6 +320,7 @@ export default function App() {
   // An ended chat's page is dropped.
   useEffect(() => setPages((p) => { const k = Object.keys(p).filter((id) => chats.some((c) => c.id === id)); return k.length === Object.keys(p).length ? p : Object.fromEntries(k.map((id) => [id, p[id]])) }), [chats])
   // Where `back` goes: the project view the chat was opened from, else the tab's page.
+  const answers = chats.filter((c) => laneOf(c) === 'answer').length // the board's first group
   const backLabel = view?.prev?.kind === 'project' ? view.prev.repo : tab === 'hq' ? 'HQ' : tab === 'github' ? 'GitHub' : tab === 'settings' ? 'Settings' : `All ${tab}`
 
   return (
@@ -325,8 +328,9 @@ export default function App() {
       <nav aria-label="Sections" className="rail">
         {TABS.map(([t, name, d]) => (
           <button key={t} className="rail-item" aria-current={tab === t && !isEntry(wsRoot) ? 'page' : undefined}
-            onClick={() => openTab(t)}>
+            aria-label={t === 'chats' && answers ? `Chats, ${answers} ${answers === 1 ? 'needs' : 'need'} an answer` : undefined} onClick={() => openTab(t)}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>{name}
+            {t === 'chats' && answers > 0 && <span className="rail-count" aria-hidden="true">{answers}</span>}
           </button>
         ))}
         {entries.filter((e) => isEntry(e.id)).map((e) => {
@@ -377,7 +381,7 @@ export default function App() {
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
             sendTarget={current ?? mine.find((c) => wsKey && c.id === lastOpen.current[wsKey])} onSend={sendTo}
-            onEnd={() => { if (current) endOpen(current) }}
+            onEnd={() => { if (current) endOpen(current) }} onPause={() => { if (current) endOpen(current, true) }}
           />
         ) : isListed(tab) ? (
           <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects} team={team} onTeam={(t) => go(() => setTeam(t), 'board-h1')}

@@ -4,7 +4,8 @@ import type { Chat, ChatCommand } from '../shared/types'
 import { CopyBar } from './Copies'
 import { Terminal } from './Terminal'
 import { Chevron } from './GitPanel'
-import { laneOf, statusLabel, stuckText, waitingText } from '../shared/status'
+import { canPause, laneOf, statusLabel, stuckText, waitingText } from '../shared/status'
+import { ContextMeter } from './Context'
 import { elapsed, useNow, vtName } from './util'
 
 interface Props {
@@ -13,9 +14,11 @@ interface Props {
   backLabel: string
   onBack(): void
   onEnd(): void
+  onPause(): void       // Pause: like End chat, but it goes to the board's resume list
   onOpenUrl(url: string): void
   onOpenFile?(path: string, line?: number): void  // a file path the terminal printed (api.md §2 Terminal)
   onCopyChanges(): void // its own copy's diff
+  onSetUp(): void       // Set up typed the install command: show the copy's Terminal
   actions?: ReactNode   // shown just left of End chat (Run this repo)
 }
 
@@ -83,21 +86,21 @@ function HandOff({ chat }: { chat: Chat }) {
   )
 }
 
-export function ChatView({ chat, vt, backLabel, onBack, onEnd, onOpenUrl, onOpenFile, onCopyChanges, actions }: Props) {
+export function ChatView({ chat, vt, backLabel, onBack, onEnd, onPause, onOpenUrl, onOpenFile, onCopyChanges, onSetUp, actions }: Props) {
   const exited = chat.status === 'exited'
   const [from, setFrom] = useState(vt) // the card (or handed-off chat) it opened out of; then its own name, so Back finds its row
   useEffect(() => { const t = setTimeout(() => setFrom(undefined), 600); return () => clearTimeout(t) }, [])
-  const project = useMemo(() => ({ root: chat.root, repo: chat.repo, dir: chat.copy?.dir }), [chat.root, chat.repo, chat.copy?.dir])
+  const project = useMemo(() => ({ root: chat.root, repo: chat.repo, dir: chat.copy?.dir, copy: chat.copy?.id }), [chat.root, chat.repo, chat.copy?.dir, chat.copy?.id])
   return (
     <div className="chatview">
       <div className="toprow">
         <BackButton label={backLabel} onClick={onBack} />
-        <span className="pactions">{actions}{!exited && <HandOff chat={chat} />}<button className="btn ghost" onClick={(e) => { if (e.detail < 2) onEnd() /* a double-click must not end the next chat too */ }}>{exited ? 'Dismiss' : 'End chat'}</button></span>
+        <span className="pactions">{actions}{!exited && <HandOff chat={chat} />}{canPause(chat) && <button className="btn ghost" title="Stop its process and keep it under Pick back up" onClick={(e) => { if (e.detail < 2) onPause() }}>Pause</button>}<button className="btn ghost" onClick={(e) => { if (e.detail < 2) onEnd() /* a double-click must not end the next chat too */ }}>{exited ? 'Dismiss' : 'End chat'}</button></span>
       </div>
       <div className={`card headcard ${laneOf(chat) === 'answer' ? 'needs' : ''}`} style={{ viewTransitionName: from ?? vtName('card', chat.id) }}>
         <h1 id="chat-h1" tabIndex={-1}>{chat.title}</h1>
-        <span className="pills"><span className="pill">{chat.repo}</span><span className="pill">{chat.status === 'working' && chat.waitingOn ? waitingText(chat.waitingOn) : statusLabel(chat)}</span>{chat.stuck && <StuckPill stuck={chat.stuck} />}</span>
-        {chat.copy && <CopyBar chat={chat} onChanges={onCopyChanges} />}
+        <span className="pills"><span className="pill">{chat.repo}</span><span className="pill">{chat.status === 'working' && chat.waitingOn ? waitingText(chat.waitingOn) : statusLabel(chat)}</span>{chat.stuck && <StuckPill stuck={chat.stuck} />}{chat.context !== undefined && <ContextMeter value={chat.context} />}</span>
+        {chat.copy && <CopyBar chat={chat} onChanges={onCopyChanges} onSetUp={onSetUp} />}
       </div>
       {exited && <p className="banner" role="status">This chat exited (code {chat.exitCode ?? '?'}).</p>}
       <Commands chatId={chat.id} />

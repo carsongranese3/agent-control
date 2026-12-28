@@ -6,7 +6,8 @@ import { stripMd } from './docs'
 
 export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
   agentType?: string; report?: string; source?: string; call?: string; sessionId?: string
-  tasks?: Task[]; agents?: string[]; lastMessage?: string
+  tasks?: Task[]; agents?: string[]; lastMessage?: string; asked?: boolean
+  window?: number // Stop: the context window in tokens, when the hook says
   bash?: { id: string; command: string; description?: string; background: boolean; output?: string }
   agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean } }
 /** Background work Claude Code lists at Stop. */
@@ -42,9 +43,28 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (event === 'Interrupt' || event === 'SessionStart') hook.source = s(p.source)
   if (event === 'SubagentStop') { const r = s(p.last_assistant_message)?.slice(0, REPORT_MAX); if (r?.trim()) hook.report = r }
   if (event === 'Stop' || event === 'StopFailure') { hook.tasks = tasksOf(p.background_tasks); hook.agents = agentsOf(p.background_tasks); hook.lastMessage = stripMd((s(p.last_assistant_message) ?? '').slice(0, 2000)).slice(0, 300) || undefined }
+  if (event === 'Stop' && endsInQuestion(s(p.last_assistant_message) ?? '')) {
+    hook.asked = true
+    const m = s(p.last_assistant_message)!
+    if (m.length > 300) hook.lastMessage = '…' + stripMd(m.slice(-2000)).slice(-299) // the question is at the end
+  }
+  if (event === 'Stop') hook.window = windowOf(p)
   if (event === 'PermissionRequest' && p.tool_name === 'AskUserQuestion') hook.message = questionOf(p.tool_input)
   if (p.tool_name === 'Agent' || p.tool_name === 'Task') hook.agentTool = agentToolOf(p) // 'Task' = older Claude Code
   return { chatId, hook }
+}
+
+/** The context window a hook names (Claude Code 2.1.345+): `context_window.context_window_size`, else 1M for a `[1m]` model id. undefined = not said. */
+function windowOf(p: Record<string, unknown>): number | undefined {
+  const n = (p.context_window as { context_window_size?: unknown } | null)?.context_window_size
+  if (typeof n === 'number' && Number.isInteger(n) && n >= 1000 && n <= 100_000_000) return n
+  return typeof p.model === 'string' && p.model.endsWith('[1m]') ? 1_000_000 : undefined
+}
+
+/** The turn ended on a question: the last non-empty line of the whole message ends in `?`, markdown and closing marks aside. */
+export function endsInQuestion(message: string): boolean {
+  const last = message.slice(-2000).split('\n').map(stripMd).filter(Boolean).pop() ?? ''
+  return /\?[\s)*_"'\u201d\u2019]*$/.test(last)
 }
 
 /** Stop's `background_tasks`: what Claude itself is waiting on. undefined = no list (older Claude Code): the process check decides alone.
@@ -274,9 +294,32 @@ export function titleFromTranscript(text: string): string | undefined {
   return custom ?? ai
 }
 
+/** How full the context is, 0-100 (specs/round-four.md 10): the main agent's last assistant entry's input tokens over the window
+ *  (the hook's, else 1M for a `[1m]` model id, else 200,000). undefined = no such entry or no usage in it. */
+export function contextFromTranscript(text: string, window?: number): number | undefined {
+  const lines = text.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"assistant"')) continue
+    let r: any
+    try { r = JSON.parse(lines[i]) } catch { continue }
+    if (r?.type !== 'assistant' || r.isSidechain || r.message?.model === '<synthetic>') continue // a subagent's, or an error text Claude Code wrote itself
+    const u = r.message?.usage
+    const parts = [u?.input_tokens, u?.cache_read_input_tokens ?? 0, u?.cache_creation_input_tokens ?? 0]
+    if (!parts.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)) return undefined
+    const size = window ?? (typeof r.message.model === 'string' && r.message.model.endsWith('[1m]') ? 1_000_000 : 200_000)
+    return Math.min(100, Math.round((parts[0] + parts[1] + parts[2]) / size * 100))
+  }
+  return undefined
+}
+
 const TAIL = 1024 * 1024
-/** Title from the last 1 MiB of a transcript, only if its real path is a .jsonl under projectsDir. Any error: undefined. */
-export function readTranscriptTitle(path: string, projectsDir: string): string | undefined {
+/** Title from the last 1 MiB of a transcript (see readTranscript). */
+export const readTranscriptTitle = (path: string, projectsDir: string): string | undefined => {
+  const t = readTranscript(path, projectsDir)
+  return t === undefined ? undefined : titleFromTranscript(t)
+}
+/** The last 1 MiB of a transcript, from its first whole line, only if its real path is a .jsonl under projectsDir. Any error: undefined. */
+export function readTranscript(path: string, projectsDir: string): string | undefined {
   try {
     const p = realpathSync(path)
     if (!p.endsWith('.jsonl') || !p.startsWith(realpathSync(projectsDir) + sep)) return undefined
@@ -289,7 +332,7 @@ export function readTranscriptTitle(path: string, projectsDir: string): string |
       const b = Buffer.alloc(size - start)
       readSync(fd, b, 0, b.length, start)
       const t = b.toString('utf8')
-      return titleFromTranscript(start > 0 ? t.slice(t.indexOf('\n') + 1) : t)
+      return start > 0 ? t.slice(t.indexOf('\n') + 1) : t
     } finally { closeSync(fd) }
   } catch { return undefined }
 }

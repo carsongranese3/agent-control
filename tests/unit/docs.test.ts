@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseDecisions, parseDescription, parseNext } from '../../src/main/docs'
+import { parseDecisions, parseDescription, parseNext, parseRun } from '../../src/main/docs'
 
 describe('parseNext', () => {
   it('reads the first line after Next: in ## Current run', () => {
@@ -67,5 +67,28 @@ describe('readProjectDocs description', () => {
     expect(readProjectDocs(dir).description).toBe('A robot soccer labeler.')
     writeFileSync(join(dir, 'CLAUDE.md'), '# C\n\nThe real app.\n')
     expect(readProjectDocs(dir).description).toBe('The real app.')
+  })
+})
+
+// specs/round-four.md 3
+describe('parseRun', () => {
+  const run = (body: string) => parseRun(`# P\n\n## Current run\n${body}\n\n## Commands\n- **Step:** not this one\n`)
+  it('reads Step and Waiting on user, with and without bold markers', () => {
+    expect(run('- **Step:** 4 — build: `backend-agent`\n- **Next:** x\n- **Waiting on user:** Approve the *spec*?')).toEqual({ step: '4 — build: backend-agent', waiting: 'Approve the spec?' })
+    expect(run('Step: 2 spec\nWaiting on user: pick a name')).toEqual({ step: '2 spec', waiting: 'pick a name' })
+    expect(run('* **Step**: 5 gate')).toEqual({ step: '5 gate', waiting: null })
+  })
+  it('has no waiting text for "nothing"', () => {
+    for (const w of ['nothing', 'Nothing.', '"nothing"', '**nothing**']) expect(run(`- **Step:** 1\n- **Waiting on user:** ${w}`)).toEqual({ step: '1', waiting: null })
+    expect(run('- **Step:** 1\n- **Waiting on user:** nothing yet, but soon')?.waiting).toBe('nothing yet, but soon')
+  })
+  it('caps Step at 80 characters and Waiting at 200', () => {
+    const r = run(`- **Step:** ${'s'.repeat(300)}\n- **Waiting on user:** ${'w'.repeat(300)}`)!
+    expect(r.step).toBe('s'.repeat(80)); expect(r.waiting).toBe('w'.repeat(200))
+  })
+  it('is null without the section or without a Step line', () => {
+    expect(parseRun('# P\n- **Step:** 1')).toBeNull()
+    expect(run('- **Next:** x\n- **Steps done:** 1, 2')).toBeNull()
+    expect(run('- **Step:**\n- **Next:** x')).toBeNull()
   })
 })

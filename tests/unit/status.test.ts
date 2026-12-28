@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Chat, ChatCommand } from '../../src/shared/types'
-import { applyPrompts, applyStatus, applySubagent, applyTool, runningOf, stopSubagents, subagentsOf, REPORT_MAX, type Hook, type SubState, mapHook, parseWire, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
+import { laneOf, statusLabel } from '../../src/shared/status'
+import { applyPrompts, applyStatus, applySubagent, applyTool, runningOf, stopSubagents, subagentsOf, REPORT_MAX, type Hook, type SubState, mapHook, parseWire, endsInQuestion, readTranscriptTitle, titleFromTranscript } from '../../src/main/status'
 
 const ID = '123e4567-e89b-42d3-a456-426614174000'
 const chat = (o: Partial<Chat> = {}): Chat => ({ id: ID, root: 'default', repo: 'a', browserId: 'b', title: 't', status: 'working', statusSince: 1, startedAt: 1, ...o })
@@ -310,5 +311,28 @@ describe('open permission prompts', () => {
     applyPrompts(open, hk({ hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: { q: 1 } }))
     applyPrompts(open, hk({ hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_input: { q: 1, answers: {} } }))
     expect(open).toEqual([])
+  })
+})
+
+// specs/round-four.md 1
+describe('Asked a question', () => {
+  it('judges the last non-empty line, markdown and closing marks aside', () => {
+    for (const m of ['Want me to commit this?', 'Done.\n\nWant me to commit this?\n\n', '**Shall I push?**', 'Is it `x`? ', '(or should I wait?)', 'He said "really?"', '- Ship it?\n   ', '_ok?_'])
+      expect(endsInQuestion(m), m).toBe(true)
+    for (const m of ['', 'Done.', 'Why? Because it failed.', 'Should I?\nI went ahead.', 'See [the docs](https://x.example/?q=1).', '?!.'])
+      expect(endsInQuestion(m), m).toBe(false)
+  })
+  it('reads the whole last message of a Stop, not the 300 characters kept', () => {
+    const stop = (o: object) => parseWire(wire(ID, { hook_event_name: 'Stop', ...o }))!.hook
+    const long = stop({ last_assistant_message: 'x'.repeat(5000) + '\n\nWant me to commit this?' })
+    expect(long.asked).toBe(true); expect(long.lastMessage).toMatch(/^….* Want me to commit this\?$/); expect(long.lastMessage).toHaveLength(300)
+    expect(stop({ last_assistant_message: 'Is it? Yes.' }).asked).toBeUndefined()
+    expect(stop({}).asked).toBeUndefined(); expect(stop({ last_assistant_message: 7 }).asked).toBeUndefined()
+    for (const hook_event_name of ['StopFailure', 'Interrupt', 'SubagentStop']) expect(parseWire(wire(ID, { hook_event_name, last_assistant_message: 'ok?' }))!.hook.asked).toBeUndefined()
+  })
+  it('is in Needs an answer, labelled Asked a question', () => {
+    const c = { status: 'needs_you', needsReason: 'asked' } as const
+    expect(laneOf(c)).toBe('answer'); expect(statusLabel(c)).toBe('Asked a question')
+    expect(laneOf({ status: 'needs_you', needsReason: 'finished' })).toBe('finished')
   })
 })

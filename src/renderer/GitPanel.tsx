@@ -7,9 +7,9 @@ const api = window.agentControl
 const drafts = new Map<string, string>() // `${root}/${repo}` -> its unsent commit message, until quit
 
 /** Git state for the project view: on mount, on window focus, every 5s while focused, and on demand. */
-export function useGit(root: string, repo: string) {
+export function useGit(root: string, repo: string, copy?: string) {
   const [git, setGit] = useState<GitState | null>(null)
-  const refresh = useCallback(() => api.gitStatus(root, repo).then(setGit).catch(() => setGit({ state: 'unavailable' })), [root, repo])
+  const refresh = useCallback(() => api.gitStatus(root, repo, copy).then(setGit).catch(() => setGit({ state: 'unavailable' })), [root, repo, copy])
   useEffect(() => {
     setGit(null)
     refresh()
@@ -51,14 +51,15 @@ function Graph({ commits, branch }: { commits: GitCommit[]; branch: string | nul
 /** A Changes row's element id: closing its diff goes back to it. */
 export const changeId = (path: string, staged: boolean) => `gc:${staged ? 's' : 'w'}:${path}`
 
-export function GitPanel({ root, repo, git, refresh, onOpenDiff }: {
-  root: string; repo: string; git: GitState | null; refresh(): void; onOpenDiff(path: string, staged: boolean, fromKey: boolean): void
+export function GitPanel({ root, repo, copy, git, refresh, onOpenDiff, onOpenAll }: {
+  root: string; repo: string; copy?: string /* a chat's own copy: commits there, never pushes */; git: GitState | null; refresh(): void; onOpenDiff(path: string, staged: boolean, fromKey: boolean): void; onOpenAll(): void
 }) {
   const [open, setOpen] = useState(false)
   const [changesOpen, setChangesOpen] = useState(true)
   const [graphOpen, setGraphOpen] = useState(true)
-  const [message, setText] = useState(() => drafts.get(`${root}/${repo}`) ?? '')
-  const setMessage = (m: string) => { drafts.set(`${root}/${repo}`, m); setText(m) }
+  const draft = copy ? `${root}/${repo}/${copy}` : `${root}/${repo}`
+  const [message, setText] = useState(() => drafts.get(draft) ?? '')
+  const setMessage = (m: string) => { drafts.set(draft, m); setText(m) }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -67,8 +68,8 @@ export function GitPanel({ root, repo, git, refresh, onOpenDiff }: {
   if (git.state !== 'ok') return <section className="gitpanel" aria-label="Source control"><p className="muted small gpad">Git isn't available</p></section>
 
   const hasChanges = git.changes.length > 0
-  const publish = !hasChanges && !git.upstream && !!git.branch && git.hasRemote
-  const push = !hasChanges && !publish && git.ahead > 0
+  const publish = !copy && !hasChanges && !git.upstream && !!git.branch && git.hasRemote // a copy's way out is Merge
+  const push = !copy && !hasChanges && !publish && git.ahead > 0
   const staged = git.changes.filter((c) => c.staged).length // gitCommit takes only these if there are any, else everything
   const label = hasChanges ? (staged ? `Commit ${staged} staged` : `Commit all ${git.changes.length}`) : publish ? 'Publish Branch' : push ? `Push ↑${git.ahead}` : 'Commit'
   const disabled = busy || (!hasChanges && !publish && !push) || (hasChanges && !message.trim())
@@ -77,7 +78,7 @@ export function GitPanel({ root, repo, git, refresh, onOpenDiff }: {
     if (disabled) return
     setBusy(true); setError(null)
     try {
-      const res = hasChanges ? await api.gitCommit(root, repo, message) : await api.gitPush(root, repo)
+      const res = hasChanges ? await api.gitCommit(root, repo, message, copy) : await api.gitPush(root, repo)
       if (res.ok) { if (hasChanges) setMessage('') } else setError(res.message)
     } catch { setError('Git failed to run.') }
     setBusy(false)
@@ -121,6 +122,7 @@ export function GitPanel({ root, repo, git, refresh, onOpenDiff }: {
                 <button className="btn gbtn" disabled={disabled} onClick={run}>{busy ? 'Working…' : label}</button>
                 {error && <p role="alert" className="gerr">{error}</p>}
               </div>
+              {hasChanges && <button className="btn ghost gall" title="Every uncommitted change as one diff" onClick={onOpenAll}>All changes</button>}
               {hasChanges ? <ul className="gchanges">{git.changes.map(onChange)}</ul> : <p className="muted small gpad">No changes.</p>}
             </>
           )}

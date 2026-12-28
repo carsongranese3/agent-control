@@ -42,14 +42,14 @@ export function Resumable({ onOpen }: { onOpen(chatId: string): void }) {
         {list.length > 1 && (
           <>
             <button className="btn ghost" disabled={busy} onClick={once(() => { void resume(list.map((c) => c.id), false) })}>Resume all</button>
-            <button className="btn ghost" disabled={busy} onClick={once(() => list.forEach((c) => api.dismissResumable(c.id)))}>Dismiss all</button>
+            <button className="btn ghost" disabled={busy} title="Paused chats stay" onClick={once(() => list.filter((c) => !c.paused).forEach((c) => api.dismissResumable(c.id)))}>Dismiss all</button>
           </>
         )}
       </div>
       <ul className="resumable">
         {list.map((c) => (
           <li key={c.id}>
-            <span className="who"><span className="title" title={c.title}>{c.title}</span><span className="mono small muted">{c.repo}</span></span>
+            <span className="who"><span className="title" title={c.title}>{c.title}</span><span className="mono small muted">{c.repo}{c.paused && <> · <span className="paused">Paused</span></>}</span></span>
             <button className="btn ghost" disabled={busy} aria-label={`Dismiss ${c.title}`} onClick={once(() => { void api.dismissResumable(c.id) })}>Dismiss</button>
             <button className="btn ghost" disabled={busy} aria-label={`Resume ${c.title}`} onClick={once(() => { void resume([c.id], true) })}>Resume</button>
             {errors[c.id] && <p role="alert">{errors[c.id]}</p>}

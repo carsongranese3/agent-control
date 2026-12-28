@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { parsePs, shellTrees } from './status'
+import { treeMb } from './idle'
 
 const run = promisify(execFile)
 
@@ -21,4 +22,10 @@ export async function backgroundShells(root: number, baseline: ReadonlySet<numbe
     }
     return cands.filter((c) => !c.tree.some((p) => listening.has(p))).map((c) => c.pid)
   } catch { return [] }
+}
+
+/** Memory of each pid's process tree, whole MB, from one ps call (idle.ts). No pids: no call. Any error: none. */
+export async function treeMemory(pids: number[]): Promise<Map<number, number>> {
+  if (!pids.length) return new Map()
+  try { return treeMb((await run('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { maxBuffer: 8 * 1024 * 1024 })).stdout, pids) } catch { return new Map() }
 }

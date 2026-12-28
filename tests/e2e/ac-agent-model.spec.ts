@@ -35,7 +35,7 @@ test('Claude model: a new chat starts on it, an exact ID works, a bad one is ref
   await box.fill('claude-opus-5-6')
   await box.press('Enter')
   await expect(h.page.getByRole('alert')).toHaveCount(0)
-  await h.page.getByRole('button', { name: 'Chats', exact: true }).click()
+  await h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Chats/ }).click()
   await settings()
   await expect(box).toHaveValue('claude-opus-5-6')
 })

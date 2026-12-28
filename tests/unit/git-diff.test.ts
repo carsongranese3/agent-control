@@ -190,3 +190,28 @@ it('counting changes runs no filter from a repo’s config, its includes or a su
   expect(await git.counts([{ root: 'r', name: 'o', path: outer }])).toHaveLength(1)
   expect(existsSync(ran)).toBe(false)
 }, 20_000)
+
+describe('git.diffAll (All changes)', () => {
+  it('staged, unstaged and untracked files each under a header; hidden files left out', async () => {
+    const d = repo({ 'a.txt': '1\n', 'b.txt': 'x\n', '.env': 'KEY=old\n' })
+    writeFileSync(join(d, 'a.txt'), '2\n'); sh(d, 'add', 'a.txt')
+    writeFileSync(join(d, 'b.txt'), 'y\n')
+    writeFileSync(join(d, 'new.txt'), 'n\n')
+    writeFileSync(join(d, '.env'), 'KEY=SECRET\n'); writeFileSync(join(d, '.env.local'), 'SECRET2\n')
+    const r = await git.diffAll(d)
+    if (r.state !== 'ok') throw new Error(r.state)
+    expect(r.lines.filter((l) => l.kind === '@' && !l.text.startsWith('@@')).map((l) => l.text)).toEqual(['a.txt', 'b.txt', 'new.txt'])
+    expect(flat(r.lines)).toEqual(['-1', '+2', '-x', '+y', '+n'])
+    expect(JSON.stringify(r)).not.toMatch(/SECRET|\.env/)
+    expect(r.truncated).toBe(false)
+  })
+  it('nothing changed, a repo with no commit yet, and not a repo', async () => {
+    expect(await git.diffAll(repo())).toEqual({ state: 'none' })
+    const d = tmp()
+    sh(d, 'init', '-q', '-b', 'main')
+    writeFileSync(join(d, 's.txt'), 's\n'); sh(d, 'add', 's.txt'); writeFileSync(join(d, 'u.txt'), 'u\n')
+    const r = await git.diffAll(d)
+    expect(r.state === 'ok' && flat(r.lines)).toEqual(['+s', '+u'])
+    expect(await git.diffAll(tmp())).toEqual({ state: 'unavailable' })
+  })
+})

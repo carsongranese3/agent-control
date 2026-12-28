@@ -6,7 +6,8 @@ import { OwnCopy } from './Copies'
 import { countText, useGitCounts } from './gitCounts'
 import { Resumable } from './Resumable'
 import { Suggested } from './Suggested'
-import { laneOf, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
+import { canPause, laneOf, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
+import { ContextMeter } from './Context'
 import { ago, clock, elapsed, isNeeds, LANE_COLOR, sameProject, useNow, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
@@ -28,9 +29,9 @@ interface Props {
   onOpenProject(root: string, repo: string, vt?: string): void
 }
 
-type RowProps = Pick<Props, 'onEnd' | 'onDismiss'> & { chat: Chat; now: number; page?: string; onOpen(): void }
+type RowProps = Pick<Props, 'onEnd' | 'onDismiss'> & { chat: Chat; now: number; page?: string; step?: string; onOpen(): void }
 
-function Row({ chat, now, page, onOpen, onEnd, onDismiss }: RowProps) {
+function Row({ chat, now, page, step, onOpen, onEnd, onDismiss }: RowProps) {
   const lane = laneOf(chat)
   const exited = chat.status === 'exited'
   const c = clock(chat, now)
@@ -42,6 +43,7 @@ function Row({ chat, now, page, onOpen, onEnd, onDismiss }: RowProps) {
         <span className="title">{chat.title}</span>
         <span className="mono repo">{chat.repo}</span>
         {page && <span className="mono small" style={{ color: 'var(--needs)' }} title={page}>Page waiting</span>}
+        {step && <span className="muted small runstep" title={step}>{step}</span>}
       </button>
       {asking ? <Asks chat={chat} /> : (
         <>
@@ -49,13 +51,21 @@ function Row({ chat, now, page, onOpen, onEnd, onDismiss }: RowProps) {
             {(lane === 'answer' || chat.status === 'unknown') && <span className="status" style={{ color: exited ? 'var(--git-del)' : lane === 'answer' ? 'var(--needs)' : 'var(--muted)' }}>{statusLabel(chat)}</span>}
             {exited && <span className="muted">Exit code {chat.exitCode ?? '?'}</span>}
             {lane === 'answer' && chat.message && <span className="said">{chat.message}</span>}
+            {chat.needsReason === 'asked' && chat.lastMessage && <span className="said">{chat.lastMessage}</span>}
             {lane === 'finished' && chat.lastMessage && <span className="said muted">{chat.lastMessage}</span>}
             {chat.stuck && <span className="status stuck">{stuckText(chat.stuck, now)}</span>}
+            {(chat.context !== undefined || chat.memMb !== undefined) && (
+              <span className="rowmeta">
+                {chat.context !== undefined && <ContextMeter value={chat.context} />}
+                {chat.memMb !== undefined && <span className="mono small muted">idle {Math.max(1, Math.floor((now - chat.statusSince) / 3_600_000))} h · {chat.memMb} MB</span>}
+              </span>
+            )}
             {w && <span className="mono small running" title={waitingText(w)}>{waitingText(w)} · {elapsed(w.since, now)}</span>}
             {chat.running && <span className="mono small running" title={chat.running.text} aria-label={`Running ${chat.running.text}`}>⏵ {chat.running.text} · {elapsed(chat.running.since, now)}</span>}
             {chat.subagents && <span className="mono small subs" title={`${chat.subagents.running} running, latest ${chat.subagents.type}`} aria-label={`${chat.subagents.running} subagent${chat.subagents.running > 1 ? 's' : ''} running`}>⎇ {chat.subagents.type} · {elapsed(chat.subagents.since, now)}{chat.subagents.running > 1 && ` +${chat.subagents.running - 1}`}</span>}
           </div>
           <div className="actions">
+            {canPause(chat) && <button className="btn ghost" aria-label={`Pause ${chat.title}`} title="Stop its process and keep it under Pick back up" onClick={(e) => { if (e.detail < 2) void window.agentControl.pauseChat(chat.id) }}>Pause</button>}
             {chat.status === 'needs_you' && <button className="btn ghost" onClick={onEnd.bind(null, chat.id)}>End</button>}
             {exited && <button className="btn ghost" onClick={onDismiss.bind(null, chat.id)}>Dismiss</button>}
             <button className={`btn ghost ${lane === 'answer' ? 'solid' : ''}`} aria-label={`Open ${chat.title}`} onClick={onOpen}>Open</button>
@@ -82,6 +92,8 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
 
   const lanes = LANES.map(([lane, label]) => ({ lane, label, list: chats.filter((c) => laneOf(c) === lane).sort((x, y) => x.statusSince - y.statusSince) }))
   const needs = lanes[0].list.length
+  // a project's run stage belongs on a chat row only when that chat is the project's one open chat
+  const stepOf = (c: Chat) => chats.filter((x) => sameProject(x, c.root, c.repo)).length === 1 ? list.find((p) => p.root === c.root && p.name === c.repo)?.docs.run?.step : undefined
   const noClaude = appState ? !appState.claudeFound : false
   const blocked = noClaude || list.length === 0
   const rootInfo = roots.find((r) => r.id === selRoot)
@@ -121,6 +133,8 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
                   <button className="proj" key={p.name} aria-label={`Open ${p.name}`} aria-description={git || undefined} style={{ viewTransitionName: vt }} onClick={() => onOpenProject(p.root, p.name, vt)}>
                     <span className="row"><span className="pname">{p.name}</span><span className="muted small">{n || ''}</span></span>
                     {p.docs.description && <span className="desc">{p.docs.description}</span>}
+                    {p.docs.run && <span className="small"><span className="muted">Run: </span>{p.docs.run.step}</span>}
+                    {p.docs.run?.waiting && <span className="small" style={{ color: 'var(--needs)' }}>Waiting on you: {p.docs.run.waiting}</span>}
                     {git && <span className="muted small gitcount">{git}</span>}
                   </button>
                 )
@@ -166,7 +180,7 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
         <section className="lane" key={lane}>
           <h2><span className="dot" style={{ background: LANE_COLOR[lane] }} />{label}<span className="mono count">{list.length}</span></h2>
           <div className={`rows ${lane === 'answer' ? 'needs' : ''}`}>
-            {list.map((c) => <Row key={c.id} chat={c} now={now} page={pages[c.id]} onOpen={() => onOpen(c.id)} onEnd={onEnd} onDismiss={onDismiss} />)}
+            {list.map((c) => <Row key={c.id} chat={c} now={now} page={pages[c.id]} step={stepOf(c)} onOpen={() => onOpen(c.id)} onEnd={onEnd} onDismiss={onDismiss} />)}
           </div>
         </section>
       ))}

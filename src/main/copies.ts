@@ -1,17 +1,19 @@
 // A chat's own copy of a repo (specs/top-ten.md 9): git worktrees the app made, one record each in <userData>/worktrees.json.
 // Rule for everything here: when in doubt, keep the copy. Only recorded copies are ever touched, and only after `look` has checked them.
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { Chat, Copy, GitDiff, GitResult, MergeResult } from '../shared/types'
 import { laneOf } from '../shared/status'
 import type { createGit } from './git'
-import { isHidden } from './repos'
+import { visible } from './asks'
+import { isHidden, readFile } from './repos'
 import { isUuid } from './status'
 
 const FOLDER = '.claude/worktrees'
 const SLOW_MS = 300_000 // a big checkout, or the user's own hooks
-export interface CopyRecord { id: string; root: string; repo: string; name: string; branch: string; base: string; title: string }
+export interface CopyRecord { id: string; root: string; repo: string; name: string; branch: string; base: string; title: string; links: string[]; setUp?: true }   // links: repo-relative secrets files linked into it (specs/round-four.md 11)
+const MAX_LINKS = 50
 export interface CopyDeps {
   file: string                                      // worktrees.json
   git: ReturnType<typeof createGit>
@@ -19,6 +21,7 @@ export interface CopyDeps {
   chats(): Chat[]
   kept(id: string): boolean                         // a chat that can still be resumed or undone uses it
   onChange(): void
+  gone?(id: string): void                           // a copy was removed: its shells go
 }
 interface Place { repo: string; dir: string; there: boolean; listed: boolean; on: boolean; head: string }
 
@@ -26,11 +29,31 @@ const text = (s: unknown, max: number): s is string => typeof s === 'string' && 
 const exists = (p: string) => { try { lstatSync(p); return true } catch { return false } } // a broken symlink exists too
 const nfc = (s: string) => s.normalize('NFC') // git on macOS composes the names it stores
 
-/** Every field is checked: the name becomes a path, branch and base git arguments. */
+/** A secrets file the app may link into a copy: a clean repo-relative path to `.env` or `.env.*`, outside node_modules and .claude. */
+export const isLink = (p: unknown): p is string => text(p, 4096) && !p.startsWith('/') && !p.includes('\\') &&
+  p.split('/').every((s) => s && s !== '.' && s !== '..' && s !== '.git' && s !== 'node_modules' && s !== '.claude') && /^\.env(\..+)?$/.test(basename(p))
+
+/** Run this repo's twin for Set up: the brief's `- Install: \`…\`` line, else npm install with a package.json. null = can't tell. */
+export function installCommand(claudeMd: string | null, hasPackageJson: boolean): string | null {
+  const brief = claudeMd?.match(/^[ \t]*[-*][ \t]*Install:[ \t]*`([^`\n]+)`/m)?.[1].trim()
+  // printable ASCII only, as runCommand: what is typed into the shell has no control or look-alike characters
+  if (brief && brief.length <= 500 && /^[\x20-\x7E]+$/.test(brief) && !/^<.*>$/.test(brief)) return brief
+  return hasPackageJson ? 'npm install' : null
+}
+
+const FIX_FILES = 5
+const shown = (s: string) => visible(s).replace(/\s+/g, ' ').replace(/(?<!\w)@(?=\S)/g, '@ ').slice(0, 200) // one line; @path would attach that file
+/** What Ask Claude to fix it types into the copy's chat (specs/round-four.md 6). */
+export const fixRequest = (branch: string, files: string[]) =>
+  // names in quotes: a file called like an instruction must read as a name
+  `Merge ${shown(branch)} into this branch and resolve the conflicts in these files (names only): ${files.slice(0, FIX_FILES).map((f) => `"${shown(f).replaceAll('"', "'")}"`).join(', ')}${files.length > FIX_FILES ? ` and ${files.length - FIX_FILES} more` : ''}. Do not push.`
+
+/** Every field is checked: the name becomes a path, branch and base git arguments, links paths. */
 function valid(r: any): r is CopyRecord {
   return !!r && isUuid(r.id) && text(r.root, 64) && text(r.repo, 255) && basename(r.repo) === r.repo && r.repo !== '.' && r.repo !== '..' &&
     typeof r.name === 'string' && /^[a-z0-9][a-z0-9-]{0,59}$/.test(r.name) && r.branch === `chat/${r.name}` &&
-    typeof r.base === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(r.base) && text(r.title, 100)
+    typeof r.base === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(r.base) && text(r.title, 100) &&
+    (r.links === undefined || (Array.isArray(r.links) && r.links.length <= MAX_LINKS && r.links.every(isLink))) && (r.setUp === undefined || r.setUp === true)
 }
 export function loadCopies(file: string): CopyRecord[] {
   let raw: string
@@ -40,7 +63,7 @@ export function loadCopies(file: string): CopyRecord[] {
     if (!Array.isArray(j?.copies)) throw new Error('no copies array')
     const seen = new Set<string>()
     return j.copies.filter(valid).filter((r: CopyRecord) => !seen.has(r.id) && !!seen.add(r.id))
-      .map(({ id, root, repo, name, branch, base, title }: CopyRecord) => ({ id, root, repo, name, branch, base, title }))
+      .map(({ id, root, repo, name, branch, base, title, links, setUp }: CopyRecord) => ({ id, root, repo, name, branch, base, title, links: links ?? [], ...(setUp && { setUp }) }))
   } catch (e) {
     console.error('[copies] corrupt worktrees.json, ignoring it:', (e as Error).message)
     return []
@@ -66,6 +89,8 @@ export function parseDirty(out: string): { changed: string[]; ignored: string[] 
 export function createCopies(d: CopyDeps) {
   const { git } = d
   let records = loadCopies(d.file)
+  const seen = new Map<string, { at: number; dir: string }>() // dirOf's last good answer per copy
+  const conflicts = new Map<string, string[]>() // copy id -> the files its last Merge clashed on (memory only)
   const holds = new Map<string, number>() // copies a chat is being started in
   const leaving = new Set<string>()       // their chat just ended; checked for removal once it can't be undone
 
@@ -78,6 +103,9 @@ export function createCopies(d: CopyDeps) {
     records = next
   }
   function forget(id: string) {
+    seen.delete(id)
+    conflicts.delete(id)
+    d.gone?.(id)
     const next = records.filter((r) => r.id !== id)
     try { save(next) } catch (e) { console.error('[copies] worktrees.json not saved:', (e as Error).message); records = next } // git is done; the next launch drops it
     d.onChange()
@@ -115,9 +143,47 @@ export function createCopies(d: CopyDeps) {
   const moved = (r: CopyRecord) => `This copy is on another branch now. Switch it back to ${r.branch} first.`
   const ref = (r: CopyRecord) => `refs/heads/${r.branch}`
 
-  async function dirty(dir: string) {
-    const s = await git.run(dir, ['status', '--porcelain=v1', '-z', '-uall', '--ignored=matching', '--ignore-submodules=none'])
-    return s.code === 0 ? parseDirty(s.stdout) : null
+  /** The copy's recorded links that are still our symlink to the repo's file; anything else there is the copy's own. */
+  function intact(r: CopyRecord, p: Place): string[] {
+    // the folder it is in must be the copy's own too: one swapped for a link would lead into another copy
+    return r.links.filter((l) => { try { const at = join(p.dir, l); return realpathSync(dirname(at)) === dirname(at) && lstatSync(at).isSymbolicLink() && readlinkSync(at) === join(p.repo, l) } catch { return false } })
+  }
+  /** Before the copy's folder goes: git would call an untracked link a change. */
+  function unlink(r: CopyRecord, p: Place) {
+    for (const l of intact(r, p)) try { unlinkSync(join(p.dir, l)) } catch { /* then git decides */ }
+  }
+  /** What the copy holds, its intact links aside. */
+  async function dirty(r: CopyRecord, p: Place) {
+    const s = await git.run(p.dir, ['status', '--porcelain=v1', '-z', '-uall', '--ignored=matching', '--ignore-submodules=none'])
+    if (s.code !== 0) return null
+    const ours = new Set(intact(r, p)), all = parseDirty(s.stdout)
+    if (!ours.size) return all
+    // a folder git ignores as a whole is one entry: it is ours only if nothing but our links is in it
+    const onlyOurs = (rel: string): boolean => {
+      try { return readdirSync(join(p.dir, rel), { withFileTypes: true }).every((e) => ours.has(rel + e.name) || (e.isDirectory() && onlyOurs(`${rel}${e.name}/`))) } catch { return false }
+    }
+    return { changed: all.changed.filter((f) => !ours.has(f)), ignored: all.ignored.filter((f) => !ours.has(f) && !(f.endsWith('/') && onlyOurs(f))) }
+  }
+
+  /** The repo's git-ignored `.env` / `.env.*` files that can be linked into the new copy at `dir` (specs/round-four.md 11). When in doubt, none. */
+  async function secrets(repo: string, dir: string): Promise<string[]> {
+    const r = await git.run(repo, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ':(glob)**/.env', ':(glob)**/.env.*'], 30_000, 100 * 1024 * 1024)
+    if (r.code !== 0) return []
+    return r.stdout.split('\0').filter(isLink).slice(0, MAX_LINKS).filter((l) => {
+      try {
+        const target = join(repo, l)
+        if (!lstatSync(target).isFile() || realpathSync(target) !== target || exists(join(dir, l))) return false // a real file of the repo, reached through no link; nothing replaced
+        let at = dirname(join(dir, l))
+        while (!exists(at)) at = dirname(at)
+        return realpathSync(at) === at // its folders are made inside the copy only
+      } catch { return false }
+    })
+  }
+  function link(repo: string, dir: string, links: string[]) {
+    for (const l of links) try {
+      mkdirSync(dirname(join(dir, l)), { recursive: true })
+      symlinkSync(join(repo, l), join(dir, l)) // fails if something is there by now
+    } catch (e) { console.error('[copies] not linked:', (e as Error).message) }
   }
   /** True when no file is marked so that git status would not report its changes. */
   async function honest(dir: string) {
@@ -141,12 +207,13 @@ export function createCopies(d: CopyDeps) {
     const p = await look(r)
     if (typeof p === 'string' || (p.listed && !p.on)) return
     if (p.there) {
-      const s = await dirty(p.dir)
+      const s = await dirty(r, p)
       if (!s || s.changed.length || s.ignored.length || !(await honest(p.dir))) return
     }
     const branch = await hasBranch(p.repo, r)
     if (branch === null || (branch && (await count(p.repo, ref(r), r.base, 'HEAD')) !== 0)) return
     if (used()) return
+    if (p.there) unlink(r, p)
     if (p.listed && (await git.run(p.repo, ['worktree', 'remove', p.dir], SLOW_MS)).code !== 0) return
     if (branch) await git.run(p.repo, ['branch', '-d', r.branch]) // git may refuse (the repo is on an older branch): the empty branch stays
     forget(r.id)
@@ -184,7 +251,7 @@ export function createCopies(d: CopyDeps) {
       for (const p of ['.claude', FOLDER]) if (exists(join(repo, p)) && !lstatSync(join(repo, p)).isDirectory()) return `${p} in this repo is not a plain folder.`
       const id = randomUUID()
       const dirName = `${slug(title)}-${id.slice(0, 8)}`
-      const record: CopyRecord = { id, root, repo: name, name: dirName, branch: `chat/${dirName}`, base, title: title.slice(0, 100) || 'New chat' }
+      let record: CopyRecord = { id, root, repo: name, name: dirName, branch: `chat/${dirName}`, base, title: title.slice(0, 100) || 'New chat', links: [] }
       if (!valid(record)) return "Couldn't make a copy of this repo."
       try {
         await exclude(repo)
@@ -195,9 +262,29 @@ export function createCopies(d: CopyDeps) {
       const p = r.code === 0 ? await look(record) : git.fail(r).message
       if (typeof p === 'string' || !p.there || !p.on) { await tidyNow(record); return `Couldn't make a copy: ${typeof p === 'string' ? p : 'git did not create it.'}` }
       hold(id)
+      // Recorded before they are made: a link without its record would count as the copy's own file and keep it for good.
+      const links = await secrets(repo, dir)
+      if (links.length) try {
+        const linked = { ...record, links }
+        save(records.map((x) => (x.id === id ? linked : x)))
+        record = linked
+        link(repo, dir, links)
+      } catch (e) { console.error('[copies] secrets files not linked:', (e as Error).message) }
       d.onChange()
       return { record, dir }
     })
+  }
+
+  /** The folder of a recorded copy of this repo, for the calls that act in it (api.md §11 copy); null = none to use. `fresh`: looked at now, for anything that writes or starts a process. */
+  async function dirOf(id: unknown, root: unknown, name: unknown, fresh = false): Promise<string | null> {
+    const r = records.find((x) => x.id === id && x.root === root && x.repo === name)
+    if (!r) return null
+    const hit = seen.get(r.id)
+    if (!fresh && hit && Date.now() - hit.at < 2000) return hit.dir // the file tree asks once per open folder
+    const p = await look(r).catch(() => null)
+    const dir = p && typeof p !== 'string' && p.there && known(r.id) ? p.dir : null
+    if (dir) seen.set(r.id, { at: Date.now(), dir }); else seen.delete(r.id)
+    return dir
   }
 
   /** An existing copy, for a chat about to start in it; also held. */
@@ -216,9 +303,12 @@ export function createCopies(d: CopyDeps) {
   async function list(root: unknown, name: unknown): Promise<Copy[]> {
     const all = await Promise.all(records.filter((r) => r.root === root && r.repo === name).map(async (r): Promise<Copy | null> => {
       const p = await look(r)
-      const s = typeof p !== 'string' && p.there ? await dirty(p.dir) : null
+      const s = typeof p !== 'string' && p.there ? await dirty(r, p) : null
       const commits = typeof p === 'string' ? 0 : await count(p.repo, p.there ? p.head : ref(r), 'HEAD') ?? 0
-      const c: Copy = { id: r.id, root: r.root, repo: r.repo, branch: r.branch, chatId: chatsIn(r.id)[0]?.id ?? null, title: r.title, changed: s?.changed.length ?? 0, commits, ignored: s?.ignored.length ?? 0 }
+      // the command Set up would type (setUpCopy in index.ts reads the same two files)
+      const md = !r.setUp && typeof p !== 'string' && p.there ? readFile(p.repo, 'CLAUDE.md') : null
+      const install = md && typeof p !== 'string' ? installCommand(md.state === 'text' ? md.text : null, readFile(p.dir, 'package.json').state === 'text') : null
+      const c: Copy = { id: r.id, root: r.root, repo: r.repo, branch: r.branch, chatId: chatsIn(r.id)[0]?.id ?? null, title: r.title, changed: s?.changed.length ?? 0, commits, ignored: s?.ignored.length ?? 0, links: typeof p !== 'string' && p.there ? intact(r, p).length : 0, ...(r.setUp && { setUp: true as const }), ...(install && { install }) }
       return !known(r.id) || (leaving.has(r.id) && !c.chatId && s && !c.changed && !c.commits && !c.ignored) ? null : c // about to go by itself: not offered
     }))
     return all.filter((c) => c !== null)
@@ -254,7 +344,7 @@ export function createCopies(d: CopyDeps) {
   }
 
   async function merge(id: unknown, message: unknown): Promise<MergeResult> {
-    const no = (message: string, reason: 'needs_message' | 'conflict' | 'failed' = 'failed'): MergeResult => ({ ok: false, reason, message })
+    const no = (message: string, reason: 'needs_message' | 'conflict' | 'failed' = 'failed', files?: string[]): MergeResult => ({ ok: false, reason, message, ...(files && { files }) })
     const r = records.find((x) => x.id === id)
     const repo = r && d.repo(r.root, r.repo)
     if (!r || !repo) return no('That copy is gone.')
@@ -273,7 +363,7 @@ export function createCopies(d: CopyDeps) {
       if (state.code !== 0 || files.length !== 6) return no("Git can't read this repo.")
       if (files.some(exists)) return no('The repo is in the middle of a merge or rebase. Finish that first.')
       if ((await git.run(repo, ['symbolic-ref', '-q', 'HEAD'])).code !== 0) return no("The repo isn't on a branch.")
-      const s = p.there ? await dirty(p.dir) : { changed: [] }
+      const s = p.there ? await dirty(r, p) : { changed: [] }
       if (!s) return no("Git can't read this copy.")
       // Changes never shows hidden files, so one committed in the copy must not slip into the repo unseen.
       // Every commit is looked at, not only the end result: one added and later deleted would still be in the history.
@@ -306,11 +396,14 @@ export function createCopies(d: CopyDeps) {
       if (m.code !== 0) {
         const why = git.fail(m).message
         if (!exists(files[0])) return no(why) // git refused before it started
-        const conflict = (await git.run(repo, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout !== ''
+        const clash = (await git.run(repo, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout.split('\0').filter(Boolean)
         const a = await git.run(repo, ['merge', '--abort'], SLOW_MS)
         if (a.code !== 0) return no(`The merge stopped and couldn't be undone (${git.fail(a).message}). Run "git merge --abort" in the repo.`)
-        return conflict ? no("It conflicts with the repo's own changes. Nothing was merged.", 'conflict') : no(why)
+        if (!clash.length) return no(why)
+        conflicts.set(r.id, clash)
+        return no("It conflicts with the repo's own changes. Nothing was merged.", 'conflict', clash.map((f) => visible(f).slice(0, 200)))
       }
+      conflicts.delete(r.id)
       await tidyNow(r) // stays while a chat uses it
       d.onChange()
       return { ok: true }
@@ -328,9 +421,10 @@ export function createCopies(d: CopyDeps) {
       const p = await look(r)
       if (typeof p === 'string') return no(p)
       if (p.listed && !p.on) return no(moved(r))
-      if (p.there && !(await dirty(p.dir))) return no("Git can't read this copy.") // so the question couldn't say what goes
+      if (p.there && !(await dirty(r, p))) return no("Git can't read this copy.") // so the question couldn't say what goes
       const branch = await hasBranch(repo, r)
       if (used()) return no(used()!)
+      if (p.there) unlink(r, p)
       if (p.listed) {
         const w = await git.run(repo, ['worktree', 'remove', '--force', p.dir], SLOW_MS)
         if (w.code !== 0) return git.fail(w)
@@ -344,8 +438,27 @@ export function createCopies(d: CopyDeps) {
     }).catch((e) => no((e as Error).message))
   }
 
+  /** The request for the chat in a copy whose last Merge conflicted; null = nothing to fix, or the repo is on no branch. */
+  async function fixText(id: unknown): Promise<string | null> {
+    const r = records.find((x) => x.id === id)
+    const files = r && conflicts.get(r.id)
+    const repo = r && d.repo(r.root, r.repo)
+    if (!files || !repo) return null
+    const b = await git.run(repo, ['symbolic-ref', '--short', '-q', 'HEAD'])
+    return b.code === 0 && b.stdout.trim() ? fixRequest(b.stdout.trim(), files) : null
+  }
+
   return {
-    create, enter, release, list, diff, merge, discard, tidy,
+    create, enter, release, list, diff, merge, discard, tidy, dirOf, fixText,
+    /** A recorded copy's project, for the calls that take only its id. */
+    where(id: unknown) { const r = records.find((x) => x.id === id); return r && { root: r.root, repo: r.repo } },
+    /** Set up was pressed for it. */
+    setUp(id: string) {
+      const next = records.map((r) => (r.id === id && !r.setUp ? { ...r, setUp: true as const } : r))
+      if (next.every((r, i) => r === records[i])) return
+      try { save(next) } catch (e) { console.error('[copies] worktrees.json not saved:', (e as Error).message); records = next } // the button comes back after a restart
+      d.onChange()
+    },
     /** Its chat has ended: kept out of the list for now if there is nothing in it. */
     left(id: string) { leaving.add(id); d.onChange() },
     /** At launch: copies left over from a crash or a quit. */

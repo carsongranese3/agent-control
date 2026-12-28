@@ -50,6 +50,7 @@ export async function launchWith(o: LaunchOpts = {}): Promise<Harness> {
     }
   })
   const page = await app.firstWindow()
+  await page.waitForSelector('html[data-ready]', { state: 'attached' }) // the window listens for chats and Browser requests from here on
   return { app, page, ...f }
 }
 

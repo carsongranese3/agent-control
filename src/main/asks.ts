@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, unlinkSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
-import type { AskQuestion, PermissionAsk } from '../shared/types'
+import type { AskQuestion, GitDiffLine, PermissionAsk } from '../shared/types'
 import { parseWire } from './status'
 
 export const ASK_HOOK_TIMEOUT_S = 600      // Claude Code's limit on ask.sh
@@ -31,12 +31,16 @@ const escaped = (s: string) => [...s].map((c) => `\\u{${c.codePointAt(0)!.toStri
 export const visible = (s: string) =>
   s.replace(/(?![\n\t ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]|\p{M}{3,}/gu, escaped)
 
+/** An Allow would change more than the lines shown. */
+const replacesAll = (input: Record<string, unknown>) =>
+  input.replace_all === true || (Array.isArray(input.edits) && input.edits.some((e) => !!e && typeof e === 'object' && (e as { replace_all?: unknown }).replace_all === true))
+
 export function detailOf(tool: string, input: Record<string, unknown>): { detail: string; clipped: boolean } {
   const path = input.file_path ?? input.notebook_path
   const text = tool === 'Bash' && typeof input.command === 'string'
     ? Object.entries(input).filter(([k]) => !BASH_PLAIN.has(k)).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}\n`).join('') +
       (input.dangerouslyDisableSandbox ? 'Runs OUTSIDE the sandbox:\n' : '') + input.command
-    : EDITS.has(tool) && typeof path === 'string' ? path : JSON.stringify(input)
+    : EDITS.has(tool) && typeof path === 'string' ? path + (replacesAll(input) ? '\nReplaces every occurrence in the file' : '') : JSON.stringify(input)
   const all = visible(text)
   const detail = all.split('\n', DETAIL_LINES).join('\n').slice(0, DETAIL_MAX)
   return { detail, clipped: detail !== all }
@@ -96,6 +100,44 @@ export const validPicks = (qs: AskQuestion[], picks: unknown): picks is number[]
       p.every((n) => Number.isInteger(n) && n >= 0 && n < q.options.length)
   })
 
+// ---- The change on an edit's card (spec round-four.md 4)
+const EDIT_KEYS = ['old_string', 'new_string', 'replace_all']
+/** The removed and added lines of an Edit, MultiEdit, Write or NotebookEdit, as the card shows them: the first DETAIL_LINES lines and DETAIL_MAX
+ *  characters (a line that doesn't fit is cut and counted in `more`). Undefined = any unknown or wrongly typed field: the card shows the path only. */
+export function editOf(tool: string, input: Record<string, unknown>): PermissionAsk['edit'] {
+  const str = (v: unknown): v is string => typeof v === 'string'
+  const pairs: [GitDiffLine['kind'], string][] = []
+  const edit = (e: Record<string, unknown>) => {
+    if (!str(e.old_string) || !str(e.new_string) || (e.replace_all !== undefined && typeof e.replace_all !== 'boolean')) return false
+    pairs.push(['-', e.old_string], ['+', e.new_string])
+    return true
+  }
+  if (tool === 'Edit') { if (!only(input, ['file_path', ...EDIT_KEYS]) || !str(input.file_path) || !edit(input)) return undefined }
+  else if (tool === 'MultiEdit') {
+    const list = input.edits
+    if (!only(input, ['file_path', 'edits']) || !str(input.file_path) || !Array.isArray(list) || !list.length) return undefined
+    for (const e of list as unknown[]) if (!isObj(e) || !only(e, EDIT_KEYS) || !edit(e)) return undefined
+  } else if (tool === 'Write') {
+    if (!only(input, ['file_path', 'content']) || !str(input.file_path) || !str(input.content)) return undefined
+    pairs.push(['+', input.content])
+  } else if (tool === 'NotebookEdit') {
+    const { cell_id: id, cell_type: type, edit_mode: mode } = input
+    if (!only(input, ['notebook_path', 'new_source', 'cell_id', 'cell_type', 'edit_mode']) || !str(input.notebook_path) || !str(input.new_source)) return undefined
+    if ((id !== undefined && !str(id)) || (type !== undefined && !str(type)) || (mode !== undefined && mode !== 'replace' && mode !== 'insert')) return undefined // delete: nothing to show but the path
+    pairs.push(['+', input.new_source])
+  } else return undefined
+  const lines: GitDiffLine[] = []
+  let total = 0, shown = 0, left = DETAIL_MAX, cut = false
+  for (const [kind, s] of pairs) for (const l of s ? s.split('\n') : []) {
+    total++
+    if (cut || lines.length >= DETAIL_LINES) continue
+    const text = visible(l)
+    if (text.length <= left) { lines.push({ kind, text }); left -= text.length; shown++ }
+    else { if (left > 0) lines.push({ kind, text: text.slice(0, left) + '…' }); cut = true }
+  }
+  return { lines, more: total - shown }
+}
+
 /** Same wire format as the status hook. Null = don't hold it: a subagent's ask (its terminal prompt waits for the hook), a terminal-only tool, or junk. */
 export function parseAsk(buf: Buffer): { chatId: string; call: string; ask: PermissionAsk; reply?(picks: number[][]): string } | null {
   const m = parseWire(buf)
@@ -107,7 +149,8 @@ export function parseAsk(buf: Buffer): { chatId: string; call: string; ask: Perm
     const q = CAN_ANSWER ? questionsOf(input) : null
     return q && { chatId: m.chatId, call: m.hook.call, reply: q.reply, ask: { id: randomUUID(), tool: m.hook.toolName, detail: q.questions[0].question, clipped: false, questions: q.questions } }
   }
-  return { chatId: m.chatId, call: m.hook.call, ask: { id: randomUUID(), tool: visible(m.hook.toolName).slice(0, 100), ...detailOf(m.hook.toolName, input) } }
+  const edit = editOf(m.hook.toolName, input)
+  return { chatId: m.chatId, call: m.hook.call, ask: { id: randomUUID(), tool: visible(m.hook.toolName).slice(0, 100), ...detailOf(m.hook.toolName, input), ...(edit && { edit }) } }
 }
 
 /** One held hook. `call` is applyPrompts' name for its prompt; it is never used to route an answer. */

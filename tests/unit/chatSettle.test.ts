@@ -239,3 +239,30 @@ describe('ChatManager wait, awkward hook orders (QA)', () => {
     expect(st()).toMatchObject({ status: 'needs_you', needsReason: 'finished' })
   })
 })
+
+// specs/round-four.md 1
+describe('a turn that ends on a question', () => {
+  const stop = (asked: boolean, tasks: object[] = []) => mgr.hook('c1', { event: 'Stop', tasks, asked, lastMessage: 'Want me to commit this?' } as never)
+  it('needs an answer, notifies once, and the next prompt clears it', async () => {
+    stop(true); await flush()
+    expect(st()).toMatchObject({ status: 'needs_you', needsReason: 'asked', lastMessage: 'Want me to commit this?' }); expect(needs).toBe(1)
+    mgr.hook('c1', { event: 'Notification', notificationType: 'idle_prompt' }); await flush(); expect(st().needsReason).toBe('asked') // the 60 s reminder says nothing new
+    mgr.hook('c1', { event: 'UserPromptSubmit' }); expect(st().status).toBe('working'); expect(st().needsReason).toBeUndefined()
+    stop(false); await flush(); expect(st().needsReason).toBe('finished')
+  })
+  it('stays Working while background work runs, then the same rule', async () => {
+    shells = [7]; stop(true, [{ type: 'shell', text: 'npm run build' }]); await flush()
+    expect(st().status).toBe('working'); expect(needs).toBe(0)
+    shells = []
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + SETTLE_MS); expect(st()).toMatchObject({ status: 'needs_you', needsReason: 'asked' }); expect(needs).toBe(1)
+  })
+  it("a late hook of a finished background subagent doesn't pull it back to Working", async () => {
+    stop(true); await flush()
+    mgr.hook('c1', { event: 'PostToolUse', toolName: 'Read', agentId: 'a' } as never); await flush()
+    expect(st().needsReason).toBe('asked')
+  })
+  it('an interrupt or a failed turn is never a question', async () => {
+    stop(true); await flush(); mgr.hook('c1', { event: 'UserPromptSubmit' })
+    mgr.hook('c1', { event: 'Interrupt', source: 'user' } as never); await flush(); expect(st().needsReason).toBe('finished')
+  })
+})

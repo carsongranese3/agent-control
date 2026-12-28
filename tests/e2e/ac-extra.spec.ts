@@ -79,7 +79,7 @@ test('EDGE IPC with unknown ids / bad payloads is a silent no-op and never rejec
   })
   for (let i = 0; i < r.length; i += 2) {
     expect(r[i]).toEqual({ data: '', end: 0 })
-    expect(r[i + 1]).toEqual({ next: null, decisions: [], description: null })
+    expect(r[i + 1]).toEqual({ next: null, decisions: [], description: null, run: null })
   }
   const c = await api.startWorking(h, 'alpha', 'bad resize')
   await h.page.evaluate((i) => { window.agentControl.ptyResize(i, 0, 5); window.agentControl.ptyResize(i, 5000, 5); window.agentControl.ptyResize(i, 1.5, 5); window.agentControl.ptyWrite(i, 5 as never) }, c.id)

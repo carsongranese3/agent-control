@@ -9,15 +9,16 @@ const n = (count: number, one: string, many = one + 's') => (count ? [`${count} 
 /** The Own copy tick by New chat (specs/top-ten.md 9). */
 export function OwnCopy({ on, onChange, disabled }: { on: boolean; onChange(on: boolean): void; disabled: boolean }) {
   return (
-    <label className="owncopy" title="Starts from the last commit, without uncommitted changes, node_modules or .env">
+    <label className="owncopy" title="Starts from the last commit, without uncommitted changes or node_modules. Secrets files (.env) are shared with the repo: an edit in the copy changes the repo's.">
       <input type="checkbox" aria-label="Own copy" checked={on && !disabled} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />Own copy
     </label>
   )
 }
 
 /** Changes and Merge; the commit message field shows only once main asks for one. */
-function Actions({ id, title, blocked, onChanges, onMerged, children }: { id: string; title: string; blocked?: string; onChanges(): void; onMerged?(): void; children?: React.ReactNode }) {
+function Actions({ id, title, blocked, canFix, onChanges, onMerged, children }: { id: string; title: string; blocked?: string; canFix?: boolean /* a chat is open in it and can take text */; onChanges(): void; onMerged?(): void; children?: React.ReactNode }) {
   const [busy, setBusy] = useState(false)
+  const [clash, setClash] = useState(false) // the last Merge conflicted and Claude hasn't been asked yet
   const [asked, setAsked] = useState<string | null>(null) // main's request for a message
   const [text, setText] = useState('')
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
@@ -30,12 +31,20 @@ function Actions({ id, title, blocked, onChanges, onMerged, children }: { id: st
     if (busy || blocked || (asked && !text.trim())) return
     setBusy(true)
     setNote(null)
+    setClash(false)
     const r = await api.mergeCopy(id, asked ? text : undefined).catch(() => ({ ok: false as const, reason: 'failed' as const, message: 'The merge failed to run.' }))
     setBusy(false)
     if (!r.ok && r.reason === 'needs_message') return setAsked(r.message)
     if (r.ok) { setText(''); onMerged?.() }
     if (asked) closeField()
-    setNote(r.ok ? { text: 'Merged', bad: false } : { text: r.message, bad: true })
+    const files = !r.ok && r.reason === 'conflict' ? r.files ?? [] : []
+    setClash(files.length > 0)
+    setNote(r.ok ? { text: 'Merged', bad: false } : { text: files.length ? `${r.message} Clashing: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}.` : r.message, bad: true })
+  }
+  async function fix() {
+    setClash(false)
+    const ok = await api.fixConflict(id).catch(() => false)
+    setNote(ok ? { text: 'Asked Claude to fix it. Merge again when it is done.', bad: false } : { text: "Claude can't take that right now.", bad: true })
   }
   return (
     <form className="copyacts" ref={ref} onSubmit={merge}>
@@ -49,17 +58,41 @@ function Actions({ id, title, blocked, onChanges, onMerged, children }: { id: st
           onKeyDown={(e) => { if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); closeField() } }} />
       )}
       {note && <p role={note.bad ? 'alert' : 'status'} className={note.bad ? 'gerr' : 'muted small'}>{note.text}</p>}
+      {clash && canFix && <button type="button" className="btn ghost" onClick={(e) => { if (e.detail < 2) void fix() }}>Ask Claude to fix it</button>}
     </form>
   )
 }
 
 /** In the header of a chat that runs in its own copy. */
-export function CopyBar({ chat, onChanges }: { chat: Chat; onChanges(): void }) {
+export function CopyBar({ chat, onChanges, onSetUp }: { chat: Chat; onChanges(): void; onSetUp(): void }) {
   const blocked = chat.status === 'working' ? 'Claude is still working' : chat.status === 'unknown' ? 'End the chat first' : chat.noTyping || chat.asks?.length ? 'Answer Claude first' : undefined
+  const id = chat.copy!.id
+  // Set up shows until it was pressed once for this copy (Copy.setUp); undefined = not known yet
+  const [setUp, setSetUp] = useState<boolean | undefined>(undefined)
+  const [install, setInstall] = useState<string | undefined>(undefined)
+  const [failed, setFailed] = useState(false)
+  const reload = useRef(() => {})
+  useEffect(() => {
+    let live = true
+    const load = () => { void api.listCopies(chat.root, chat.repo).then((l) => { const c = l.find((x) => x.id === id); if (live && c) { setSetUp(!!c.setUp); setInstall(c.install) } }, () => {}) }
+    reload.current = load
+    load()
+    const off = api.onCopiesChanged(load)
+    return () => { live = false; off() }
+  }, [chat.root, chat.repo, id])
+  async function run(e: React.MouseEvent) {
+    if (e.detail > 1) return
+    const ok = !!install && await api.setUpCopy(id, install).catch(() => false)
+    setFailed(!ok)
+    if (ok) { setSetUp(true); onSetUp() } else reload.current() // the command may have changed: show the one a second press would type
+  }
   return (
     <div className="copybar">
       <span className="pill" title="This chat works in its own copy of the repo, on this branch">{chat.copy!.branch}</span>
-      <Actions id={chat.copy!.id} title={chat.title} blocked={blocked} onChanges={onChanges} />
+      <Actions id={id} title={chat.title} blocked={blocked} canFix={!blocked && chat.status === 'needs_you'} onChanges={onChanges}>
+        {setUp === false && install && <button type="button" className="btn ghost" title={`Types into this copy's Terminal: ${install}`} onClick={run}>Set up</button>}
+        {failed && <p role="alert" className="gerr">Couldn't tell how to set up this repo.</p>}
+      </Actions>
     </div>
   )
 }

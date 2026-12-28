@@ -21,7 +21,7 @@ function folderStatus(gitStatus: Record<string, GitFileStatus>, dir: string): Gi
 
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
-export function FileTree({ root, repo, startFile = '', land, onArea, selected, onOpenFile, gitStatus = {} }: { root: string; repo: string; startFile?: string; land?: string; onArea(repo: string, land: string): void; selected: string | null; onOpenFile(path: string, byKey?: boolean): void; gitStatus?: Record<string, GitFileStatus> }) {
+export function FileTree({ root, repo, copy, startFile = '', land, onArea, selected, onOpenFile, gitStatus = {} }: { root: string; repo: string; copy?: string /* list that copy's files */; startFile?: string; land?: string; onArea(repo: string, land: string): void; selected: string | null; onOpenFile(path: string, byKey?: boolean): void; gitStatus?: Record<string, GitFileStatus> }) {
   const [lists, setLists] = useState<Record<string, DirListing>>({})
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [focus, setFocus] = useState('')
@@ -36,8 +36,8 @@ export function FileTree({ root, repo, startFile = '', land, onArea, selected, o
   const box = useRef<HTMLDivElement>(null)
 
   const load = useCallback((dir: string) =>
-    api.listDir(root, repo, dir).then((l) => setLists((s) => JSON.stringify(s[dir]) === JSON.stringify(l) ? s : { ...s, [dir]: l })).catch(() => setLists((s) => ({ ...s, [dir]: { state: 'unreadable' } }))),
-  [root, repo])
+    api.listDir(root, repo, dir, copy).then((l) => setLists((s) => JSON.stringify(s[dir]) === JSON.stringify(l) ? s : { ...s, [dir]: l })).catch(() => setLists((s) => ({ ...s, [dir]: { state: 'unreadable' } }))),
+  [root, repo, copy])
 
   // Top level on mount; expanded dirs are re-listed on window focus (spec §7.5) and every few seconds, so new files show.
   useEffect(() => {

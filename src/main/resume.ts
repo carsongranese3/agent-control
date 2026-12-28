@@ -13,7 +13,7 @@ const text = (s: unknown, max: number): s is string => typeof s === 'string' && 
 /** Every field is checked: the session id becomes argv, root and repo a path. */
 function valid(r: any): r is OpenRecord {
   return !!r && isUuid(r.id) && isUuid(r.sessionId) && text(r.root, 64) && text(r.repo, 255) && basename(r.repo) === r.repo && r.repo !== '.' && r.repo !== '..' &&
-    text(r.title, 100) && typeof r.auto === 'boolean' && (r.copy === undefined || isUuid(r.copy)) && Number.isFinite(r.closedAt)
+    text(r.title, 100) && typeof r.auto === 'boolean' && (r.copy === undefined || isUuid(r.copy)) && (r.paused === undefined || r.paused === true) && Number.isFinite(r.closedAt)
 }
 
 export function loadOpenChats(file: string): OpenRecord[] {
@@ -25,7 +25,7 @@ export function loadOpenChats(file: string): OpenRecord[] {
     const seen = new Set<string>()
     return j.chats.filter(valid)
       .filter((r: OpenRecord) => !seen.has(r.id) && !seen.has(r.sessionId) && !!seen.add(r.id).add(r.sessionId))
-      .map(({ id, root, repo, title, closedAt, sessionId, auto, copy }: OpenRecord) => ({ id, root, repo, title, closedAt, sessionId, auto, ...(copy && { copy }) }))
+      .map(({ id, root, repo, title, closedAt, sessionId, auto, copy, paused }: OpenRecord) => ({ id, root, repo, title, closedAt, sessionId, auto, ...(copy && { copy }), ...(paused && { paused }) }))
   } catch (e) {
     console.error('[resume] corrupt open-chats.json, ignoring it:', (e as Error).message)
     return []
@@ -43,9 +43,11 @@ export class OpenChats {
     this.listed = JSON.stringify(this.resumable())
   }
 
-  /** Records waiting for the user: those of no chat open now. */
+  /** Records waiting for the user: those of no chat open now, paused ones first. */
   resumable(): ResumableChat[] {
-    return [...this.records.values()].filter((r) => !this.live.has(r.id)).map(({ id, root, repo, title, closedAt }) => ({ id, root, repo, title, closedAt }))
+    return [...this.records.values()].filter((r) => !this.live.has(r.id))
+      .map(({ id, root, repo, title, closedAt, paused }) => ({ id, root, repo, title, closedAt, ...(paused && { paused }) }))
+      .sort((a, b) => Number(!!b.paused) - Number(!!a.paused))
   }
   get(id: string): OpenRecord | undefined { return this.live.has(id) ? undefined : this.records.get(id) }
 
@@ -88,6 +90,18 @@ export class OpenChats {
     if (this.closed || !c?.resumed || c.prompted || !output.includes(`No conversation found with session ID: ${c.sessionId}`)) return
     c.saved = false
     this.put(chatId)
+  }
+
+  /** Pause (specs/round-four.md 5): the chat is about to be ended on purpose. Its record stays, marked, and is offered at once.
+   *  False = it has no conversation to come back to (or the app is quitting): nothing changed. Call before ending the chat. */
+  pause(chatId: string): boolean {
+    const r = this.closed ? undefined : this.liveRecord(chatId)
+    if (!r) return false
+    this.live.delete(chatId) // so `ended` leaves the record alone, and late hooks of the dying process can't change it
+    r.paused = true
+    r.closedAt = this.now()
+    this.save()
+    return true
   }
 
   /** End chat, Dismiss, or a self-exit with code 0. */

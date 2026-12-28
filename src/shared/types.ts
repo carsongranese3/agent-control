@@ -1,5 +1,5 @@
 export type ChatStatus = 'working' | 'needs_you' | 'exited' | 'unknown'
-export type NeedsReason = 'permission' | 'finished' | 'input' | 'new'   // new = nothing typed since it started
+export type NeedsReason = 'permission' | 'finished' | 'input' | 'new' | 'asked'   // new = nothing typed since it started; asked = the turn ended on a question (specs/round-four.md 1)
 export type Unsubscribe = () => void
 
 export interface Decision {
@@ -10,6 +10,7 @@ export interface ProjectDocs {
   next: string | null          // first line after "Next:" in CLAUDE.md "## Current run", markers stripped; null if absent
   decisions: Decision[]        // last 3 of docs/decisions.md, NEWEST FIRST; [] if missing/unreadable
   description: string | null   // v2: what the repo is, from CLAUDE.md (else README.md); rules in docs/api.md §1; null if none
+  run: { step: string; waiting: string | null } | null   // CLAUDE.md "## Current run": text after Step: (max 80 chars) and after Waiting on user: (max 200; null when absent or "nothing"); null = no such section
 }
 export interface Root {
   id: string                   // opaque; 'default' for the default root, else a UUID v4 persisted in roots.json
@@ -31,6 +32,7 @@ export interface PermissionAsk {
   tool: string
   detail: string               // what is asked, control and bidi characters made visible
   clipped: boolean             // too long to show in full: no Allow
+  edit?: { lines: GitDiffLine[]; more: number }   // Edit, MultiEdit, Write, NotebookEdit: the change, kind '-' or '+' only, at most 30 lines and 1,500 chars; more = lines not shown
 }
 
 export interface Chat {
@@ -55,10 +57,12 @@ export interface Chat {
   copy?: { id: string; branch: string; dir: string }   // it runs in its own copy of the repo (Copy.id); dir = the copy's folder, repo-relative
   handingOff?: true            // Hand off was pressed and Claude's summary hasn't come yet (cleared when its turn ends)
   running?: { text: string; since: number }   // latest-started in-flight non-background Bash command: text = description if non-empty, else command; since = epoch ms; absent when none
+  memMb?: number               // memory of its process tree, whole MB; only while Finished for over an hour
+  context?: number             // how full its context is, 0-100, whole; from the last Stop; absent when unknown
 }
 
 /** A chat that was open when the app last closed (specs/next-four.md C). id is app-made; the session id stays in main. */
-export interface ResumableChat { id: string; root: string; repo: string; title: string; closedAt: number }
+export interface ResumableChat { id: string; root: string; repo: string; title: string; closedAt: number; paused?: true }   // paused = the user pressed Pause; listed first
 
 // A Bash command a chat ran (docs/api.md §2 Chats, §3). In memory only.
 export interface ChatCommand {
@@ -228,8 +232,13 @@ export interface Copy {
   changed: number              // uncommitted paths in the copy
   commits: number              // commits on its branch that the repo's current branch lacks
   ignored: number              // ignored files and folders in it, node_modules aside: Discard deletes them too
+  links: number                // secrets files of the repo linked into it (not counted in changed or ignored)
+  setUp?: true                 // Set up was pressed for it
+  install?: string             // the command Set up would type (the button's tooltip); absent when none or once set up
 }
-export type MergeResult = { ok: true } | { ok: false; reason: 'needs_message' | 'conflict' | 'failed'; message: string }
+export type MergeResult = { ok: true } | { ok: false; reason: 'needs_message' | 'conflict' | 'failed'; message: string; files?: string[] }   // files: the clashing paths, only with 'conflict'
+/** Run this repo's command in its shell (specs/round-four.md 8). url: a localhost address that shell printed. */
+export interface RunState { running: boolean; url: string | null }
 
 // docs/api.md §2: the shape of window.agentControl
 export interface AgentControlApi {
@@ -240,14 +249,16 @@ export interface AgentControlApi {
   removeRoot(rootId: string): Promise<Result<Root[]>>          // resolves to the updated list; default/unknown id: no-op
   setEntryFolder(id: string, reset?: boolean): Promise<Result<Root[]>> // folder dialog for a rail entry, or reset to its default; resolves to AppState.entries
   listEntryItems(id: string): Promise<EntryItem[]>                     // 'hq' | 'skills' | 'agents' | 'plugins'; never rejects
-  listDir(root: string, repo: string, relDir: string): Promise<DirListing>
-  readFile(root: string, repo: string, relPath: string): Promise<FileContent>
+  // copy (a Copy.id, optional last argument of several calls below): act on that copy's folder instead of the repo's; an id main doesn't hold gives the call's invalid result
+  listDir(root: string, repo: string, relDir: string, copy?: string): Promise<DirListing>
+  readFile(root: string, repo: string, relPath: string, copy?: string): Promise<FileContent>
   writeFile(root: string, repo: string, relPath: string, text: string, base?: string): Promise<WriteResult>  // base: the text the edit started from; omitted = overwrite whatever is there
   fileUrl(root: string, repo: string, relPath: string): Promise<string | null>   // agent-file:// URL for the browser webview; null if invalid
-  gitStatus(root: string, repo: string): Promise<GitState>
-  gitCommit(root: string, repo: string, message: string): Promise<GitResult>
+  gitStatus(root: string, repo: string, copy?: string): Promise<GitState>
+  gitCommit(root: string, repo: string, message: string, copy?: string): Promise<GitResult>
   gitPush(root: string, repo: string): Promise<GitResult>
-  gitDiff(root: string, repo: string, path: string, staged: boolean): Promise<GitDiff>   // path must be one gitStatus lists now
+  gitDiff(root: string, repo: string, path: string, staged: boolean, copy?: string): Promise<GitDiff>   // path must be one gitStatus lists now
+  gitDiffAll(root: string, repo: string, copy?: string): Promise<GitDiff>                 // everything uncommitted, a '@' file header before each file; hidden files left out
   gitCounts(): Promise<GitCount[]>                                                        // listed projects git could read; never fetches
   startChat(root: string, repo: string, name?: string, prompt?: string, browserId?: string, ownCopy?: boolean): Promise<Result<Chat>>  // browserId: the project Browser this chat takes over (§9)
   endChat(chatId: string): Promise<void>
@@ -271,6 +282,14 @@ export interface AgentControlApi {
   copyDiff(id: string): Promise<GitDiff>                               // everything the copy changed, commits and uncommitted
   mergeCopy(id: string, message?: string): Promise<MergeResult>        // message commits the copy's uncommitted work first
   discardCopy(id: string): Promise<GitResult>                          // the renderer asks first; refused while a chat is open in it
+  fixConflict(id: string): Promise<boolean>                            // types and submits the fix request in the copy's chat; false = no chat there or it can't take text
+  setUpCopy(id: string, command: string): Promise<boolean>             // types the repo's install command into the copy's Terminal; command = Copy.install as shown; false = none found, or it is no longer that command
+  pauseChat(chatId: string): Promise<boolean>                          // stops its process and lists it under Resume as Paused; false = not allowed now
+  runState(root: string, repo: string, copy?: string): Promise<RunState>
+  runStart(root: string, repo: string, command: string, copy?: string): Promise<Result<{ id: string }>>  // types Run this repo's command into the project's (or copy's) shell; id = that shell
+  runStop(root: string, repo: string, copy?: string): void             // Ctrl+C to that shell
+  runRestart(root: string, repo: string, copy?: string): void
+  onRunChanged(cb: (m: { root: string; repo: string; copy?: string }) => void): Unsubscribe   // refetch runState
   handOff(chatId: string): Promise<boolean>                            // asks the chat for its summary; false = it can't take text now
   onHandedOff(cb: (m: { from: string; chat: Chat }) => void): Unsubscribe
   setViewedChat(chatId: string | null): void
@@ -281,12 +300,12 @@ export interface AgentControlApi {
   onChatSubagentsChanged(cb: (chatId: string) => void): Unsubscribe    // refetch chatSubagents(chatId)
   chatAgents(chatId: string): Promise<string[]>                        // agent names that chat can run (user + its repo's .claude/agents); unknown chat: []
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
-  openTerminal(root: string, repo: string): Promise<Result<{ id: string }>>  // the project's first live shell, or a new one; its id works with the pty* calls
-  newTerminal(root: string, repo: string, splitOf?: string): Promise<Result<{ id: string }>>  // always a new shell; splitOf joins that shell's group
-  listTerminals(root: string, repo: string): Promise<TerminalInfo[]>  // the project's live shells, creation order
+  openTerminal(root: string, repo: string, copy?: string): Promise<Result<{ id: string }>>  // the project's first live shell, or a new one; its id works with the pty* calls
+  newTerminal(root: string, repo: string, splitOf?: string, copy?: string): Promise<Result<{ id: string }>>  // always a new shell; splitOf joins that shell's group
+  listTerminals(root: string, repo: string, copy?: string): Promise<TerminalInfo[]>  // the project's live shells, creation order
   renameTerminal(id: string, title: string): void
   killTerminal(id: string): void                                      // onTerminalExited fires
-  resolveTerminalLink(root: string, repo: string, text: string, cwd?: string): Promise<TerminalLink | null>  // a path printed in a terminal -> a confined repo file
+  resolveTerminalLink(root: string, repo: string, text: string, cwd?: string, copy?: string): Promise<TerminalLink | null>  // a path printed in a terminal -> a confined repo file
   onTerminalExited(cb: (id: string) => void): Unsubscribe
   ptyScrollback(chatId: string): Promise<{ data: string; end: number }>
   ptyWrite(chatId: string, data: string): void
