@@ -280,8 +280,8 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
   const card = h.page.getByRole('button', { name: 'Open saved-for-later' })
   await expect(card).toContainText('Notes I text myself.')
   await expect(card).not.toContainText(/reviewed|Due/) // review dates stay metadata for /checkup, not shown
-  await card.click() // opens HQ with the area's CLAUDE.md previewed
-  await expect(h.page.locator('#project-h1')).toHaveText('HQ')
+  await card.click() // opens the area as its own project, its CLAUDE.md previewed
+  await expect(h.page.locator('#project-h1')).toHaveText('saved-for-later')
   await expect(h.page.locator('[data-preview]')).toContainText('Notes I text myself.')
   await expandPanel(h, 'Files') // and Files in that area's folder, not at the top
   const shown = () => h.page.getByRole('treeitem').locator('.tname').allTextContents()
@@ -289,7 +289,8 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
   expect(await shown()).not.toContain('public-image')
   await h.page.getByRole('button', { name: 'Back to HQ' }).click()
   await expect.poll(shown).toContain('public-image')
-  await h.page.getByRole('button', { name: 'HQ', exact: true }).click() // Back to the HQ page
+  await expect(h.page.locator('#project-h1')).toHaveText('HQ')
+  await h.page.getByRole('button', { name: 'HQ esc', exact: true }).click() // Back to the HQ page
   await expect(h.page.locator('#board-h1')).toHaveText('HQ')
   await h.page.getByRole('button', { name: 'Run checkup' }).click()
   await expect.poll(() => stubLog(h).length).toBe(1)
@@ -302,7 +303,9 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
   await expect(h.page.locator('.md')).toContainText('One folder per area of my life.')
   await expandPanel(h, 'Files')
   await expect(h.page.getByRole('tree', { name: 'Files in HQ' }).getByText('public-image')).toBeVisible()
-  expect(await h.page.evaluate(() => window.agentControl.listDir('hq', 'x', ''))).toEqual({ state: 'invalid' })
+  expect(await h.page.evaluate(() => window.agentControl.listDir('hq', 'x', ''))).toEqual({ state: 'gone' })
+  expect(await h.page.evaluate(() => window.agentControl.listDir('hq', '../elsewhere', ''))).toEqual({ state: 'invalid' })
+  expect(await h.page.evaluate(() => window.agentControl.listDir('hq', 'saved-for-later', 'Elsewhere'))).toEqual({ state: 'outside' })
   // an area's links into the folders its settings.json grants are viewable; other links and saving are not
   const tree = h.page.getByRole('tree') // named after the folder it shows
   await tree.getByText('saved-for-later').click()
@@ -318,10 +321,10 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
   await box.fill('changed')
   await box.press('Meta+s')
   await expect(h.page.getByRole('alert').filter({ hasText: "Can't save: linked folders are view-only." })).toBeVisible()
-  await sessions(h).getByRole('button', { name: 'New chat in HQ' }).click()
+  await sessions(h).getByRole('button', { name: 'New chat in saved-for-later' }).click()
   await h.page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click() // the edits that couldn't be saved
   await expect.poll(() => stubLog(h).length).toBe(2)
-  expect(stubLog(h)[1].cwd).toBe(join(h.tmp, 'hq'))
+  expect(stubLog(h)[1].cwd).toBe(join(h.tmp, 'hq', 'saved-for-later')) // so claude loads the area's own CLAUDE.md and settings
   await closeApp(h)
 
   h = await launchWith()
@@ -347,12 +350,29 @@ test('HQ page: an empty ~/hq still shows All of HQ; Esc in an area preview goes 
   h = await launchWith({ setup: (f) => { const a = join(f.tmp, 'hq', 'school'); mkdirSync(a, { recursive: true }); writeFileSync(join(a, 'CLAUDE.md'), '# School\nPurpose: Classes.\nLast reviewed: 2000-01-01\n') } })
   await rail().getByRole('button', { name: 'Open HQ' }).click()
   await h.page.getByRole('button', { name: 'Open school' }).click()
-  await expect(h.page.locator('#project-h1')).toHaveText('HQ')
+  await expect(h.page.locator('#project-h1')).toHaveText('school')
   await expect(h.page.locator('[data-preview]')).toBeVisible()
   await h.page.keyboard.press('Escape') // closes the preview
   await expect(h.page.locator('[data-preview]')).toHaveCount(0)
   await h.page.keyboard.press('Escape') // Back
   await expect(h.page.locator('#board-h1')).toHaveText('HQ')
+})
+
+test('HQ chats are listed per area: All of HQ and each area show only their own', async () => {
+  h = await launchWith({ setup: (f) => { for (const a of ['public-image', 'writing']) mkdirSync(join(f.tmp, 'hq', a), { recursive: true }) } })
+  for (const [repo, name] of [['HQ', 'All chat'], ['public-image', 'Image chat'], ['writing', 'Draft chat']])
+    expect(await h.page.evaluate(([r, n]) => window.agentControl.startChat('hq', r, n), [repo, name])).toMatchObject({ ok: true, value: { root: 'hq', repo } })
+  await expect.poll(() => stubLog(h).map((l) => l.cwd).sort()).toEqual(['', 'public-image', 'writing'].map((a) => join(h.tmp, 'hq', a)))
+  const listed = () => sessions(h).locator('.srow .stitle').allTextContents()
+  await rail().getByRole('button', { name: 'Open HQ' }).click()
+  await h.page.getByRole('button', { name: 'Open public-image' }).click() // no CLAUDE.md: still its own project
+  await expect.poll(listed).toEqual(['Image chat'])
+  await expandPanel(h, 'Files')
+  await h.page.getByRole('button', { name: 'Back to HQ' }).click()
+  await expect.poll(listed).toEqual(['All chat'])
+  await h.page.getByRole('treeitem', { name: 'writing' }).click() // the file tree switches area too
+  await expect.poll(listed).toEqual(['Draft chat'])
+  await expect(h.page.getByRole('region', { name: 'Source control' })).toHaveCount(0)
 })
 
 test('HQ files: clicking a folder shows only what is in it, at any depth; Back goes up; other projects still expand', async () => {

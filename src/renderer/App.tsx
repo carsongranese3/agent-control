@@ -14,7 +14,7 @@ import { BrowserLayer, type BrowserRef, type EnsureReq, type OpenUrl } from './B
 
 const api = window.agentControl
 // The three-pane view; `prev` is where Back goes (null = the tab's board/grid).
-interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; file?: string; prev: View }
+interface ProjView { kind: 'project'; root: string; repo: string; vt?: string; file?: string; land?: string; prev: View }  // land: opened from HQ's file tree; the row to focus there ('' = the first)
 interface ChatV { kind: 'chat'; chatId: string; vt?: string; prev: View }
 type View = ProjView | ChatV | null
 export type Tab = 'chats' | 'projects' | 'github' | 'hq' | 'skills' | 'agents' | 'plugins' | 'settings'
@@ -198,6 +198,9 @@ export default function App() {
   const openProject = (root: string, repo: string, vt?: string, file?: string) =>
     guard(() => go(() => setView({ kind: 'project', root, repo, vt, file, prev: null }), 'project-h1'))
 
+  // HQ's file tree: into an area, or back up to all of HQ. Each is its own project, with its own chats.
+  const openArea = (repo: string, land: string) => guard(() => go(() => setView({ kind: 'project', root: 'hq', repo, land, prev: null }), null))
+
   // ⌘K: a Workspace takes its file and centre tab only when it mounts, so the one already on screen is remounted.
   const openFound = (root: string, repo: string, file?: string) => {
     const open = () => openProject(root, repo, undefined, file)
@@ -325,17 +328,17 @@ export default function App() {
         {view && wsRoot !== undefined && wsRepo !== undefined ? (
           <Workspace
             key={`${wsRoot}/${wsRepo}`} root={wsRoot} repo={wsRepo} chat={current} opened={view}
-            vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined}
+            vt={view.vt} initialPreview={view.kind === 'project' ? view.file : undefined} land={view.kind === 'project' ? view.land : undefined} onArea={openArea}
             browserUrl={wsUrl && wsUrl.key === shownBrowser ? wsUrl : null} onBrowserUrlShown={() => setWsUrl(null)} pages={pages} browserSlot={slot} onBrowserOpen={openUrl}
             onBrowserShown={setBrowserOn} revealBrowser={!!reveal && reveal === shownBrowser} onRevealed={() => setReveal(null)}
-            rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && p.name === wsRepo)}
+            rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && (p.name === wsRepo || wsRoot === 'hq'))}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
             onEnd={() => { if (current) endOpen(current) }}
           />
         ) : isListed(tab) ? (
           <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects} team={team} onTeam={(t) => go(() => setTeam(t), 'board-h1')}
-            onAllFiles={() => openProject(tab, ENTRY[tab][0])} onOpen={(f) => openProject(tab, ENTRY[tab][0], undefined, f ?? undefined)}
+            onAllFiles={() => openProject(tab, ENTRY[tab][0])} onOpen={(f, name) => tab === 'hq' ? openProject('hq', f?.split('/')[0] ?? name, undefined, f ? 'CLAUDE.md' : undefined) : openProject(tab, ENTRY[tab][0], undefined, f ?? undefined)}
             onCheckup={() => newChat('hq', 'HQ', 'Checkup', '/checkup')} />
         ) : tab === 'settings' ? (
           <Settings />

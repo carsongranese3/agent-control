@@ -21,14 +21,16 @@ function folderStatus(gitStatus: Record<string, GitFileStatus>, dir: string): Gi
 
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
-export function FileTree({ root, repo, startFile = '', selected, onOpenFile, gitStatus = {} }: { root: string; repo: string; startFile?: string; selected: string | null; onOpenFile(path: string, byKey?: boolean): void; gitStatus?: Record<string, GitFileStatus> }) {
+export function FileTree({ root, repo, startFile = '', land, onArea, selected, onOpenFile, gitStatus = {} }: { root: string; repo: string; startFile?: string; land?: string; onArea(repo: string, land: string): void; selected: string | null; onOpenFile(path: string, byKey?: boolean): void; gitStatus?: Record<string, GitFileStatus> }) {
   const [lists, setLists] = useState<Record<string, DirListing>>({})
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [focus, setFocus] = useState('')
   // HQ: clicking a folder shows only what's in it, with a way back up; elsewhere folders expand in place.
+  // Its areas are projects of their own, so a folder at the top opens that area, and going up from an area opens all of HQ.
   const drill = root === 'hq'
+  const inArea = drill && repo !== 'HQ'
   const [base, setBase] = useState(drill ? parentOf(startFile) : '') // the folder shown; an area's card starts in its folder
-  const landOn = useRef<string | null>(null) // row to focus once the new folder is listed; '' = its first
+  const landOn = useRef<string | null>(land ?? null) // row to focus once the new folder is listed; '' = its first
   const live = useRef({ open, lists, base })
   live.current = { open, lists, base }
   const box = useRef<HTMLDivElement>(null)
@@ -51,9 +53,9 @@ export function FileTree({ root, repo, startFile = '', selected, onOpenFile, git
     if (next) load(path)
   }
 
-  const enter = (path: string) => (drill ? show(path) : toggle(path))
+  const enter = (r: Row) => !drill ? toggle(r.path) : inArea || base || r.link || r.name.startsWith('.') ? show(r.path) : onArea(r.name, '')
   const show = (dir: string, land = '') => { landOn.current = land; setBase(dir); load(dir) }
-  const up = () => show(parentOf(base), base)
+  const up = () => (base ? show(parentOf(base), base) : onArea('HQ', repo))
   useEffect(() => {
     if (landOn.current === null || !lists[base]) return
     const to = landOn.current && document.getElementById('ti:' + landOn.current)
@@ -99,7 +101,7 @@ export function FileTree({ root, repo, startFile = '', selected, onOpenFile, git
         style={{ paddingLeft: 10 + r.depth * 14, '--d': r.depth } as React.CSSProperties}
         onFocus={(e) => e.target === e.currentTarget && setFocus(r.path)}
         onKeyDown={(e) => e.target === e.currentTarget && onKey(e, r)}
-        onClick={() => (r.kind === 'dir' ? enter(r.path) : onOpenFile(r.path))}>
+        onClick={() => (r.kind === 'dir' ? enter(r) : onOpenFile(r.path))}>
         <span className="tcaret" aria-hidden="true">{r.kind === 'dir' ? '>' : ''}</span>
         <span className={r.kind === 'dir' ? 'tname tdir' : 'tname'}>{r.name}</span>
         {r.link && <span className="faint" title="Symlink" aria-hidden="true"> ↗</span>}
@@ -127,22 +129,23 @@ export function FileTree({ root, repo, startFile = '', selected, onOpenFile, git
       ArrowUp: () => go(nav[i - 1]),
       Home: () => go(nav[0]),
       End: () => go(nav[nav.length - 1]),
-      ArrowRight: () => { if (r.kind === 'dir') drill ? show(r.path) : isOpen ? go(nav[i + 1]) : toggle(r.path, true) },
+      ArrowRight: () => { if (r.kind === 'dir') drill ? enter(r) : isOpen ? go(nav[i + 1]) : toggle(r.path, true) },
       ArrowLeft: () => {
-        if (drill) return base ? up() : undefined
+        if (drill) return base || inArea ? up() : undefined
         if (r.kind === 'dir' && isOpen) return toggle(r.path, false)
         go(nav.find((n) => n.path === parentOf(r.path)))
       },
-      Enter: () => (r.kind === 'dir' ? enter(r.path) : onOpenFile(r.path, true)),
-      ' ': () => (r.kind === 'dir' ? enter(r.path) : onOpenFile(r.path, true))
+      Enter: () => (r.kind === 'dir' ? enter(r) : onOpenFile(r.path, true)),
+      ' ': () => (r.kind === 'dir' ? enter(r) : onOpenFile(r.path, true))
     }
     if (keys[e.key]) { e.preventDefault(); keys[e.key]() }
   }
 
   const name = (dir: string) => dir.split('/').pop() || repo
+  const above = base ? name(parentOf(base)) : 'HQ'
   return (
     <div ref={box}>
-      {base && <div className="tup"><button type="button" className="btn ghost" aria-label={`Back to ${name(parentOf(base))}`} onClick={up}>‹ {name(parentOf(base))}</button><span className="tupname" title={base}>{name(base)}</span></div>}
+      {(base || inArea) && <div className="tup"><button type="button" className="btn ghost" aria-label={`Back to ${above}`} onClick={up}>‹ {above}</button><span className="tupname" title={base || repo}>{name(base)}</span></div>}
       {empty ? <p className="muted small">{empty}</p> : <ul role="tree" aria-label={`Files in ${name(base)}`} className="tree">{tree}</ul>}
     </div>
   )

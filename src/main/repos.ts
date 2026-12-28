@@ -23,6 +23,14 @@ export function resolveRepo(root: string, name: unknown): Resolved {
   return existsSync(join(real, '.git')) ? { ok: true, path: real } : { ok: false, code: 'REPO_GONE' }
 }
 
+/** An HQ area as its own project (api.md §2): a real, non-hidden folder directly in the HQ folder (`hq` is a real path). */
+export function resolveArea(hq: string, name: unknown): Resolved {
+  if (!validRepoName(name)) return { ok: false, code: 'INVALID_REPO' }
+  const c = confine(hq, name, false)
+  if (!c.ok) return { ok: false, code: c.state === 'gone' ? 'REPO_GONE' : 'INVALID_REPO' }
+  return c.real === join(hq, name) && statSync(c.real).isDirectory() ? { ok: true, path: c.real } : { ok: false, code: 'INVALID_REPO' }
+}
+
 export function discoverProjects(rootId: string, root: string): Project[] {
   let realRoot: string, names: string[]
   try { realRoot = realpathSync(root) } catch { return [] }

@@ -9,7 +9,7 @@ const api = window.agentControl
 // HQ: an "All of HQ" card first, then one card per area; Run checkup starts an HQ chat running /checkup.
 export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, onOpen, onCheckup }: {
   id: string; name: string; display: string; projects: Project[] | null; team: string | null; onTeam(t: string | null): void
-  onAllFiles(): void; onOpen(file: string | null): void; onCheckup?(): void
+  onAllFiles(): void; onOpen(file: string | null, name: string): void; onCheckup?(): void
 }) {
   const [items, setItems] = useState<EntryItem[] | null>(null)
   // Refetch on open and whenever the project list refreshes (window focus, folder change).
@@ -40,7 +40,7 @@ export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, o
         <section className="lane">
           <div className="grid projs">
             {list.map((it, i) => (
-              <button className="proj" key={`${i}:${it.name}`} aria-label={`Open ${it.name}`} onClick={() => onOpen(it.file)}>
+              <button className="proj" key={`${i}:${it.name}`} aria-label={`Open ${it.name}`} onClick={() => onOpen(it.file, it.name)}>
                 <span className="pname">{it.name}</span>
                 {isShared(it.group) && !isShared(team) && <span className="pills"><span className="pill">shared</span></span>}
                 {it.description && <span className="desc clamp">{it.description}</span>}
@@ -79,7 +79,7 @@ export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, o
                 </button>
               ))}
               {items.filter((it) => !it.group).map((it, i) => (
-                <button className="proj" key={`${i}:${it.name}`} aria-label={`Open ${it.name}`} onClick={() => onOpen(it.file)}>
+                <button className="proj" key={`${i}:${it.name}`} aria-label={`Open ${it.name}`} onClick={() => onOpen(it.file, it.name)}>
                   <span className="pname">{it.name}</span>
                   {it.description && <span className="desc clamp">{it.description}</span>}
                 </button>

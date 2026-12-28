@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notificati
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEVICES, type AppState, type Chat, type ErrorCode, type Result, type Root, type TerminalInfo } from '../shared/types'
 import { laneOf, statusLabel } from '../shared/status'
@@ -12,7 +12,7 @@ import { captureLoginEnv, claudeVersion, findClaude, knowsInterrupt, withoutClau
 import { createGit } from './git'
 import { createGitHub } from './github'
 import { OpenChats, type OpenRecord } from './resume'
-import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
+import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { deviceOf, emulate, isDeviceId } from './devices'
@@ -239,9 +239,9 @@ const err = (code: ErrorCode, message: string): Result<never> => ({ ok: false, e
 
 const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 'INVALID_ROOT' } => {
   if (isEntry(root)) {
-    if (repo !== ENTRY_NAMES[root]) return { ok: false, code: 'INVALID_REPO' }
+    if (repo !== ENTRY_NAMES[root] && root !== 'hq') return { ok: false, code: 'INVALID_REPO' }
     const d = entryDir(root)
-    try { return statSync(d).isDirectory() ? { ok: true, path: realpathSync(d) } : { ok: false, code: 'REPO_GONE' } } catch { return { ok: false, code: 'REPO_GONE' } }
+    try { return statSync(d).isDirectory() ? (repo === ENTRY_NAMES[root] ? { ok: true, path: realpathSync(d) } : resolveArea(realpathSync(d), repo)) : { ok: false, code: 'REPO_GONE' } } catch { return { ok: false, code: 'REPO_GONE' } }
   }
   const p = store.path(root)
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
@@ -261,7 +261,7 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   if (status.on) await writeHooks(claude).catch((e) => console.error('[status] hooks file not updated:', (e as Error).message)) // claude may have updated itself since launch
   const id = randomUUID()
   const now = Date.now()
-  const repoName = isEntry(root) ? ENTRY_NAMES[root] : r.path.split('/').pop()!
+  const repoName = isEntry(root) ? repo as string : r.path.split('/').pop()!
   // api.md §9: takes over the project Browser it was given, never one a chat owns or another project's.
   const b = isUuid(browserId) ? registry.get(browserId) : undefined
   const takes = isUuid(browserId) && !usedBrowsers.has(browserId) && (!b || (b.root === root && b.repo === repoName))
@@ -705,9 +705,9 @@ function registerIpc() {
     return r.ok ? listEntryItems(id, r.path) : []
   })
   // HQ area folders may link out to the folders that area grants (api.md §5); view only, so not write/url/terminal links.
-  const grants = (root: unknown, p: string, rel: unknown) => root === 'hq' ? areaGrants(p, rel) : []
-  handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel, grants(root, p, rel))))
-  handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel, grants(root, p, rel))))
+  const grants = (root: unknown, repo: unknown, p: string, rel: unknown) => root !== 'hq' ? [] : repo === ENTRY_NAMES.hq ? areaGrants(p, rel) : areaGrants(dirname(p), repo)
+  handle('files:listDir', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => listDir(p, rel, grants(root, repo, p, rel))))
+  handle('files:readFile', { state: 'invalid' }, (root, repo, rel) => fileCall(root, repo, (p) => readFile(p, rel, grants(root, repo, p, rel))))
   handle('files:write', { ok: false, message: 'Invalid sender' }, (root, repo, rel, text, base) => {
     const r = resolveIn(root, repo)
     return r.ok ? writeFile(r.path, rel, text, base) : { ok: false, message: "Can't save: this project isn't available." }

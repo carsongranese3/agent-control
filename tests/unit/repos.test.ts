@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { areaGrants, discoverProjects, resolveRepo, validRepoName, writeFile } from '../../src/main/repos'
+import { areaGrants, discoverProjects, resolveArea, resolveRepo, validRepoName, writeFile } from '../../src/main/repos'
 
 describe('validRepoName', () => {
   it.each(['', '.', '..', '.hidden', 'a/b', '../x', '/etc', 'a\\b', 'a\0b', 'x'.repeat(256), 5, null])('rejects %j', (n) => expect(validRepoName(n)).toBe(false))
@@ -34,6 +34,21 @@ describe('resolveRepo / discoverProjects', () => {
   it('REPO_GONE for missing folder or missing .git', () => {
     expect(resolveRepo(root, 'nope')).toEqual({ ok: false, code: 'REPO_GONE' })
     expect(resolveRepo(root, 'notes')).toEqual({ ok: false, code: 'REPO_GONE' })
+  })
+})
+
+describe('resolveArea', () => {
+  const hq = realpathSync(mkdtempSync(join(tmpdir(), 'ac-area-')))
+  mkdirSync(join(hq, 'writing', 'drafts'), { recursive: true })
+  mkdirSync(join(hq, '.claude'))
+  mkdirSync(join(hq, 'node_modules'))
+  writeFileSync(join(hq, 'CLAUDE.md'), 'x')
+  symlinkSync(realpathSync(tmpdir()), join(hq, 'out'))
+  symlinkSync(join(hq, 'writing'), join(hq, 'alias'))
+  it('takes only a real, non-hidden folder directly in HQ', () => {
+    expect(resolveArea(hq, 'writing')).toEqual({ ok: true, path: join(hq, 'writing') })
+    expect(resolveArea(hq, 'nope')).toEqual({ ok: false, code: 'REPO_GONE' })
+    for (const n of ['', '..', 'writing/drafts', '.claude', 'node_modules', 'CLAUDE.md', 'out', 'alias', hq, 5]) expect(resolveArea(hq, n)).toEqual({ ok: false, code: 'INVALID_REPO' })
   })
 })
 

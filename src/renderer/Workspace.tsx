@@ -29,6 +29,8 @@ interface Props {
   noClaude: boolean
   backLabel: string
   initialPreview?: string        // file shown in the Preview pane on open
+  land?: string                  // opened from HQ's file tree: Files starts open, focus on this row ('' = the first)
+  onArea(repo: string, land: string): void
   browserUrl?: OpenUrl | null    // a page the chat whose Browser is on screen opened (api.md §3)
   onBrowserUrlShown(): void
   pages: Record<string, string>  // chat id -> page it opened, not yet shown
@@ -143,7 +145,7 @@ export function Workspace(p: Props) {
     setCopyNote(ok ? 'Copied' : 'Nothing to copy')
     setTimeout(() => setCopyNote(''), 1500)
   }
-  const [filesOpen, setFilesOpen] = useState(false)
+  const [filesOpen, setFilesOpen] = useState(p.land !== undefined)
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
   const byKey = useRef(false) // the preview was opened from the file tree by keyboard: closing returns to that row
@@ -209,10 +211,10 @@ export function Workspace(p: Props) {
           {/* hidden, not unmounted, so expanded folders survive a collapse */}
           <div hidden={!filesOpen}>
             {!p.rootInfo ? <p className="muted small">This project's root was removed.</p>
-              : <FileTree root={root} repo={repo} startFile={p.initialPreview} selected={preview} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(f, undefined, key)} />}
+              : <FileTree root={root} repo={repo} startFile={p.initialPreview} land={p.land} onArea={p.onArea} selected={preview} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(f, undefined, key)} />}
           </div>
         </div></div>
-        {p.rootInfo && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenFile={openFile} />}
+        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenFile={openFile} />}
       </div>
 
       <div className="pane centre">
