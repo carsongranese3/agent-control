@@ -92,7 +92,10 @@ export class ChatManager {
     e.lastHook = Date.now()
     if (applySubagent(e.subs, hook, Date.now())) this.subsChanged(e)
     this.tools(e, hook)
-    if (ev === 'Interrupt') this.stopForeground(e)
+    // an interrupt kills the turn's own subagents, not the background ones
+    if (ev === 'Interrupt') this.stopSubs(e, (a) => !a.background)
+    // a background one Claude no longer lists was killed (TaskStop). Only those: a subagent's own foreground one may not be listed
+    if (hook.agents) this.stopSubs(e, (a) => a.background && !hook.agents!.includes(a.id))
     if (ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') {
       this.cancel(e)
       e.turnOver = true
@@ -207,10 +210,10 @@ export class ChatManager {
     if (!e.exited) this.h.onChange()
   }
 
-  /** An interrupt kills the turn's own subagents, and Claude Code may send no SubagentStop for them: left running they would hold Finished back. */
-  private stopForeground(e: Entry) {
+  /** Claude Code may send no SubagentStop for a subagent that was killed: left running it would hold Finished back. */
+  private stopSubs(e: Entry, which: (a: ChatSubagent) => boolean) {
     const was = e.subs.list.filter((a) => a.state === 'running')
-    if (!stopSubagents(e.subs, Date.now(), true)) return
+    if (!stopSubagents(e.subs, Date.now(), which)) return
     for (const a of was) if (a.state !== 'running') { const h = { event: 'SubagentStop', agentId: a.id }; this.tools(e, h); applyPrompts(e.prompts, h) } // drops its running commands and prompts
     this.subsChanged(e)
   }

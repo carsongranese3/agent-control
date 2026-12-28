@@ -121,6 +121,21 @@ describe("Claude's own list of background work (Stop background_tasks)", () => {
     sub('SubagentStop'); shells = []
     await vi.advanceTimersByTimeAsync(RECHECK_MS * 2 + SETTLE_MS); expect(st().needsReason).toBe('finished')
   })
+  it('a background subagent Claude stopped (no SubagentStop) and no longer lists does not hold the chat; a listed one does', async () => {
+    const launch = (id: string) => { mgr.hook('c1', { event: 'SubagentStart', agentId: id }); mgr.hook('c1', { event: 'PostToolUse', agentTool: { id: 't' + id, type: 'x', agentId: id, async: true } }) }
+    const end = (agents?: string[]) => mgr.hook('c1', { event: 'Stop', tasks: [], agents })
+    launch('killed'); launch('alive')
+    mgr.hook('c1', { event: 'PreToolUse', agentId: 'killed', bash: { id: 'b', command: 'ls', background: false } })
+    end(); await flush(); expect(st().subagents?.running).toBe(2) // no list: nothing is known
+    mgr.hook('c1', { event: 'SubagentStart', agentId: 'nested' }) // a subagent's own foreground one, which Claude may not list
+    end(['alive']); await flush()
+    expect(mgr.subagents('c1').map((a) => a.state)).toEqual(['stopped', 'running', 'running'])
+    expect(st().status).toBe('working'); expect(st().running).toBeUndefined()
+    mgr.hook('c1', { event: 'SubagentStop', agentId: 'nested' })
+    end([]); await flush(); expect(st()).toMatchObject({ status: 'needs_you', needsReason: 'finished' })
+    mgr.hook('c1', { event: 'SubagentStop', agentId: 'alive', report: 'late' }) // it was only just ending
+    expect(mgr.subagents('c1')[1]).toMatchObject({ state: 'done', report: 'late' })
+  })
   it('a late subagent hook does not wake a finished chat', async () => {
     stop([]); await flush(); sub('PostToolUse'); await flush()
     expect(st().needsReason).toBe('finished'); expect(needs).toBe(1)

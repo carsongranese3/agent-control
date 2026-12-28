@@ -123,6 +123,12 @@ describe('subagent hooks and settle rule', () => {
     expect(p([{ type: 'workflow', status: 'completed' }, { type: 'shell', status: 'killed' }, { type: 'shell', status: 'running' }])).toEqual([{ type: 'shell' }])
     expect(p(Array(500).fill({ type: 'shell' }))).toHaveLength(100)
   })
+  it('Stop background_tasks: the ids still alive, or undefined when that is unknown', () => {
+    const p = (v: unknown) => parseWire(Buffer.from('11111111-1111-4111-8111-111111111111\n' + JSON.stringify({ hook_event_name: 'Stop', background_tasks: v })))?.hook.agents
+    expect(p(undefined)).toBeUndefined(); expect(p([])).toEqual([])
+    expect(p([{ id: 'a', type: 'subagent', status: 'running' }, { id: 'b', type: 'subagent', status: 'killed' }, { id: 'c', type: 'teammate' }, { id: 's', type: 'shell' }, null])).toEqual(['a', 'c'])
+    expect(p([{ id: 'a', type: 'subagent' }, { type: 'subagent' }])).toBeUndefined() // one without an id: can't tell which
+  })
   it('parses agent_id and accepts Subagent events', () => {
     const id = '11111111-1111-4111-8111-111111111111'
     const r = parseWire(Buffer.from(`${id}\n{"hook_event_name":"SubagentStart","agent_id":"a1"}`))

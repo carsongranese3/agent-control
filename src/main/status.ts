@@ -6,7 +6,7 @@ import { stripMd } from './docs'
 
 export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
   agentType?: string; report?: string; source?: string; call?: string; sessionId?: string
-  tasks?: Task[]; lastMessage?: string
+  tasks?: Task[]; agents?: string[]; lastMessage?: string
   bash?: { id: string; command: string; description?: string; background: boolean; output?: string }
   agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean } }
 /** Background work Claude Code lists at Stop. */
@@ -41,7 +41,7 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (at) hook.agentType = at
   if (event === 'Interrupt' || event === 'SessionStart') hook.source = s(p.source)
   if (event === 'SubagentStop') { const r = s(p.last_assistant_message)?.slice(0, REPORT_MAX); if (r?.trim()) hook.report = r }
-  if (event === 'Stop' || event === 'StopFailure') { hook.tasks = tasksOf(p.background_tasks); hook.lastMessage = stripMd((s(p.last_assistant_message) ?? '').slice(0, 2000)).slice(0, 300) || undefined }
+  if (event === 'Stop' || event === 'StopFailure') { hook.tasks = tasksOf(p.background_tasks); hook.agents = agentsOf(p.background_tasks); hook.lastMessage = stripMd((s(p.last_assistant_message) ?? '').slice(0, 2000)).slice(0, 300) || undefined }
   if (event === 'PermissionRequest' && p.tool_name === 'AskUserQuestion') hook.message = questionOf(p.tool_input)
   if (p.tool_name === 'Agent' || p.tool_name === 'Task') hook.agentTool = agentToolOf(p) // 'Task' = older Claude Code
   return { chatId, hook }
@@ -58,6 +58,13 @@ function tasksOf(v: unknown): Task[] | undefined {
     const text = [t.description, t.command, t.name].find((x) => typeof x === 'string' && x.trim())
     return [{ type: t.type.slice(0, 40), ...(text && { text: text.trim().slice(0, 200) }) }]
   })
+}
+
+/** Ids of the subagents (and teammates) the same list says are alive. undefined = can't tell: no list, or one without an id. */
+function agentsOf(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const ids = v.filter((t) => (t?.type === 'subagent' || t?.type === 'teammate') && !ENDED.has(t.status)).map((t) => t.id)
+  return ids.every((x) => typeof x === 'string') ? ids : undefined
 }
 
 /** The first question of an AskUserQuestion call. */
@@ -197,10 +204,10 @@ export function applySubagent(st: SubState, h: Hook, now: number): boolean {
   return false
 }
 
-/** The chat process is gone: its running subagents will never stop on their own. `foreground`: an interrupt, which background ones outlive. */
-export function stopSubagents(st: SubState, now: number, foreground = false): boolean {
+/** Ends running subagents that will never send a SubagentStop: all of them (the chat process is gone), or those `which` picks. */
+export function stopSubagents(st: SubState, now: number, which: (a: ChatSubagent) => boolean = () => true): boolean {
   let changed = false
-  for (const a of st.list) if (a.state === 'running' && !(foreground && a.background)) { a.state = 'stopped'; a.endedAt = now; changed = true }
+  for (const a of st.list) if (a.state === 'running' && which(a)) { a.state = 'stopped'; a.endedAt = now; changed = true }
   st.pending.length = 0
   return changed
 }
