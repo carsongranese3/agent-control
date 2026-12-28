@@ -33,8 +33,9 @@ function ask(command, payload) {
   p.on('close', () => {
     console.log(`ASK_RESULT ${tag} ${out.trim() || 'none'}`)
     if (!out.trim() || answered.has(payload.tool_input)) return
-    if (JSON.parse(out).hookSpecificOutput.decision.behavior === 'allow') {
-      setTimeout(() => fire('PostToolUse', { ...payload, hook_event_name: 'PostToolUse', tool_response: { stdout: '', stderr: '' } }), Number(process.env.ASK_RUN_MS || 0))
+    const d = JSON.parse(out).hookSpecificOutput.decision
+    if (d.behavior === 'allow') {
+      setTimeout(() => fire('PostToolUse', { ...payload, ...(d.updatedInput && { tool_input: d.updatedInput }), hook_event_name: 'PostToolUse', tool_response: { stdout: '', stderr: '' } }), Number(process.env.ASK_RUN_MS || 0))
     }
   })
   p.stdin.end(JSON.stringify(payload))

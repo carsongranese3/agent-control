@@ -8,9 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const written: string[] = []
 let exitCb: (e: { exitCode: number }) => void = () => {}
 vi.mock('node-pty', () => ({
-  spawn: () => ({ pid: 42, onData: () => {}, onExit: (cb: typeof exitCb) => { exitCb = cb }, write: (d: string) => written.push(d), resize: () => {}, kill: () => {} }),
+  spawn: () => { const cbs: (typeof exitCb)[] = []; exitCb = (e) => cbs.forEach((f) => f(e)); return { pid: 42, onData: () => {}, onExit: (cb: typeof exitCb) => { cbs.push(cb) }, write: (d: string) => written.push(d), resize: () => {}, kill: () => {} } },
 }))
-import { ALLOW_REPLY, answersPrompt, DENY_REPLY, detailOf, DETAIL_LINES, DETAIL_MAX, parseAsk, startAsks, visible, type AskTarget, type Held } from '../../src/main/asks'
+import { ALLOW_REPLY, answersPrompt, DENY_REPLY, detailOf, DETAIL_LINES, DETAIL_MAX, parseAsk, QUESTION_MAX, questionsOf, startAsks, validPicks, visible, type AskTarget, type Held } from '../../src/main/asks'
 import { ChatManager } from '../../src/main/chats'
 import { parseWire } from '../../src/main/status'
 
@@ -72,6 +72,45 @@ describe('detail', () => {
   it('knows which typed input can answer a terminal prompt', () => {
     for (const d of ['1', '4', 'y', '\r', 'text\r', '\x1b[Z', '\x1b', '\x03']) expect(answersPrompt(d)).toBe(true)
     for (const d of [':answer\n', '\x1b[I', '\x1b[O', '\x1b[B', '\x1b[<0;10;5M', 'a', '12']) expect(answersPrompt(d)).toBe(false)
+  })
+})
+
+const Q1 = { question: 'Which "db"?', header: 'DB', multiSelect: false, options: [{ label: 'Postgres, new', description: 'big' }, { label: "It's $(SQLite)", description: '' }] }
+const Q2 = { question: 'Which é parts?', header: 'Parts', multiSelect: true, options: [{ label: 'API', description: 'a' }, { label: 'UI', description: 'b' }, { label: 'Docs', description: 'c' }] }
+const QS = { tool_name: 'AskUserQuestion', tool_input: { questions: [Q1, Q2] } }
+
+describe('questions', () => {
+  const ok = (...questions: unknown[]) => questionsOf({ questions }) !== null
+  const opt = (label: unknown, description: unknown = '') => ({ label, description })
+  it('holds them with display text, and answers with the original strings', () => {
+    const m = parseAsk(wire(QS))!
+    expect(m.ask).toMatchObject({ tool: 'AskUserQuestion', detail: Q1.question, clipped: false, questions: [Q1, Q2] })
+    const odd = { ...Q1, question: 'a\u202eb', multiSelect: undefined }
+    const q = questionsOf({ questions: [odd] })!
+    expect(q.questions[0]).toMatchObject({ question: 'a\\u{202e}b', multiSelect: false })
+    expect(JSON.parse(q.reply([[0]])).hookSpecificOutput.decision.updatedInput.answers).toEqual({ 'a\u202eb': 'Postgres, new' })
+  })
+  it('never holds a subagent question', () => expect(parseAsk(wire({ ...QS, agent_id: 'a' }))).toBeNull())
+  it('never holds anything odd', () => {
+    expect(ok(Q1, Q2)).toBe(true)
+    expect(ok()).toBe(false)
+    expect(ok(...[1, 2, 3, 4, 5].map((i) => ({ ...Q1, question: `q${i}` })))).toBe(false)
+    expect(ok(Q1, Q1)).toBe(false)
+    expect(questionsOf({ questions: [Q1], answers: {} })).toBeNull()
+    const bad = [null, 'q', { ...Q1, extra: 1 }, { ...Q1, question: ' ' }, { ...Q1, question: 'x'.repeat(501) }, { ...Q1, question: 'x\n'.repeat(10) }, { ...Q1, question: '\ud800' },
+      { ...Q1, header: undefined }, { ...Q1, multiSelect: 'yes' }, { ...Q1, options: [opt('a')] }, { ...Q1, options: ['a', 'b', 'c', 'd', 'e'].map((l) => opt(l)) },
+      { ...Q1, options: [opt('a'), opt('a')] }, { ...Q1, options: [opt('a'), { ...opt('b'), preview: 'p' }] }, { ...Q1, options: [opt('a'), opt('b\nc')] },
+      { ...Q1, options: [opt('a'), opt('x'.repeat(121))] }, { ...Q1, options: [opt('a'), opt('b', 5)] }, { ...Q2, options: [opt('a'), opt('b, c')] }]
+    for (const q of bad) expect(ok(q), JSON.stringify(q)).toBe(false)
+    const long = (i: number) => ({ ...Q1, question: `q${i}`, options: ['a', 'b', 'c'].map((l) => opt(l, 'x'.repeat(450))) })
+    expect(3 * 3 * 450).toBeGreaterThan(QUESTION_MAX)
+    expect(ok(long(1), long(2))).toBe(true)
+    expect(ok(long(1), long(2), long(3))).toBe(false)
+  })
+  it('checks picks', () => {
+    const qs = questionsOf(QS.tool_input)!.questions
+    expect(validPicks(qs, [[1], [0, 2]])).toBe(true)
+    for (const p of [null, [], [[1]], [[1], []], [[0, 1], [0]], [[2], [0]], [[-1], [0]], [[0.5], [0]], [['0'], [0]], [[0], [1, 1]], [[0], [0], [0]], [0, 0], [[0], { length: 1, 0: 0 }]]) expect(validPicks(qs, p), JSON.stringify(p)).toBe(false)
   })
 })
 
@@ -155,6 +194,36 @@ describe('ask.sh against the server', () => {
     process.kill(-a.p.pid!, 'SIGTERM')
     await until(() => removed.includes(held[0].ask.id))
   })
+  it('a question gets its answer, as one line', async () => {
+    await start()
+    const a = hook(QS)
+    await until(() => held.length === 1)
+    expect(held[0].send([[1], [2, 0]])).toBe(true)
+    const { code, out } = await a.done
+    expect(code).toBe(0)
+    expect(out.trimEnd().split('\n')).toHaveLength(1)
+    expect(JSON.parse(out)).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow',
+      updatedInput: { questions: [Q1, Q2], answers: { [Q1.question]: "It's $(SQLite)", [Q2.question]: 'API, Docs' } } } } })
+  })
+  it('prints an updatedInput only if it answers that very request', async () => {
+    const good = (o: object = {}, d: object = {}, top: object = {}) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow',
+      updatedInput: { questions: [Q1, Q2], answers: { [Q1.question]: 'Postgres, new', [Q2.question]: 'UI' }, ...o }, ...d } }, ...top })
+    let say = ''
+    server = createServer({ allowHalfOpen: true }, (c) => { c.on('error', () => {}); c.once('data', () => c.end(say)) })
+    await new Promise<void>((r) => server!.listen(join(dir, 'ak.sock'), r))
+    const printed = async (text: string, req: object = QS) => { say = text; return (await hook(req).done).out }
+    expect(JSON.parse(await printed(good()))).toEqual(JSON.parse(good()))
+    const a = (one: unknown, two: unknown) => ({ answers: { [Q1.question]: one, [Q2.question]: two } })
+    const bad: [string, object?][] = [
+      [good(), { tool_input: { command: 'rm x' } }], [good(), { ...QS, tool_name: 'Bash' }], [good(), { ...QS, agent_id: 'a' }], [good(), { ...QS, agent_id: null }],
+      [good(), { ...QS, hook_event_name: 'PreToolUse' }], [good(), { ...QS, tool_input: { questions: [Q1] } }],
+      [good({}, { updatedPermissions: [] })], [good({}, { interrupt: true })], [good({}, {}, { continue: false })], [good({ command: 'rm' })],
+      [good({ questions: [Q1] })], [good({ questions: [Q2, Q1] })], [good({ answers: {} })], [good({ answers: { [Q1.question]: 'Postgres, new' } })], [good({ answers: undefined })], [good({ answers: [] })],
+      [good(a('MySQL', 'UI'))], [good(a('Postgres, new', ''))], [good(a('Postgres, new', 'UI, UI'))], [good(a('Postgres, new', 'UI, rm'))], [good(a('Postgres, new', ['UI']))], [good(a("Postgres, new, It's $(SQLite)", 'UI'))],
+      [good() + good()], [good() + 'x'], [good().slice(0, -1)]
+    ]
+    for (const [i, [text, req]] of bad.entries()) expect(await printed(text, req), String(i)).toBe('')
+  }, 20_000) // 26 hooks, one after another
   it.each(['yes', '{"behavior":"allow"}', ALLOW_REPLY.slice(0, -1), ALLOW_REPLY + 'x', ALLOW_REPLY + '\n{', ALLOW_REPLY.replace('}}}', '},"x":1}}')])(
     'prints nothing for a malformed reply: %s', async (junk) => {
       server = createServer((c) => { c.on('error', () => {}); c.once('data', () => c.end(junk)) })
@@ -165,7 +234,7 @@ describe('ask.sh against the server', () => {
 
 describe('ChatManager asks', () => {
   let mgr: ChatManager
-  const sent: [string, boolean][] = []
+  const sent: [string, boolean | number[][]][] = []
   const closed: string[] = []
   const chat = () => mgr.list()[0]
   const hookOf = (o: object) => parseWire(wire(o))!.hook
@@ -277,6 +346,25 @@ describe('ChatManager asks', () => {
     expect(mgr.answer('c1', 'a', true)).toBe(false)
     expect(sent).toEqual([])
     expect(mgr.answer('c1', 'a', false)).toBe(true)
+  })
+  it('a question takes only valid picks, never Allow; typing is safe again after its Post event', () => {
+    ask('a', QS)
+    expect(chat()).toMatchObject({ needsTool: 'AskUserQuestion', message: Q1.question, noTyping: true })
+    fire('PostToolUse', { agent_id: 's1', ...other }) // another agent's work leaves the question's own text
+    expect(chat().message).toBe(Q1.question)
+    expect(mgr.answer('c1', 'a', true)).toBe(false)
+    expect(mgr.answer('c1', 'a', [[0]])).toBe(false)
+    expect(mgr.answer('c1', 'a', [[0], [1, 2]])).toBe(true)
+    expect(mgr.answer('c1', 'a', [[0], [1, 2]])).toBe(false)
+    expect(sent).toEqual([['a', [[0], [1, 2]]]])
+    expect(chat()).toMatchObject({ status: 'working', noTyping: true })
+    fire('PostToolUse', { ...QS, tool_input: { ...QS.tool_input, answers: {} } }) // its input has changed
+    expect(chat().noTyping).toBeUndefined()
+    ask('b')
+    expect(mgr.answer('c1', 'b', [[0]])).toBe(false) // picks for a permission request
+    ask('c', QS)
+    mgr.write('c1', '1')
+    expect(ids()).toBeUndefined()
   })
   it('hook gone, chat ended, app quit or chat exit: no answer can follow', () => {
     ask('a')

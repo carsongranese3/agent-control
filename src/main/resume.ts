@@ -4,8 +4,8 @@ import { basename, dirname, join } from 'node:path'
 import type { Chat, ResumableChat } from '../shared/types'
 import { isUuid, type Hook } from './status'
 
-export interface OpenRecord extends ResumableChat { sessionId: string; auto: boolean }   // id = the chat's id; auto = its title follows Claude's
-export interface OpenMeta { root: string; repo: string; title: string; auto: boolean; sessionId: string }
+export interface OpenRecord extends ResumableChat { sessionId: string; auto: boolean; copy?: string }   // id = the chat's id; auto = its title follows Claude's; copy = Copy.id it runs in
+export interface OpenMeta { root: string; repo: string; title: string; auto: boolean; sessionId: string; copy?: string }
 interface Live extends OpenMeta { saved: boolean; resumed: boolean; prompted: boolean }   // saved = it has a conversation, so it has a record
 const HAS_CONVERSATION = new Set(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop'])
 const text = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && s.length <= max && !s.includes('\0')
@@ -13,7 +13,7 @@ const text = (s: unknown, max: number): s is string => typeof s === 'string' && 
 /** Every field is checked: the session id becomes argv, root and repo a path. */
 function valid(r: any): r is OpenRecord {
   return !!r && isUuid(r.id) && isUuid(r.sessionId) && text(r.root, 64) && text(r.repo, 255) && basename(r.repo) === r.repo && r.repo !== '.' && r.repo !== '..' &&
-    text(r.title, 100) && typeof r.auto === 'boolean' && Number.isFinite(r.closedAt)
+    text(r.title, 100) && typeof r.auto === 'boolean' && (r.copy === undefined || isUuid(r.copy)) && Number.isFinite(r.closedAt)
 }
 
 export function loadOpenChats(file: string): OpenRecord[] {
@@ -25,7 +25,7 @@ export function loadOpenChats(file: string): OpenRecord[] {
     const seen = new Set<string>()
     return j.chats.filter(valid)
       .filter((r: OpenRecord) => !seen.has(r.id) && !seen.has(r.sessionId) && !!seen.add(r.id).add(r.sessionId))
-      .map(({ id, root, repo, title, closedAt, sessionId, auto }: OpenRecord) => ({ id, root, repo, title, closedAt, sessionId, auto }))
+      .map(({ id, root, repo, title, closedAt, sessionId, auto, copy }: OpenRecord) => ({ id, root, repo, title, closedAt, sessionId, auto, ...(copy && { copy }) }))
   } catch (e) {
     console.error('[resume] corrupt open-chats.json, ignoring it:', (e as Error).message)
     return []
@@ -48,6 +48,12 @@ export class OpenChats {
     return [...this.records.values()].filter((r) => !this.live.has(r.id)).map(({ id, root, repo, title, closedAt }) => ({ id, root, repo, title, closedAt }))
   }
   get(id: string): OpenRecord | undefined { return this.live.has(id) ? undefined : this.records.get(id) }
+
+  /** Is any recorded chat, open or not, in this copy? */
+  usesCopy(copy: string): boolean { return [...this.records.values()].some((r) => r.copy === copy) }
+
+  /** An open chat's own record; none until it has a conversation. */
+  liveRecord(chatId: string): OpenRecord | undefined { return this.live.has(chatId) ? this.records.get(chatId) : undefined }
 
   /** A chat's claude has started. `from` = the record it resumes: that one moves to this chat in the same write. */
   started(chatId: string, m: OpenMeta, from?: string) {
@@ -110,8 +116,8 @@ export class OpenChats {
     if (!c.saved) { if (this.records.delete(chatId)) this.save(); return }
     if (old && old.sessionId === c.sessionId && old.title === c.title) return this.save() // nothing new; save() retries a failed write
     for (const [id, r] of this.records) if (r.sessionId === c.sessionId && !this.live.has(id)) this.records.delete(id) // open here now: not offered twice
-    const { root, repo, title, auto, sessionId } = c
-    this.records.set(chatId, { id: chatId, root, repo, title, auto, sessionId, closedAt: this.now() })
+    const { root, repo, title, auto, sessionId, copy } = c
+    this.records.set(chatId, { id: chatId, root, repo, title, auto, sessionId, closedAt: this.now(), ...(copy && { copy }) })
     this.save()
   }
 

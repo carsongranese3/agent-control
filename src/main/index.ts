@@ -5,21 +5,25 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEVICES, type AppState, type Chat, type ErrorCode, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
-import { laneOf, statusLabel } from '../shared/status'
-import { ChatManager } from './chats'
+import { laneOf, statusLabel, stuckText } from '../shared/status'
+import { ChatManager, KILL_MS } from './chats'
 import { readProjectDocs } from './docs'
 import { AGENTS, captureLoginEnv, claudeVersion, findAgent, findClaude, isAgentId, isModel, knowsInterrupt, withoutClaudeSession } from './env'
+import { createCopies } from './copies'
 import { createGit } from './git'
 import { createGitHub } from './github'
 import { OpenChats, type OpenRecord } from './resume'
+import { line, Suggestions } from './suggest'
+import { EndedChats } from './undo'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { deviceOf, emulate, isDeviceId } from './devices'
 import { cancelPick, isPicking, pick, plain, pointMessage, type Picked } from './point'
-import { createCaller, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, showBrowserPrompt, watchConsole, type McpServer } from './mcp'
+import { createCaller, HANDOFF_MAX, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, showBrowserPrompt, watchConsole, type McpServer } from './mcp'
 import { startSocket } from './socket'
-import { ASK_HOOK_TIMEOUT_S, startAsks } from './asks'
+import { pasteOf } from './sendTo'
+import { ASK_HOOK_TIMEOUT_S, startAsks, visible } from './asks'
 import { isUuid, OPEN_URL, readTranscriptTitle } from './status'
 
 const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
@@ -96,6 +100,7 @@ const gh = createGitHub({
 })
 
 const git = createGit({ ready: envPromise, env: () => loginEnv })
+let copies: ReturnType<typeof createCopies> | undefined // chats' own copies of a repo (copies.ts); created in whenReady
 
 // ---- chats
 const live = new Map<string, Notification>()
@@ -123,6 +128,7 @@ const chats: ChatManager = new ChatManager({
   onChange() {
     win?.webContents.send('chats:changed', chats.list())
     openChats?.titles(chats.list())
+    copies?.titles(chats.list())
     keepAwake(chats.list().some((c) => c.status === 'working'))
     const n = chats.list().filter(inNeedsLane).length
     tray?.setTitle(n > 0 ? String(n) : '')
@@ -135,13 +141,23 @@ const chats: ChatManager = new ChatManager({
   onNeedsYou(chat) {
     if (chat.status === 'exited') openChats?.failed(chat.id, chats.scrollback(chat.id).data)
     if (chat.status === 'exited') { failedBrowsers.set(chat.id, chat.browserId); dropMcp(chat.id); dropAsks(chat.id); dropPoints(chat.id) }
-    if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return // Q4: user is looking at it
+    if (quitting || (viewedChat === chat.id && win?.isFocused() && win.isVisible())) return // Q4: user is looking at it
     const title = chat.status === 'exited' ? `${chat.repo} chat crashed` : laneOf(chat) === 'finished' ? `${chat.repo} finished` : `${chat.repo} needs an answer`
     const body = laneOf(chat) === 'finished' ? chat.title : `${statusLabel(chat)}: ${chat.title}`
     notify(chat, title, body)
   },
-  onRemoved(chatId) {
+  onStuck(chat) {
+    if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return
+    notify(chat, `${chat.repo} may be stuck`, `${stuckText(chat.stuck!, Date.now())}: ${chat.title}`)
+  },
+  onRemoved(chatId, chat, gone) {
     openChats?.ended(chatId)
+    armed.delete(chatId)
+    const copy = chat?.copy?.id
+    if (copy && !quitting) { // once it can't be undone: gone if there is nothing in it, else kept
+      copies?.left(copy)
+      void gone.then(() => setTimeout(() => void copies?.tidy(copy), UNDO_MS + 100).unref())
+    }
     dropMcp(chatId)
     quietUntil.delete(chatId)
     usedBrowsers.delete(failedBrowsers.get(chatId) ?? '') // the renderer gives it back to the project if this was its only chat
@@ -153,7 +169,7 @@ const chats: ChatManager = new ChatManager({
     live.delete(chatId)
     if (viewedChat === chatId) viewedChat = null
   }
-})
+}, undefined, (TEST && Number(process.env.AGENT_CONTROL_STUCK_MS)) || undefined)
 
 // Project terminals (api.md §2 Terminal): login shells cd'd into the project, several per project, alive until they exit or the app quits.
 // Same pty plumbing as chats, but never on the board, no status, no notifications.
@@ -247,13 +263,15 @@ const resolveIn = (root: unknown, repo: unknown): Resolved | { ok: false; code: 
   return p ? resolveRepo(p, repo) : { ok: false, code: 'INVALID_ROOT' }
 }
 
-async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: unknown, browserId?: unknown, resume?: OpenRecord): Promise<Result<Chat>> {
+async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: unknown, browserId?: unknown, resume?: OpenRecord,
+  o: { copy?: true | string; handOff?: true } = {}): Promise<Result<Chat>> { // copy: a new one, or an existing one's id
   const r = resolveIn(root, repo)
   if (!r.ok) return err(r.code, r.code === 'REPO_GONE' ? 'That repo is gone' : r.code === 'INVALID_ROOT' ? 'Unknown root' : 'Invalid repo')
   if (name !== undefined && (typeof name !== 'string' || name.includes('\0'))) return err('INVALID_ARGUMENT', 'Invalid name')
   // A first prompt goes to claude as its last positional arg: plain text only, never something claude would read as a flag.
-  if (prompt !== undefined && (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000 || /^\s*-|[\u0000-\u001f\u007f-\u009f]/.test(prompt))) return err('INVALID_ARGUMENT', 'Invalid prompt')
+  if (prompt !== undefined && (typeof prompt !== 'string' || !prompt.trim() || prompt.length > (o.handOff ? HANDOFF_MAX.summary + 200 : 4000) || /^\s*-|[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(prompt))) return err('INVALID_ARGUMENT', 'Invalid prompt')
   await setupPromise // right after launch: claude found, hooks ready
+  if (quitting) return err('INVALID_ARGUMENT', 'The app is quitting')
   const claude = findClaude(loginEnv.PATH)
   setState({ claudeFound: !!claude })
   // Settings: Coding agent. A resumed chat and a first prompt (HQ's /checkup) are Claude Code's own, whatever is chosen.
@@ -265,15 +283,19 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
   const hooks = status.on && isClaude
 
   if (hooks) await writeHooks(file).catch((e) => console.error('[status] hooks file not updated:', (e as Error).message)) // claude may have updated itself since launch
+  if (o.copy && (isEntry(root) || !copies)) return err('INVALID_ARGUMENT', 'An own copy needs a git repo.')
+  const repoName = isEntry(root) ? repo as string : r.path.split('/').pop()!
+  const title = resume?.title ?? makeTitle(((name as string | undefined) || (isClaude ? '' : `${agent.name} chat`)).slice(0, 1000)) // cap work on an oversized name; the title keeps 80
+  const own = !o.copy ? undefined : o.copy === true ? await copies!.create(root as string, repoName, title) : await copies!.enter(o.copy, root as string, repoName)
+  if (typeof own === 'string') return err('INVALID_ARGUMENT', own) // never a silent start in the main folder
   const id = randomUUID()
   const now = Date.now()
-  const repoName = isEntry(root) ? repo as string : r.path.split('/').pop()!
   // api.md §9: takes over the project Browser it was given, never one a chat owns or another project's.
   const b = isUuid(browserId) ? registry.get(browserId) : undefined
   const takes = isUuid(browserId) && !usedBrowsers.has(browserId) && (!b || (b.root === root && b.repo === repoName))
   const chat: Chat = {
     id, root: root as string, repo: repoName, browserId: takes ? browserId as string : randomUUID(), startedAt: now, statusSince: now,
-    title: resume?.title ?? makeTitle(((name as string | undefined) || (isClaude ? '' : `${agent.name} chat`)).slice(0, 1000)), // cap work on an oversized name; the title keeps 80
+    title, ...(own && { copy: { id: own.record.id, branch: own.record.branch, dir: `.claude/worktrees/${own.record.name}` } }),
     ...(!hooks ? { status: 'unknown' } : { status: 'needs_you', needsReason: resume ? 'finished' : 'new' })
   }
   usedBrowsers.add(chat.browserId)
@@ -303,33 +325,105 @@ async function startChat(root: unknown, repo: unknown, name: unknown, prompt?: u
     if (store.model && !resume) args.push('--model', store.model) // Settings: Claude model. A resumed chat may have switched with /model
     args.push(resume ? '--resume' : '--session-id', sessionId)
   }
-  if (prompt !== undefined) args.push(prompt as string)
+  if (prompt !== undefined) args.push('--', prompt as string) // --: a one-word prompt like "update" would run that claude subcommand
   const auto = resume ? resume.auto : chat.title === 'New chat'
   try {
-    chats.start({ autoTitle: auto, chat, file, args, cwd: r.path, env })
+    chats.start({ autoTitle: auto, chat, file, args, cwd: own?.dir ?? r.path, env })
   } catch (e) {
     dropMcp(id)
+    if (own) { copies!.release(own.record.id); void copies!.tidy(own.record.id) }
     usedBrowsers.delete(chat.browserId)
     return err('SPAWN_FAILED', String((e as Error).message))
   }
-  openChats?.started(id, { root: chat.root, repo: chat.repo, title: chat.title, auto, sessionId }, resume?.id)
+  openChats?.started(id, { root: chat.root, repo: chat.repo, title: chat.title, auto, sessionId, copy: own?.record.id }, resume?.id)
+  if (own) copies!.release(own.record.id) // the open chat holds it now
   return { ok: true, value: chats.get(id) ? { ...chats.get(id)! } : chat }
 }
 
-const resuming = new Map<string, Promise<Result<Chat>>>() // by record id: two clicks start one chat
-function resumeChat(id: unknown): Promise<Result<Chat>> {
+const startingById = new Map<string, Promise<Result<Chat>>>() // by record or suggestion id: two clicks start one chat
+function startOnce(id: unknown, start: (id: string) => Promise<Result<Chat>>): Promise<Result<Chat>> {
   if (!isUuid(id)) return Promise.resolve(err('INVALID_ARGUMENT', 'Invalid chat'))
-  let p = resuming.get(id)
+  let p = startingById.get(id)
   if (!p) {
-    p = setupPromise.then(() => { // a click right after launch waits for claude to be found and hooks to be ready
-      const r = openChats?.get(id)
-      if (!r) return err('INVALID_ARGUMENT', 'That chat is no longer in the list')
-      if (!resolveIn(r.root, r.repo).ok) return err('REPO_GONE', 'That repo is gone')
-      return startChat(r.root, r.repo, undefined, undefined, undefined, r)
-    }).finally(() => resuming.delete(id))
-    resuming.set(id, p)
+    p = start(id).finally(() => startingById.delete(id))
+    startingById.set(id, p)
   }
   return p
+}
+/** Starts a chat that picks up a recorded conversation. */
+async function startRecord(r: OpenRecord): Promise<Result<Chat>> {
+  if (quitting) return err('INVALID_ARGUMENT', 'The app is quitting')
+  if (!resolveIn(r.root, r.repo).ok) return err('REPO_GONE', 'That repo is gone')
+  return startChat(r.root, r.repo, undefined, undefined, undefined, r, { copy: r.copy })
+}
+const resumeChat = (id: unknown) => startOnce(id, async (id) => {
+  await setupPromise // a click right after launch waits for claude to be found and hooks to be ready
+  const r = openChats?.get(id)
+  return r ? startRecord(r) : err('INVALID_ARGUMENT', 'That chat is no longer in the list')
+})
+
+// ---- Undo End chat (specs/top-ten.md 5)
+const UNDO_MS = (TEST && Number(process.env.AGENT_CONTROL_UNDO_MS)) || 60_000
+const endedChats = new EndedChats(KILL_MS + 1000, UNDO_MS)
+/** Ends a chat for the user, and offers Undo if it has a conversation. */
+function endWithUndo(id: string) {
+  const c = chats.get(id)
+  if (!c) return
+  const record = c.status === 'exited' ? undefined : openChats?.liveRecord(id) // ending it drops the record
+  const ended = { id, repo: c.repo, title: c.title, wasWorking: c.status === 'working' }
+  const gone = chats.end(id)
+  if (!record) return
+  endedChats.add(record, gone)
+  win?.webContents.send('chats:ended', ended)
+}
+const undoEnd = (id: unknown) => startOnce(id, (id) => endedChats.undo(id, startRecord))
+
+// ---- Suggested chats (specs/top-ten.md 8)
+const suggestions = new Suggestions((list) => win?.webContents.send('suggestions:changed', list))
+const startSuggestion = (id: unknown) => startOnce(id, async (id) => {
+  const s = suggestions.get(id)
+  if (!s) return err('INVALID_ARGUMENT', 'That suggestion is gone')
+  if (!resolveIn(s.root, s.repo).ok) return err('REPO_GONE', 'That repo is gone')
+  const r = await startChat(s.root, s.repo, s.title, s.prompt)
+  if (r.ok) suggestions.remove(id)
+  return r
+})
+
+// ---- Hand off (specs/top-ten.md 10): the user asks a chat for a summary; its one hand_off call starts a fresh chat from it.
+const ARM_MS = 10 * 60_000
+const REPLY_MS = 1000 // from the tool's answer going out to the old chat's end: Claude writes it down first
+const armed = new Map<string, number>() // chat id -> until when hand_off works for it, if its turn doesn't end first (Chat.handingOff)
+const HAND_OFF_ASK = 'Hand this chat off to a fresh one: write a short summary (the goal, what is done, what is left, and the files and decisions that matter; no secrets) and pass it to the agent-control hand_off tool. Do nothing else.'
+function handOff(id: unknown): boolean {
+  const c = isUuid(id) ? chats.get(id) : undefined
+  if (!c || !mcp || c.status !== 'needs_you' || c.noTyping || c.handingOff || !openChats?.liveRecord(c.id)) return false
+  armed.set(c.id, Date.now() + ARM_MS)
+  chats.handingOff(c.id, true)
+  typeNotes(c.id, [[HAND_OFF_ASK, '']])
+  return true
+}
+/** The hand_off tool. Null once the new chat runs; else why not, and the old chat may try again. */
+async function handOffTool(id: string, a: { title: string; summary: string }, replied?: AbortSignal): Promise<string | null> {
+  const until = armed.get(id) ?? 0
+  const c = chats.get(id)
+  if (!c?.handingOff || until < Date.now()) return "The user hasn't pressed Hand off for this chat. Don't call this tool unless they do."
+  const title = line(a.title), summary = visible(a.summary.replace(/\r\n?/g, '\n').trim()).replace(/(?<!\w)@(?=\S)/g, '@ ') // @path would attach that file without asking, and nobody reads this first
+  if (!title || !summary) return `The ${title ? 'summary' : 'title'} is empty.`
+  if (summary.length > HANDOFF_MAX.summary) return `The summary is over ${HANDOFF_MAX.summary} characters (invisible and control characters count as several).`
+  if (quitting) return 'The app is quitting.'
+  armed.delete(id) // one use, also while the new chat starts
+  const r = await startChat(c.root, c.repo, title, `This chat continues from a hand-off by an earlier chat. Its summary:\n\n${summary}`, undefined, undefined, { copy: c.copy?.id, handOff: true })
+    .catch((e) => err('SPAWN_FAILED', (e as Error).message))
+  if (!r.ok) {
+    if (chats.get(id)) armed.set(id, until)
+    return `The new chat could not start: ${r.error.message}`
+  }
+  const finish = () => {
+    win?.webContents.send('chats:handedOff', { from: id, chat: chats.get(r.value.id) ?? r.value }) // before the old one goes, so its view can turn into the new one's
+    setTimeout(() => endWithUndo(id), REPLY_MS)
+  }
+  if (!replied || replied.aborted) finish(); else replied.addEventListener('abort', finish, { once: true })
+  return null
 }
 
 const usedBrowsers = new Set<string>() // every browserId a chat has had this session: one is never handed to a second chat
@@ -383,7 +477,7 @@ async function showAsk(c: Chat, title: string, signal: AbortSignal): Promise<boo
 // ---- Point (specs/chat-browser.md B): what the user picked, waiting for their note; and notes waiting for a permission prompt to be answered.
 let pointsDir = ''
 const pointed = new Map<string, { tabId: number; url: string; device?: string; picked: Picked; png: Buffer }>() // chat id -> last pick
-type Note = [message: string, screenshot: string] | 'enter' // 'enter': typed, but a prompt came up before it could be submitted
+type Note = [message: string, screenshot: string /* '' = none */] | 'enter' // 'enter': typed, but a prompt came up before it could be submitted
 const held = new Map<string, Note[]>() // by chat id
 const chatOfBrowser = (id: string) => chats.list().find((c) => c.browserId === id && c.status !== 'exited' && c.status !== 'unknown') // status off: a permission prompt can't be seen
 const blocked = (id: string) => !!chats.get(id)?.noTyping // a prompt would take typed text and Enter as its answer
@@ -396,9 +490,25 @@ function flushHeld() {
   for (const [id, list] of held) if (!blocked(id)) { held.delete(id); typeNotes(id, list) }
 }
 const typing = new Map<string, Promise<void>>() // by chat id: one note at a time, or a second would land before the first's Enter
-function typeNotes(id: string, list: Note[]) {
-  const p = (typing.get(id) ?? Promise.resolve()).then(() => typeAll(id, list)).finally(() => { if (typing.get(id) === p) typing.delete(id) })
+function typeNotes(id: string, list: Note[]) { queueTyping(id, () => typeAll(id, list)) }
+function queueTyping(id: string, fn: () => void | Promise<void>) {
+  const p = (typing.get(id) ?? Promise.resolve()).then(fn).finally(() => { if (typing.get(id) === p) typing.delete(id) })
   typing.set(id, p)
+  return p
+}
+/** Send to chat (api.md §10): pasted, never submitted. In the same queue as Point's notes, so it can't land inside one. */
+async function sendTo(id: unknown, text: unknown, from: unknown): Promise<boolean> {
+  const data = pasteOf(text, from)
+  if (!isUuid(id) || !data) return false
+  let sent = false
+  await queueTyping(id, () => {
+    const c = chats.get(id)
+    // status off ('unknown'): a prompt can't be seen, so like Point it takes nothing
+    if (!c || c.status === 'exited' || c.status === 'unknown' || blocked(id)) return
+    chats.write(id, data)
+    sent = true
+  })
+  return sent
 }
 async function typeAll(id: string, list: Note[]) {
   const hold = (rest: Note[]) => { // in order, but an Enter still owed goes first: it submits the note already typed
@@ -409,8 +519,8 @@ async function typeAll(id: string, list: Note[]) {
     if (blocked(id)) return hold(list.slice(i))
     if (n === 'enter') { chats.write(id, '\r'); continue }
     const [message, file] = n
-    chats.write(id, message + ' ')
-    chats.write(id, `\x1b[200~${file}\x1b[201~`) // pasted, like a file dropped on the terminal: Claude Code attaches an image
+    chats.write(id, file ? message + ' ' : message)
+    if (file) chats.write(id, `\x1b[200~${file}\x1b[201~`) // pasted, like a file dropped on the terminal: Claude Code attaches an image
     await new Promise((r) => setTimeout(r, 600)) // it reads the file first; Enter in the same chunk would also count as part of the paste
     if (blocked(id)) return hold(['enter', ...list.slice(i + 1)])
     chats.write(id, '\r')
@@ -463,7 +573,7 @@ function writeHooksFile(events: string[]) {
   const ask = { hooks: [{ type: 'command', command: `/bin/sh '${askSh}'`, timeout: ASK_HOOK_TIMEOUT_S }] }
   writeFileSync(settingsFile, JSON.stringify({
     hooks: Object.fromEntries(events.map((e) => [e, asksOn && e === 'PermissionRequest' ? [...entry, ask] : entry])),
-    permissions: { allow: ['mcp__agent-control__terminal_read'] } // the app asks itself, for every read (askTerminal), so Claude Code needn't too
+    permissions: { allow: ['mcp__agent-control__terminal_read', 'mcp__agent-control__suggest_chat', 'mcp__agent-control__hand_off'] } // the app asks itself, for every read (askTerminal), so Claude Code needn't too; a suggestion only adds a card; hand_off works only after the user's click
   }, null, 2), { mode: 0o600 })
   chmodSync(settingsFile, 0o600)
 }
@@ -500,6 +610,8 @@ async function setupStatus() {
         registry, ensure: (m) => win?.webContents.send('browser:ensure', m.url ? { ...m, show: store.showBrowser } : m),
         chatRef: (id) => { const c = chats.get(id); return c && c.status !== 'exited' ? { root: c.root, repo: c.repo, browserId: c.browserId } : undefined },
         askTerminal,
+        suggest: (id, a) => { const c = chats.get(id); return c ? suggestions.add(c, a) : 'This chat has ended.' },
+        handOff: handOffTool,
         shells: (root, repo) => listTerminals(root, repo).map((t) => ({ id: t.id, title: t.title, lastOutput: shells.lastOutput(t.id), data: shells.scrollback(t.id).data }))
       })
     }).catch((e) => { console.error('[mcp] off:', (e as Error).message); return null })
@@ -544,6 +656,11 @@ function createWindow(hidden: boolean) {
   win.webContents.on('did-attach-webview', (_e, guest) => {
     // Esc typed inside the page never reaches the renderer; forward it so it can leave full screen (the page still gets it).
     guest.on('before-input-event', (ev, i) => {
+      if (i.type === 'keyDown' && i.meta && !i.control && !i.alt && !i.shift && i.key.toLowerCase() === 'j') { // ⌘J works from a page too
+        ev.preventDefault()
+        win?.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'J', modifiers: ['meta'] })
+        return
+      }
       if (i.type !== 'keyDown' || i.key !== 'Escape') return
       if (isPicking(guest)) ev.preventDefault() // it cancels Point, nothing in the page
       win?.webContents.send('browser:escape')
@@ -616,20 +733,31 @@ function createTray() {
   ])))
 }
 
+let leaving = false, settled = false
+/** Ends everything the app started, then quits; processes get KILL_MS before SIGKILL, and a second more to be reaped. */
+function leave() {
+  quitting = leaving = true
+  openChats?.close()
+  for (const id of asks.keys()) dropAsks(id)
+  const all = Promise.all([chats.killAll(), shells.killAll(), gh.cancelAll()])
+  void Promise.race([all, new Promise((r) => setTimeout(r, KILL_MS + 1000))]).then(() => { settled = true; app.quit() })
+}
 app.on('before-quit', (e) => {
-  if (quitting) return
+  if (settled) return
+  if (leaving) return e.preventDefault()
+  if (quitting) return // the Mac is shutting down
   const n = chats.openCount()
   const m = gh.cloningCount()
-  if (n === 0 && m === 0) { quitting = true; openChats?.close(); shells.killAll(); return }
+  if (n === 0 && m === 0 && !chats.anyRunning() && !shells.anyRunning()) { quitting = true; openChats?.close(); return } // at once: a second copy of the app must not start up
   e.preventDefault()
+  if (n === 0 && m === 0) return leave()
   const nc = `${n} ${n === 1 ? 'chat' : 'chats'}`
   const mc = `${m} ${m === 1 ? 'clone' : 'clones'}`
   const message = m === 0 ? `Quit and end ${nc}?` : n === 0 ? `Quit and cancel ${mc}?` : `Quit, end ${nc} and cancel ${mc}?`
-  const finish = (quit: boolean) => { if (quit) { quitting = true; openChats?.close(); for (const id of asks.keys()) dropAsks(id); chats.killAll(); shells.killAll(); void gh.cancelAll().then(() => app.quit()) } }
-  if (TEST) { T.quitDialog.shown.push(message); finish(T.quitDialog.answer === 'quit'); return }
-  dialog.showMessageBox({ type: 'question', message, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 }).then((r) => finish(r.response === 0))
+  if (TEST) { T.quitDialog.shown.push(message); if (T.quitDialog.answer === 'quit') leave(); return }
+  dialog.showMessageBox({ type: 'question', message, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 }).then((r) => { if (r.response === 0 && !leaving) leave() })
 })
-app.on('will-quit', () => { openChats?.close(); mcp?.close(); for (const d of [mcpDir, pointsDir]) if (d) try { rmSync(d, { recursive: true, force: true }) } catch { /* best effort */ } chats.killAll(); shells.killAll(); void gh.cancelAll(true) })
+app.on('will-quit', () => { openChats?.close(); mcp?.close(); for (const d of [mcpDir, pointsDir]) if (d) try { rmSync(d, { recursive: true, force: true }) } catch { /* best effort */ } void chats.killAll(); void shells.killAll(); void gh.cancelAll(true) })
 app.on('activate', showWindow)
 
 // ---- IPC (sender must be our own window)
@@ -738,23 +866,47 @@ function registerIpc() {
     const r = resolveIn(root, repo)
     return r.ok ? fn(r.path, ...a) : { ok: false, message: 'That project is gone.' }
   }
+  handle('git:diff', { state: 'invalid' }, (root, repo, rel, staged) => {
+    const r = resolveIn(root, repo)
+    return r.ok ? git.diff(r.path, rel, staged) : { state: r.code === 'REPO_GONE' ? 'gone' : 'invalid' }
+  })
+  handle('git:counts', [], () => git.counts(store.list().flatMap((x) => discoverProjects(x.id, x.path)).flatMap(({ root, name }) => {
+    const r = resolveIn(root, name)
+    return r.ok ? [{ root, name, path: r.path }] : []
+  })))
   handle('git:commit', { ok: false, message: 'Invalid sender' }, gitWrite((p, m) => git.commit(p, m)))
   handle('git:push', { ok: false, message: 'Invalid sender' }, gitWrite((p) => git.push(p)))
-  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name, prompt, browserId) => startChat(root, repo, name, prompt, browserId))
-  handle('chats:end', undefined, (id) => { if (isUuid(id)) chats.end(id) })
+  handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name, prompt, browserId, ownCopy) =>
+    ownCopy !== undefined && typeof ownCopy !== 'boolean' ? err('INVALID_ARGUMENT', 'Invalid own copy') : startChat(root, repo, name, prompt, browserId, undefined, { copy: ownCopy || undefined }))
+  handle('copies:list', [], (root, repo) => copies?.list(root, repo) ?? [])
+  handle('copies:diff', { state: 'invalid' }, (id) => copies?.diff(id) ?? { state: 'unavailable' })
+  handle('copies:merge', { ok: false, reason: 'failed', message: 'Invalid sender' }, (id, message) => copies?.merge(id, message))
+  handle('copies:discard', { ok: false, message: 'Invalid sender' }, (id) => copies?.discard(id))
+  handle('chats:handOff', false, (id) => handOff(id))
+  handle('chats:end', undefined, (id) => { if (isUuid(id)) endWithUndo(id) })
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
   handle('chats:answerPermission', false, (id, askId, allow) => isUuid(id) && isUuid(askId) && typeof allow === 'boolean' && chats.answer(id, askId, allow))
+  handle('chats:answerQuestion', false, (id, askId, picks) => isUuid(id) && isUuid(askId) && Array.isArray(picks) && chats.answer(id, askId, picks))
+  handle('chats:sendTo', false, (id, text, from) => sendTo(id, text, from))
   handle('chats:resumable', [], () => openChats?.resumable() ?? [])
   handle('chats:resume', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => resumeChat(id))
-  handle('chats:dismissResumable', undefined, (id) => { if (isUuid(id)) openChats?.dismiss(id) })
+  handle('chats:undoEnd', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => undoEnd(id))
+  handle('suggestions:list', [], () => suggestions.list())
+  handle('suggestions:start', err('INVALID_ARGUMENT', 'Invalid sender'), (id) => startSuggestion(id))
+  handle('suggestions:dismiss', undefined, (id) => { if (isUuid(id)) suggestions.remove(id) })
+  handle('chats:dismissResumable', undefined, (id) => {
+    const copy = isUuid(id) ? openChats?.get(id)?.copy : undefined
+    if (isUuid(id)) openChats?.dismiss(id)
+    if (copy) void copies?.tidy(copy)
+  })
   handle('chats:commands', [], (id) => (isUuid(id) ? chats.commands(id) : []))
   handle('chats:subagents', [], (id) => (isUuid(id) ? chats.subagents(id) : []))
   handle('chats:agents', [], (id) => { // the user's agents plus the chat's repo's own (.claude/agents)
     const c = isUuid(id) ? chats.get(id) : undefined
     if (!c) return []
     const r = resolveIn(c.root, c.repo)
-    return agentNames([join(CLAUDE_DIR, 'agents'), ...(r.ok ? [join(r.path, '.claude', 'agents')] : [])])
+    return agentNames([join(CLAUDE_DIR, 'agents'), ...(r.ok ? [join(r.path, c.copy?.dir ?? '', '.claude', 'agents')] : [])])
   })
   listen('chats:setViewed', (id) => { viewedChat = isUuid(id) ? id : null })
   handle('terminal:open', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo) => openTerminal(root, repo))
@@ -851,6 +1003,12 @@ function registerIpc() {
 app.whenReady().then(async () => {
   store = new RootStore(join(app.getPath('userData'), 'roots.json'), real(REPOS_ROOT))
   openChats = new OpenChats(join(app.getPath('userData'), 'open-chats.json'), () => win?.webContents.send('chats:resumableChanged'))
+  copies = createCopies({
+    file: join(app.getPath('userData'), 'worktrees.json'), git, chats: () => chats.list(),
+    repo: (root, repo) => { const r = isEntry(root) ? undefined : resolveIn(root, repo); return r?.ok ? r.path : null },
+    kept: (id) => !!openChats?.usesCopy(id) || endedChats.usesCopy(id),
+    onChange: () => win?.webContents.send('copies:changed')
+  })
   pointsDir = join(app.getPath('userData'), 'points')
   rmSync(pointsDir, { recursive: true, force: true }) // left by a crash
   registerIpc()
@@ -885,6 +1043,7 @@ app.whenReady().then(async () => {
   envKnown = true
   envReady()
   recheckClaude()
+  void copies.sweep()
   await setupStatus()
   setupDone()
 })

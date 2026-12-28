@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Chat, EntryItem, Project, Root } from '../shared/types'
 import { rank, type SearchItem } from './searchRank'
 import { laneOf, statusLabel } from '../shared/status'
-import { guardKeys, LANE_COLOR } from './util'
+import { guardKeys, LANE_COLOR, wakeField } from './util'
 
 const api = window.agentControl
 const LISTS = [['skills', 'Skills'], ['agents', 'Agents'], ['plugins', 'Plugins']] as const
@@ -29,6 +29,7 @@ export function Search(props: Props) {
   const close = () => {
     ref.current?.close()
     setOpen(false)
+    if (document.activeElement?.id !== 'chat-term') wakeField()
     // A held Esc or Enter must not carry on into claude.
     if (document.activeElement?.id === 'chat-term') guardKeys('Enter', 'Escape')
   }

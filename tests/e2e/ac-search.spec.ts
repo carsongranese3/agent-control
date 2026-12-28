@@ -129,6 +129,13 @@ test('unsaved edits are still asked about, and the box does not open over that q
     await question.getByRole('button', { name: 'Cancel' }).click()
     await expect(file).toHaveValue('mine')
   }
+  await file.focus()
+  await p.keyboard.press('Meta+k')
+  await expect(dialog()).toBeVisible()
+  await p.keyboard.press('Escape')
+  await expect(dialog()).toBeHidden()
+  await p.keyboard.type('!') // typing goes on in the edit box
+  await expect(file).toHaveValue(/!/)
   await find('alpha')
   await dialog().getByRole('group', { name: 'Projects' }).getByRole('option').click()
   await question.getByRole('button', { name: 'Discard' }).click()

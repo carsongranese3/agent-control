@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Chat, ChatSubagent } from '../shared/types'
 import { Chevron } from './GitPanel'
 import { GhMarkdown } from './Preview'
-import { elapsed, useNow } from './util'
+import { inCopy, elapsed, useNow } from './util'
 
 const api = window.agentControl
 const MARK = { running: '⏵', done: '✓', stopped: '■' } as const
@@ -113,8 +113,8 @@ export function SubagentReport({ chat, a, onClose, onOpenUrl, onOpenFile }: { ch
   const now = useNow()
   // Agents link files as src/a.ts, src/a.ts:12 or by absolute path (GhMarkdown drops the leading /); main resolves and confines them like a terminal link.
   const openLink = async (f: string) => {
-    const l = await api.resolveTerminalLink(chat.root, chat.repo, f) ?? await api.resolveTerminalLink(chat.root, chat.repo, `/${f}`)
-    onOpenFile(l?.path ?? f, l?.line)
+    const l = await api.resolveTerminalLink(chat.root, chat.repo, inCopy(chat.copy?.dir, f)) ?? await api.resolveTerminalLink(chat.root, chat.repo, `/${f}`)
+    onOpenFile(l?.path ?? inCopy(chat.copy?.dir, f), l?.line)
   }
   return (
     <div className="preview" data-preview aria-label="Subagent report" role="region">
@@ -127,7 +127,7 @@ export function SubagentReport({ chat, a, onClose, onOpenUrl, onOpenFile }: { ch
           <button className="btn ghost" onClick={onClose}>Close <span className="kbd">esc</span></button>
         </span>
       </div>
-      <div className="pbody">
+      <div className="pbody" data-send="">
         {!a ? <p className="muted note">This subagent is no longer listed.</p>
           : a.state === 'running' ? <>
             <p className="mono">{a.running ? `⏵ ${a.running.text} · ${elapsed(a.running.since, now)}` : 'Working…'}</p>

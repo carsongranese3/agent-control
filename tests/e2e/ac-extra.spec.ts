@@ -17,7 +17,7 @@ test('SEC data dir is 0700, socket and settings file are 0600; settings hold onl
   await api.start(h, 'alpha') // waits for the claude version check
   const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
   expect(Object.keys(s)).toEqual(['hooks', 'permissions'])
-  expect(s.permissions).toEqual({ allow: ['mcp__agent-control__terminal_read'] }) // the app's own box asks
+  expect(s.permissions).toEqual({ allow: ['mcp__agent-control__terminal_read', 'mcp__agent-control__suggest_chat', 'mcp__agent-control__hand_off'] }) // the app's own box asks; a suggestion only adds a card; hand_off needs the user's click
   expect(Object.keys(s.hooks).sort()).toEqual(['Interrupt', 'Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'SessionStart', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
   // PermissionRequest has a second, long-running entry: the board's Allow / Deny (ask.sh)
   const ask = s.hooks.PermissionRequest.pop()

@@ -31,7 +31,7 @@ test('while the login shell loads: no warnings, one shell, and an early Start ch
     await expect(h.page.getByRole('button', { name: 'Starting…' })).toBeDisabled()
     await h.page.getByRole('textbox', { name: 'Chat name' }).press('Enter') // a second go, by keyboard
     expect(await api.chats(h)).toHaveLength(0)
-    expect(shells(h)).toBe(1)
+    await expect.poll(() => shells(h)).toBe(1) // it writes its line a moment after it starts
     answer(h)
     await expect(h.page.locator('.xterm-rows')).toContainText('stub claude ready')
     const chats = await api.chats(h)

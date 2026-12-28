@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { wakeField } from './util'
 
 // Unsaved preview edits, shared by everything that could close the preview (at most one is on screen).
 interface Unsaved { path: string; save(): Promise<boolean>; discard(): void }
@@ -39,6 +40,7 @@ export function AskDialog() {
     const was = question
     question = null
     ref.current?.close() // before `done`, so focus is back where it was when the action runs
+    wakeField()
     emit()
     was?.done(a)
   }

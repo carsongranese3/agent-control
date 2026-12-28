@@ -2,8 +2,11 @@ import { useState } from 'react'
 import type { AppState, Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
 import { Asks } from './Ask'
+import { OwnCopy } from './Copies'
+import { countText, useGitCounts } from './gitCounts'
 import { Resumable } from './Resumable'
-import { laneOf, statusLabel, waitingText, type Lane } from '../shared/status'
+import { Suggested } from './Suggested'
+import { laneOf, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
 import { ago, clock, elapsed, isNeeds, LANE_COLOR, sameProject, useNow, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
@@ -21,7 +24,7 @@ interface Props {
   onOpen(id: string): void
   onEnd(id: string): void
   onDismiss(id: string): void
-  onNewChat(root: string, repo: string, name?: string): Promise<boolean>
+  onNewChat(root: string, repo: string, name?: string, prompt?: string, ownCopy?: boolean): Promise<boolean>
   onOpenProject(root: string, repo: string, vt?: string): void
 }
 
@@ -47,6 +50,7 @@ function Row({ chat, now, page, onOpen, onEnd, onDismiss }: RowProps) {
             {exited && <span className="muted">Exit code {chat.exitCode ?? '?'}</span>}
             {lane === 'answer' && chat.message && <span className="said">{chat.message}</span>}
             {lane === 'finished' && chat.lastMessage && <span className="said muted">{chat.lastMessage}</span>}
+            {chat.stuck && <span className="status stuck">{stuckText(chat.stuck, now)}</span>}
             {w && <span className="mono small running" title={waitingText(w)}>{waitingText(w)} · {elapsed(w.since, now)}</span>}
             {chat.running && <span className="mono small running" title={chat.running.text} aria-label={`Running ${chat.running.text}`}>⏵ {chat.running.text} · {elapsed(chat.running.since, now)}</span>}
             {chat.subagents && <span className="mono small subs" title={`${chat.subagents.running} running, latest ${chat.subagents.type}`} aria-label={`${chat.subagents.running} subagent${chat.subagents.running > 1 ? 's' : ''} running`}>⎇ {chat.subagents.type} · {elapsed(chat.subagents.since, now)}{chat.subagents.running > 1 && ` +${chat.subagents.running - 1}`}</span>}
@@ -67,8 +71,10 @@ const LANES: [Lane, string][] = [['answer', 'Needs an answer'], ['finished', 'Fi
 
 export function Board({ tab, projects, roots, selRoot, loadError, appState, chats, lastProj, pages, onOpen, onEnd, onDismiss, onNewChat, onOpenProject }: Props) {
   const now = useNow()
+  const gitCount = useGitCounts(tab === 'projects')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
+  const [copy, setCopy] = useState(false)
   const list = projects ?? []
   const key = (p: { root: string; name: string }) => `${p.root}|${p.name}` // root ids never contain '|'
   const [pick, setPick] = useState<string | null>(null)
@@ -88,7 +94,7 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
     if (blocked || busy || !selected) return
     const i = selected.indexOf('|')
     setBusy(true)
-    try { if (await onNewChat(selected.slice(0, i), selected.slice(i + 1), text.trim() || undefined)) setText('') } finally { setBusy(false) }
+    try { if (await onNewChat(selected.slice(0, i), selected.slice(i + 1), text.trim() || undefined, undefined, copy)) { setText(''); setCopy(false) } } finally { setBusy(false) }
   }
 
   if (tab === 'projects') return (
@@ -110,10 +116,12 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
               {inRoot.map((p) => {
                 const n = chats.filter((c) => sameProject(c, p.root, p.name)).length
                 const vt = vtName('proj', `${p.root}-${p.name}`)
+                const git = countText(gitCount(p.root, p.name))
                 return (
-                  <button className="proj" key={p.name} aria-label={`Open ${p.name}`} style={{ viewTransitionName: vt }} onClick={() => onOpenProject(p.root, p.name, vt)}>
+                  <button className="proj" key={p.name} aria-label={`Open ${p.name}`} aria-description={git || undefined} style={{ viewTransitionName: vt }} onClick={() => onOpenProject(p.root, p.name, vt)}>
                     <span className="row"><span className="pname">{p.name}</span><span className="muted small">{n || ''}</span></span>
                     {p.docs.description && <span className="desc">{p.docs.description}</span>}
+                    {git && <span className="muted small gitcount">{git}</span>}
                   </button>
                 )
               })}
@@ -140,6 +148,7 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
               className="field prompt" aria-label="Chat name" autoComplete="off" maxLength={80} placeholder="Name this chat (optional)"
               value={text} disabled={blocked} onChange={(e) => setText(e.target.value)}
             />
+            <OwnCopy on={copy} onChange={setCopy} disabled={blocked} />
             <button className="btn ghost solid" type="submit" disabled={blocked || busy} title={noClaude ? NO_CLAUDE : undefined}>
               {busy ? 'Starting…' : 'Start chat'}
             </button>
@@ -161,6 +170,7 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
           </div>
         </section>
       ))}
+      <Suggested onOpen={onOpen} />
       <Resumable onOpen={onOpen} />
     </>
   )

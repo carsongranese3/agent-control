@@ -5,15 +5,20 @@ import { SubagentPane, SubagentReport, useSubagents } from './Subagents'
 import { Terminal, type TermHandle } from './Terminal'
 import type { OpenUrl } from './Browser'
 import { FileTree } from './FileTree'
-import { Chevron, GitPanel, useGit } from './GitPanel'
+import { CopyDiff, Diff } from './Diff'
+import { KeptCopies, OwnCopy } from './Copies'
+import { changeId, Chevron, GitPanel, useGit } from './GitPanel'
 import { GhMarkdown, Preview } from './Preview'
 import { guard } from './Unsaved'
+import { Suggested } from './Suggested'
+import { SendToChat, type SendFrom } from './SendToChat'
 import { chatFocusId, clock, go, guardKeys, isNeeds, LANE_COLOR, runCommand, sameProject, useNow, vtName } from './util'
 import { laneOf, statusLabel } from '../shared/status'
 
 const api = window.agentControl
 type CentreTab = 'project' | 'chats' | 'terminal' | 'browser'
 const TABS: Array<[CentreTab, string]> = [['project', 'Project'], ['chats', 'Chats'], ['terminal', 'Terminal'], ['browser', 'Browser']]
+const COPY = 'copy:' // a `report` of this form is that copy's diff: both cover the centre and close alike
 const NO_CLAUDE = "claude isn't on your PATH. Install Claude Code, then come back to this window."
 
 interface Props {
@@ -42,13 +47,16 @@ interface Props {
   onBack(): void
   onEnd(): void
   onOpenChat(id: string): void
-  onNewChat(root: string, repo: string, name?: string): Promise<boolean>
+  onNewChat(root: string, repo: string, name?: string, prompt?: string, ownCopy?: boolean): Promise<boolean>
+  sendTarget?: Chat              // Send to chat: the open chat, else the one last opened here
+  onSend(chatId: string, text: string, from: SendFrom | undefined, sent: () => void): void
 }
 
-function Sessions({ root, repo, chat, chats, pages, blockedReason, subs, report, onOpenChat, onNewChat, onNew, onOpenReport, onSubStarted }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'pages' | 'onOpenChat' | 'onNewChat'> & {
-  blockedReason: string | null; subs: ReturnType<typeof useSubagents>; report: string | null; onNew(): void; onOpenReport(id: string): void; onSubStarted(): void }) {
+function Sessions({ root, repo, chat, chats, pages, blockedReason, canCopy, subs, report, onOpenChat, onNewChat, onNew, onOpenReport, onSubStarted }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'pages' | 'onOpenChat' | 'onNewChat'> & {
+  blockedReason: string | null; canCopy: boolean; subs: ReturnType<typeof useSubagents>; report: string | null; onNew(): void; onOpenReport(id: string): void; onSubStarted(): void }) {
   const now = useNow()
   const [text, setText] = useState('')
+  const [copy, setCopy] = useState(false)
   const mine = chats.filter((c) => sameProject(c, root, repo))
 
   function submit(e?: React.FormEvent) {
@@ -56,7 +64,7 @@ function Sessions({ root, repo, chat, chats, pages, blockedReason, subs, report,
     if (blockedReason) return
     guard(async () => {
       onNew()
-      if (await onNewChat(root, repo, text.trim() || undefined)) setText('')
+      if (await onNewChat(root, repo, text.trim() || undefined, undefined, copy && canCopy)) { setText(''); setCopy(false) }
     })
   }
 
@@ -88,8 +96,11 @@ function Sessions({ root, repo, chat, chats, pages, blockedReason, subs, report,
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
             else if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } // keep the text: Esc only leaves the field
           }} />
+        <OwnCopy on={copy} onChange={setCopy} disabled={!!blockedReason || !canCopy} />
         <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason} title={blockedReason ?? undefined}>New chat</button>
       </form>
+      <KeptCopies root={root} repo={repo} onChanges={(id) => onOpenReport(COPY + id)} />
+      <Suggested project={{ root, repo }} onOpen={(id) => guard(() => { onNew(); onOpenChat(id) })} />
       </section>
       <SubagentPane chat={chat} list={subs} now={now} selected={report} blockedReason={blockedReason} onOpen={onOpenReport} onStarted={onSubStarted} />
     </aside>
@@ -148,9 +159,14 @@ export function Workspace(p: Props) {
   const [filesOpen, setFilesOpen] = useState(p.land !== undefined)
   const { git, refresh } = useGit(root, repo)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
-  const byKey = useRef(false) // the preview was opened from the file tree by keyboard: closing returns to that row
-  const showFile = (f: string, line?: number, fromTreeKey = false) => { byKey.current = fromTreeKey; go(() => { setPreview(f); setPreviewLine(line) }, null) }
-  const openFile = (f: string, line?: number, fromTreeKey = false) => f === preview ? setPreviewLine(line) : guard(() => { setReport(null); showFile(f, line, fromTreeKey) })
+  const [diffOf, setDiffOf] = useState<'staged' | 'unstaged' | null>(null) // `preview` shows as this diff, not as a file
+  const byKey = useRef(false) // the preview was opened from the file tree or Changes by keyboard: closing returns to that row
+  const showFile = (f: string, line?: number, fromTreeKey = false) => { byKey.current = fromTreeKey; go(() => { setPreview(f); setPreviewLine(line); setDiffOf(null) }, null) }
+  const openFile = (f: string, line?: number, fromTreeKey = false) => f === preview && !diffOf ? setPreviewLine(line) : guard(() => { setReport(null); showFile(f, line, fromTreeKey) })
+  const openDiff = (f: string, staged: boolean, fromKey: boolean) => guard(() => {
+    byKey.current = fromKey
+    go(() => { setReport(null); setPreview(f); setDiffOf(staged ? 'staged' : 'unstaged') }, null)
+  })
   const [run, setRun] = useState<string | null | undefined>(undefined) // undefined = loading, null = no start command found
   const runRepo = () => guard(async () => {
     if (!run) return
@@ -192,7 +208,7 @@ export function Workspace(p: Props) {
     return () => { live = false }
   }, [root, repo, p.projects])
 
-  const closePreview = () => guard(() => go(() => setPreview(null), chat && tab === 'chats' && !byKey.current ? chatFocusId(chat) : preview ? 'ti:' + preview : null))
+  const closePreview = () => guard(() => go(() => setPreview(null), chat && tab === 'chats' && !byKey.current ? chatFocusId(chat) : preview ? diffOf ? changeId(preview, diffOf === 'staged') : 'ti:' + preview : null))
   const closeReport = () => go(() => setReport(null), chatFocusId(chat)) // a no-op focus while another tab hides the chat
   useEffect(() => {
     if (!preview && !report) return
@@ -214,7 +230,7 @@ export function Workspace(p: Props) {
               : <FileTree root={root} repo={repo} startFile={p.initialPreview} land={p.land} onArea={p.onArea} selected={preview} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(f, undefined, key)} />}
           </div>
         </div></div>
-        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenFile={openFile} />}
+        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel root={root} repo={repo} git={git} refresh={refresh} onOpenDiff={openDiff} />}
       </div>
 
       <div className="pane centre">
@@ -225,9 +241,11 @@ export function Workspace(p: Props) {
               {label}{id === 'chats' && chat && !viewed && isNeeds(chat) && <><span className="dot" style={{ background: LANE_COLOR[laneOf(chat)] }} /><span className="sr">{laneOf(chat) === 'finished' ? 'finished' : 'needs an answer'}</span></>}</button>
           ))}
         </div>
-        {report && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
+        {report?.startsWith(COPY) && !preview && <CopyDiff key={report} id={report.slice(COPY.length)} onClose={closeReport} />}
+        {report && !report.startsWith(COPY) && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
           onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />}
-        {preview && <Preview root={root} repo={repo} path={preview} line={previewLine} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
+        {preview && diffOf && <Diff key={`${diffOf}:${preview}`} root={root} repo={repo} path={preview} staged={diffOf === 'staged'} git={git} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenFile={openFile} />}
+        {preview && !diffOf && <Preview root={root} repo={repo} path={preview} line={previewLine} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
         <div ref={p.browserSlot} hidden={!browserOn} className="centre-body" />
         <div hidden={tab !== 'terminal' || !!preview || !!report} className="centre-body">
           {terms && terms.length > 0 ? (
@@ -286,7 +304,7 @@ export function Workspace(p: Props) {
         </div>
         <div hidden={tab !== 'chats' || !!preview || !!report} className="centre-body">
           {chat && (
-            <ChatView key={chat.id} chat={chat} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} actions={runBtn} onOpenFile={openFile}
+            <ChatView key={chat.id} chat={chat} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} actions={runBtn} onOpenFile={openFile} onCopyChanges={() => chat.copy && setReport(COPY + chat.copy.id)}
               onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
           )}
         </div>
@@ -301,9 +319,10 @@ export function Workspace(p: Props) {
               : <GhMarkdown root={root} repo={repo} path={readme.path} text={readme.text} onOpenUrl={openInBrowser} onOpenFile={openFile} />}
           </div>
         </div>
+        {p.sendTarget && <SendToChat chat={p.sendTarget} terminal={() => (active ? handles.current.get(active) : undefined)} onSend={p.onSend} />}
       </div>
 
-      <Sessions root={root} repo={repo} chat={chat} chats={p.chats} pages={p.pages} blockedReason={blockedReason}
+      <Sessions root={root} repo={repo} chat={chat} chats={p.chats} pages={p.pages} blockedReason={blockedReason} canCopy={!['hq', 'claude', 'skills', 'agents', 'plugins'].includes(root) && git?.state === 'ok' && git.commits.length > 0}
         subs={subs} report={report} onOpenReport={(id) => guard(() => { setPreview(null); setReport(id) })} onSubStarted={() => guard(() => { setPreview(null); setReport(null); setTab('chats') })}
         onOpenChat={p.onOpenChat} onNewChat={p.onNewChat} onNew={() => { setPreview(null); setReport(null) }} />
     </div>

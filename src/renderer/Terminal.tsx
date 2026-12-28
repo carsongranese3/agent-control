@@ -6,13 +6,17 @@ import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
-import { escapeShellPath, guardKeys, isStrayKey } from './util'
+import { escapeShellPath, guardKeys, inCopy, isStrayKey } from './util'
 
 const api = window.agentControl
 const NO_GPU = new URLSearchParams(location.search).has('nogpu') // set by main only under test (e2e reads DOM rows)
 
 /** What the project Terminal tab's toolbar drives on the focused pane. */
-export interface TermHandle { find(): void; copyLastOutput(): Promise<boolean> }
+export interface TermHandle {
+  find(): void; copyLastOutput(): Promise<boolean>
+  selection(): { text: string; x: number; y: number } | null   // null while hidden; x, y: just under its last row, in the window
+  clearSelection(): void
+}
 
 interface Cmd { prompt: IMarker; out?: IMarker; end?: IMarker; exit?: number }
 
@@ -45,7 +49,7 @@ function lines(term: XTerm, from: number, to: number) {
 export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, project, onHandle, onCommands, inputId, label = 'Embedded claude terminal' }: {
   chatId: string; readOnly: boolean; autoFocus: boolean; onOpenUrl(url: string): void; label?: string
   inputId?: string                               // DOM id of the input, so callers can focus it (util.ts chatFocusId); set only for chats, which also get the stray-key guard
-  project?: { root: string; repo: string }       // enables file links (api.md §2 Terminal)
+  project?: { root: string; repo: string; dir?: string }   // enables file links (api.md §2 Terminal); dir = the chat's own copy
   onOpenFile?(path: string, line?: number): void
   onHandle?(h: TermHandle | null): void
   onCommands?(finished: number): void            // shell integration: finished commands so far
@@ -134,7 +138,7 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, p
         if (!found.length) return done(undefined)
         Promise.all(found.map((m) => {
           const k = `${cwd ?? ''}\0${m[0]}`
-          if (!known.has(k)) { if (known.size > 500) known.clear(); known.set(k, api.resolveTerminalLink(project.root, project.repo, m[0], cwd).catch(() => null)) }
+          if (!known.has(k)) { if (known.size > 500) known.clear(); known.set(k, api.resolveTerminalLink(project.root, project.repo, inCopy(project.dir, m[0]), cwd).catch(() => null)) }
           return known.get(k)!.then((r) => r && {
             range: { start: { x: m.index! + 1, y }, end: { x: m.index! + m[0].length, y } }, text: m[0],
             activate: () => cb.current.onOpenFile?.(r.path, r.line)
@@ -173,7 +177,17 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, p
     })()
 
     const openFind = () => { setFind((f) => ({ ...f, open: true })); requestAnimationFrame(() => findInput.current?.select()) }
-    cb.current.onHandle?.({ find: openFind, copyLastOutput: () => copyOutput([...cmds].reverse().find((c) => c.end)) })
+    cb.current.onHandle?.({
+      find: openFind, copyLastOutput: () => copyOutput([...cmds].reverse().find((c) => c.end)),
+      selection: () => {
+        const at = term.getSelectionPosition(), box = term.element?.querySelector('.xterm-screen')?.getBoundingClientRect()
+        if (!at || !box?.width) return null
+        return { text: term.getSelection(), x: box.left + (at.start.y === at.end.y ? at.start.x * box.width / term.cols : 0), y: box.top + (at.end.y - term.buffer.active.viewportY + 1) * box.height / term.rows }
+      },
+      clearSelection: () => term.clearSelection()
+    })
+    // xterm draws its own selection: announce it as the page does, for Send to chat (project terminals only).
+    if (onHandle) cleanups.push(term.onSelectionChange(() => host.current?.dispatchEvent(new Event('selectionchange', { bubbles: true }))).dispose)
     term.attachCustomKeyEventHandler((e) => {
       if (inputId && e.type === 'keydown' && isStrayKey(e)) { e.preventDefault(); return false } // preventDefault: no keypress either
       if (e.type !== 'keydown' || !e.metaKey) return true
@@ -202,7 +216,7 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, p
       term.dispose()
       searchRef.current = null
     }
-  }, [chatId, readOnly, autoFocus, project?.root, project?.repo]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chatId, readOnly, autoFocus, project?.root, project?.repo, project?.dir]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Find (api.md §2 Terminal): incremental, highlights every match.
   const opts = (): ISearchOptions => ({ caseSensitive: find.caseSensitive, regex: find.regex, wholeWord: find.wholeWord,

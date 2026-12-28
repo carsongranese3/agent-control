@@ -333,11 +333,11 @@ test('HQ entry is a card page (All of HQ, one card per area, Run checkup) over ~
 
 test('startChat prompt: validated; rejected prompts start nothing, a good one is the last argv', async () => {
   h = await launchWith({ setup: (f) => { mkdirSync(join(f.tmp, 'hq', 'school'), { recursive: true }) } })
-  const bad = ['', '   ', '-p x', '  --dangerously-skip-permissions', 'a\nb', 'a\u0000b', 'a\u001bb', 'x'.repeat(2001), 42 as unknown as string]
+  const bad = ['', '   ', '-p x', '  --dangerously-skip-permissions', 'a\rb', 'a\u0000b', 'a\u001bb', 'x'.repeat(4001), 42 as unknown as string]
   for (const p of bad) expect(await h.page.evaluate((x) => window.agentControl.startChat('hq', 'HQ', 'c', x), p)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } })
   await sleep(300)
   expect(stubLog(h).length).toBe(0)
-  expect(await h.page.evaluate(() => window.agentControl.startChat('hq', 'HQ', 'c', 'x'.repeat(2000)))).toMatchObject({ ok: true })
+  expect(await h.page.evaluate(() => window.agentControl.startChat('hq', 'HQ', 'c', 'x\n\t'.padEnd(4000, 'x')))).toMatchObject({ ok: true })
   await expect.poll(() => stubLog(h).length).toBe(1)
 })
 

@@ -8,7 +8,9 @@ import { GitHub } from './GitHub'
 import { Entry } from './Entry'
 import { Settings } from './Settings'
 import { Search } from './Search'
-import { chatFocusId, go, guardKeys, nextChat } from './util'
+import { UndoBar } from './UndoBar'
+import { chatFocusId, go, guardKeys, nextChat, nextNeedsYou, vtName } from './util'
+import type { SendFrom } from './SendToChat'
 import { AskDialog, guard, isUnsaved, useUnsaved } from './Unsaved'
 import { BrowserLayer, type BrowserRef, type EnsureReq, type OpenUrl } from './Browser'
 
@@ -61,6 +63,9 @@ export default function App() {
   const [reveal, setReveal] = useState<string | null>(null) // Browser that should come on screen (Settings: Show browsers)
   const [toShow, setToShow] = useState<string | null>(null) // the chat it belongs to, waiting for unsaved edits to clear
   const unsaved = useUnsaved()
+  const [note, setNote] = useState('') // a short status that goes by itself
+  const noteTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const flash = (text: string) => { setNote(text); clearTimeout(noteTimer.current); noteTimer.current = setTimeout(() => setNote(''), 2500) }
   const slot = useRef<HTMLDivElement | null>(null)
   const addBrowser = (b: BrowserRef) => setBrowsers((l) => l.some((x) => x.id === b.id) ? l : [...l, b])
   const lastOpen = useRef<Record<string, string>>({}) // project key -> the chat last opened there
@@ -102,6 +107,18 @@ export default function App() {
     })
     return () => clearTimeout(t)
   }, [view])
+
+  // Hand off: the fresh chat takes the old one's place, and its header card, only if that one was on screen.
+  const viewRef = useRef(view)
+  viewRef.current = view
+  useEffect(() => api.onHandedOff(({ from, chat }) => {
+    const v = viewRef.current
+    if (v?.kind !== 'chat' || v.chatId !== from) return
+    guard(() => go(() => {
+      setChats((cs) => (cs.some((c) => c.id === chat.id) ? cs : [...cs, chat]))
+      setView({ kind: 'chat', chatId: chat.id, vt: vtName('card', from), prev: v.prev })
+    }, null))
+  }), [])
 
   // The open chat vanished (self-exit 0, ended elsewhere): back to its project view (spec §11).
   useEffect(() => {
@@ -156,15 +173,15 @@ export default function App() {
   }
 
   const starting = useRef(false) // right after launch a start waits for the login shell; a second click must not start a second chat
-  async function newChat(root: string, repo: string, name?: string, prompt?: string) {
+  async function newChat(root: string, repo: string, name?: string, prompt?: string, ownCopy?: boolean) {
     if (starting.current) return false
     starting.current = true
-    try { return await startNew(root, repo, name, prompt) } finally { starting.current = false }
+    try { return await startNew(root, repo, name, prompt, ownCopy) } finally { starting.current = false }
   }
-  async function startNew(root: string, repo: string, name?: string, prompt?: string) {
+  async function startNew(root: string, repo: string, name?: string, prompt?: string, ownCopy?: boolean) {
     setError(null)
     setLastProj({ root, name: repo })
-    const r = await api.startChat(root, repo, name, prompt, browsers.find((b) => !b.chatId && b.root === root && b.repo === repo)?.id)
+    const r = await api.startChat(root, repo, name, prompt, browsers.find((b) => !b.chatId && b.root === root && b.repo === repo)?.id, ownCopy || undefined)
     if (!r.ok) {
       setError(r.error.code === 'REPO_GONE' ? 'That repo is gone.' : r.error.message)
       return false
@@ -195,6 +212,31 @@ export default function App() {
   const openFromBoard = (chatId: string) => go(() => setView({ kind: 'chat', chatId, prev: null }), null)
   const openFromWs = (chatId: string) =>
     go(() => setView({ kind: 'chat', chatId, prev: view?.kind === 'chat' ? view.prev : view }), null)
+  // ⌘J, taken like ⌘K (Search.tsx): in the capture phase, so xterm never sees the key.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'j') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.repeat || document.querySelector('dialog:modal')) return
+      const next = nextNeedsYou(chatsRef.current, view?.kind === 'chat' ? view.chatId : undefined)
+      if (next) guard(() => openFromBoard(next.id))
+      else flash('Nothing else needs you')
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [view])
+  const sending = useRef(false) // a double-click must not paste twice
+  // Send to chat: nothing is sent if unsaved edits are kept; the opened chat covers the source, so its preview or report closes.
+  const sendTo = (chatId: string, text: string, from: SendFrom | undefined, sent: () => void) => guard(async () => {
+    if (sending.current) return
+    sending.current = true
+    const ok = await api.sendToChat(chatId, text, from).catch(() => false)
+    sending.current = false
+    if (!ok) return flash("That chat can't take text right now")
+    sent()
+    openFromWs(chatId)
+  })
   const openProject = (root: string, repo: string, vt?: string, file?: string) =>
     guard(() => go(() => setView({ kind: 'project', root, repo, vt, file, prev: null }), 'project-h1'))
 
@@ -334,6 +376,7 @@ export default function App() {
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && (p.name === wsRepo || wsRoot === 'hq'))}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
             onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
+            sendTarget={current ?? mine.find((c) => wsKey && c.id === lastOpen.current[wsKey])} onSend={sendTo}
             onEnd={() => { if (current) endOpen(current) }}
           />
         ) : isListed(tab) ? (
@@ -360,6 +403,8 @@ export default function App() {
           { name: 'GitHub', open: () => openTab('github') },
           { name: 'Settings', open: () => openTab('settings') }
         ]} />
+      <UndoBar onOpen={(id) => guard(() => openFromWs(id))} />
+      {note && <p className="banner flash" role="status">{note}</p>}
       <AskDialog />
     </div>
   )

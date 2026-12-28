@@ -101,7 +101,7 @@ test('two chats asking: a second click where Deny was never answers the other ch
   await expect.poll(() => asks(b.id)).toBe(1)
   await h.page.setViewportSize({ width: 900, height: 800 }) // one column: the second card moves into the first's place
   const deny = card(h, 'aye').getByRole('button', { name: 'Deny', exact: true })
-  await sleep(700)
+  await sleep(1700) // the resize moved the card: its next tick (1 s) sees that, then clicks count again after 500 ms
   const box = (await deny.boundingBox())!
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
   await h.page.mouse.click(x, y)

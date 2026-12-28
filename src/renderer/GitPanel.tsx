@@ -48,8 +48,11 @@ function Graph({ commits, branch }: { commits: GitCommit[]; branch: string | nul
   )
 }
 
-export function GitPanel({ root, repo, git, refresh, onOpenFile }: {
-  root: string; repo: string; git: GitState | null; refresh(): void; onOpenFile(path: string): void
+/** A Changes row's element id: closing its diff goes back to it. */
+export const changeId = (path: string, staged: boolean) => `gc:${staged ? 's' : 'w'}:${path}`
+
+export function GitPanel({ root, repo, git, refresh, onOpenDiff }: {
+  root: string; repo: string; git: GitState | null; refresh(): void; onOpenDiff(path: string, staged: boolean, fromKey: boolean): void
 }) {
   const [open, setOpen] = useState(false)
   const [changesOpen, setChangesOpen] = useState(true)
@@ -83,7 +86,7 @@ export function GitPanel({ root, repo, git, refresh, onOpenFile }: {
 
   const onChange = (c: GitChange) => (
     <li key={`${c.path}:${c.staged}`}>
-      <button className={`gchange ${gitClass(c.status)}`} disabled={c.status === 'D'} onClick={() => onOpenFile(c.path)}
+      <button id={changeId(c.path, c.staged)} className={`gchange ${gitClass(c.status)}`} onClick={(e) => onOpenDiff(c.path, c.staged, e.detail === 0)}
         title={c.path} aria-label={`${c.path}, ${c.status}${c.staged ? ', staged' : ''}`}>
         <span className="gname">{base(c.path)}</span>
         {dir(c.path) && <span className="gdir">{dir(c.path)}</span>}

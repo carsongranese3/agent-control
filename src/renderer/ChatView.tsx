@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Chat, ChatCommand } from '../shared/types'
+import { CopyBar } from './Copies'
 import { Terminal } from './Terminal'
 import { Chevron } from './GitPanel'
-import { laneOf, statusLabel, waitingText } from '../shared/status'
+import { laneOf, statusLabel, stuckText, waitingText } from '../shared/status'
 import { elapsed, useNow, vtName } from './util'
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
   onEnd(): void
   onOpenUrl(url: string): void
   onOpenFile?(path: string, line?: number): void  // a file path the terminal printed (api.md §2 Terminal)
+  onCopyChanges(): void // its own copy's diff
   actions?: ReactNode   // shown just left of End chat (Run this repo)
 }
 
@@ -69,18 +71,33 @@ function Commands({ chatId }: { chatId: string }) {
   )
 }
 
-export function ChatView({ chat, vt, backLabel, onBack, onEnd, onOpenUrl, onOpenFile, actions }: Props) {
+const StuckPill = ({ stuck }: { stuck: NonNullable<Chat['stuck']> }) => <span className="pill stuck">{stuckText(stuck, useNow())}</span>
+
+/** Hand off (specs/top-ten.md 10): Claude writes a summary, main starts a fresh chat from it and ends this one. */
+function HandOff({ chat }: { chat: Chat }) {
+  const [failed, setFailed] = useState(false)
+  const why = chat.status === 'unknown' ? 'Chat status is off' : chat.status === 'working' ? 'Claude is still working' : chat.noTyping ? 'Answer Claude first' : chat.needsReason === 'new' ? 'Nothing to hand off yet' : undefined
+  return (
+    <button className="btn ghost" disabled={!chat.handingOff && !!why} aria-disabled={!!chat.handingOff /* not disabled: that would drop the keyboard focus */} title={chat.handingOff ? 'Claude is writing its summary' : why ?? (failed ? "This chat can't be handed off right now" : 'Start a fresh chat from a summary of this one')}
+      onClick={async (e) => { if (e.detail < 2 && !chat.handingOff) setFailed(!(await api.handOff(chat.id).catch(() => false))) }}>{chat.handingOff ? 'Handing off…' : failed && !why ? "Can't hand off now" : 'Hand off'}</button>
+  )
+}
+
+export function ChatView({ chat, vt, backLabel, onBack, onEnd, onOpenUrl, onOpenFile, onCopyChanges, actions }: Props) {
   const exited = chat.status === 'exited'
-  const project = useMemo(() => ({ root: chat.root, repo: chat.repo }), [chat.root, chat.repo])
+  const [from, setFrom] = useState(vt) // the card (or handed-off chat) it opened out of; then its own name, so Back finds its row
+  useEffect(() => { const t = setTimeout(() => setFrom(undefined), 600); return () => clearTimeout(t) }, [])
+  const project = useMemo(() => ({ root: chat.root, repo: chat.repo, dir: chat.copy?.dir }), [chat.root, chat.repo, chat.copy?.dir])
   return (
     <div className="chatview">
       <div className="toprow">
         <BackButton label={backLabel} onClick={onBack} />
-        <span className="pactions">{actions}<button className="btn ghost" onClick={(e) => { if (e.detail < 2) onEnd() /* a double-click must not end the next chat too */ }}>{exited ? 'Dismiss' : 'End chat'}</button></span>
+        <span className="pactions">{actions}{!exited && <HandOff chat={chat} />}<button className="btn ghost" onClick={(e) => { if (e.detail < 2) onEnd() /* a double-click must not end the next chat too */ }}>{exited ? 'Dismiss' : 'End chat'}</button></span>
       </div>
-      <div className={`card headcard ${laneOf(chat) === 'answer' ? 'needs' : ''}`} style={{ viewTransitionName: vt ?? vtName('card', chat.id) }}>
+      <div className={`card headcard ${laneOf(chat) === 'answer' ? 'needs' : ''}`} style={{ viewTransitionName: from ?? vtName('card', chat.id) }}>
         <h1 id="chat-h1" tabIndex={-1}>{chat.title}</h1>
-        <span className="pills"><span className="pill">{chat.repo}</span><span className="pill">{chat.status === 'working' && chat.waitingOn ? waitingText(chat.waitingOn) : statusLabel(chat)}</span></span>
+        <span className="pills"><span className="pill">{chat.repo}</span><span className="pill">{chat.status === 'working' && chat.waitingOn ? waitingText(chat.waitingOn) : statusLabel(chat)}</span>{chat.stuck && <StuckPill stuck={chat.stuck} />}</span>
+        {chat.copy && <CopyBar chat={chat} onChanges={onCopyChanges} />}
       </div>
       {exited && <p className="banner" role="status">This chat exited (code {chat.exitCode ?? '?'}).</p>}
       <Commands chatId={chat.id} />

@@ -165,7 +165,7 @@ describe('ChatManager Stop with work in flight', () => {
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou: (c) => needs.push(c), onRemoved() {} }, async () => [])
     // bypass pty: register an entry directly
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], fails: new Map(), seq: 0, lastHook: 0 })
     m.hook('c', { event: 'SubagentStart', agentId: 'a' })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(10_000)
@@ -185,7 +185,7 @@ describe('ChatManager Stop with work in flight', () => {
     vi.useFakeTimers()
     const m = new ChatManager({ onChange() {}, onData() {}, onNeedsYou() {}, onRemoved() {} }, async () => [5])
     const chat = { id: 'c', status: 'working', statusSince: 0 } as never
-    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], seq: 0, lastHook: 0 })
+    ;(m as never as { entries: Map<string, unknown> }).entries.set('c', { chat, proc: { pid: 1 }, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], fails: new Map(), seq: 0, lastHook: 0 })
     m.hook('c', { event: 'Stop' })
     await vi.advanceTimersByTimeAsync(4_000)
     m.hook('c', { event: 'PreToolUse' })

@@ -30,13 +30,14 @@ function highlightLang(ext: string, text: string): string | null {
   try { return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value } catch { return null }
 }
 
-interface MdProps { root: string; repo: string; path: string; text: string; onOpenUrl(url: string): void; onOpenFile(path: string): void; images?: boolean }
+interface MdProps { root: string; repo: string; path: string; text: string; onOpenUrl(url: string): void; onOpenFile(path: string): void; images?: boolean; send?: string }
 
 // GitHub-style markdown: GFM plus raw HTML, sanitized with rehype-sanitize's default schema (GitHub's own allow-list:
 // no scripts, styles, iframes or event handlers; only http(s)/mailto links). http(s) links open in the Browser tab,
 // repo links in the preview; repo images load through readFile (confined in main), remote ones directly.
+// send: its text can be sent to a chat (SendToChat.tsx), from this path.
 // images=false (subagent reports: model output that may echo web pages): images show only their alt text, so nothing loads without a click.
-export function GhMarkdown({ root, repo, path, text, onOpenUrl, onOpenFile, images = true }: MdProps) {
+export function GhMarkdown({ root, repo, path, text, onOpenUrl, onOpenFile, images = true, send }: MdProps) {
   const dir = path.split('/').slice(0, -1).join('/')
   const components = useMemo<Components>(() => ({
     a: ({ href, children }) => (
@@ -56,7 +57,7 @@ export function GhMarkdown({ root, repo, path, text, onOpenUrl, onOpenFile, imag
   }), [root, repo, dir, onOpenUrl, onOpenFile, images])
   const { meta, body } = useMemo(() => splitFrontmatter(text), [text])
   return (
-    <div className="md">
+    <div className="md" data-send={send}>
       {meta.length > 0 && (
         <table className="fm" aria-label="Frontmatter"><tbody>
           {meta.map(([k, v], i) => <tr key={i}><th scope="row">{k}</th><td>{v}</td></tr>)}
@@ -156,7 +157,7 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
         : file.state !== 'text' ? <p className="muted note">{MSG[file.state]}</p>
         : (
           editing && canEdit ? (
-            <textarea className="code editor" aria-label="File contents" spellCheck={false} value={text} autoFocus
+            <textarea className="code editor" data-send={path} aria-label="File contents" spellCheck={false} value={text} autoFocus
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); e.currentTarget.blur() } // keep unsaved edits: Esc only leaves the field
@@ -165,7 +166,7 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
           ) : (
           <>
             {/\.(md|markdown)$/i.test(path)
-              ? <GhMarkdown root={root} repo={repo} path={path} text={text} onOpenUrl={onOpenInBrowser} onOpenFile={onOpenFile} />
+              ? <GhMarkdown root={root} repo={repo} path={path} send={path} text={text} onOpenUrl={onOpenInBrowser} onOpenFile={onOpenFile} />
               : <CodeBlock path={path} text={text} line={line} />}
             {file.truncated && <p className="muted note">Showing the first 256 KB of this file.</p>}
           </>
@@ -206,7 +207,7 @@ function CodeBlock({ path, text, line }: { path: string; text: string; line?: nu
   const markEl = useRef<HTMLSpanElement>(null)
   useEffect(() => { markEl.current?.scrollIntoView({ block: 'center' }) }, [mark])
   return (
-    <pre className="code" ref={pre} style={{ position: 'relative' }}>
+    <pre className="code" data-send={path} ref={pre} style={{ position: 'relative' }}>
       {mark && <span ref={markEl} className="codeline" aria-hidden="true" style={{ top: mark.top, height: mark.height }} />}
       {html === null ? text : <code dangerouslySetInnerHTML={{ __html: html }} />}
     </pre>

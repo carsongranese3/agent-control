@@ -17,7 +17,7 @@ One user who keeps Claude Code chats **short and throwaway**, writes decisions t
 
 ## Chat card anatomy
 
-This is the mockup's anatomy. Built so far: status, clock, title, repo, Open/End and Dismiss (exited chats), and since 2026-12-16 a running-subagent line (`⎇ type · m:ss +N`) plus the Sessions pane's **Subagents** half; subagent timeline bars, the context meter, Allow/Deny and Hand off are "Later" (see `CLAUDE.md`).
+This is the mockup's anatomy. Built so far: status, clock, title, repo, Open/End and Dismiss (exited chats), and since 2026-12-16 a running-subagent line (`⎇ type · m:ss +N`) plus the Sessions pane's **Subagents** half; subagent timeline bars and the context meter are "Later" (see `CLAUDE.md`). Allow/Deny shipped 2026-12-26, Hand off 2026-12-28 (in the open chat's top row, not on the card).
 
 Status and a live clock (elapsed time, shown only while Working; v2), title, repo, the pending tool call for a permission ask, subagent timeline rows (name | bar over the last 5 min | duration; running bars have animated stripes), a context meter, and inline actions:
 - permission ask: **Deny** / **Allow** (sends the answer to the chat's terminal)
@@ -25,6 +25,8 @@ Status and a live clock (elapsed time, shown only while Working; v2), title, rep
 - working with context at 60% or more: **Hand off**
 
 **Permission request (2026-12-26):** in the row: what it wants ("Wants to run"), the whole request in a `--term` box that never scrolls, and Allow then Deny as ghost buttons, level with the request's end (neither is the default; Deny sits where Open was). **Resume list:** last on the page, ghost buttons. **⌘K search:** a 560px modal at 12vh, `--surface` with a `#3A3D46` border, radius 14; results in groups, chats first with their lane's dot; the selected row is `#2C2F37` with amber text. No open or close animation.
+
+**Top ten (2026-12-28):** existing parts only, no new colours. Questions sit in the amber row like a permission request, with radios or checkboxes and one ghost **Send**. The **Undo bar** (`.undobar`) floats at the bottom centre for 8 s, and `.flash` messages sit just above it. A copy's branch is a mono pill in the chat header beside ghost **Changes** and **Merge**. A button that is busy uses `aria-disabled`, not `disabled`, so it keeps the keyboard focus.
 
 ## Logo
 

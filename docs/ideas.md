@@ -6,12 +6,8 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Ending and switching chats
 
-- **Next chat that needs you** · S
-  A shortcut (say ⌘J) that jumps to the longest-waiting chat, in the order End chat uses. Clear the whole queue without going back to the board.
 - **⌘1–⌘9 for open chats** · S
   Switch chats the way you switch browser tabs, plus ⌘N for a new chat in the current project and ⌘W to end one.
-- **Undo End chat** · M
-  End chat stops the chat at once, even mid-task. Show "Chat ended · Undo" for a few seconds, and resume the session if you click it. Better than an "Are you sure?" box every time.
 - **Clear finished** · S
   One button on the Finished group that ends every chat in it.
 
@@ -39,8 +35,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Keeping context when chats end
 
-- **Hand off** · L
-  When a chat gets long, one button writes a short summary and starts a fresh chat with it. Already on the "Later" list, and it fits how you work better than long chats do.
 - **Context meter** · M
   A thin bar showing how full a chat's context is, so you know when to hand off. Check first that reading it doesn't replace your own status line.
 - **What happened today** · M
@@ -50,16 +44,10 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Reviewing and shipping changes
 
-- **See the diff** · M
-  Click a file in Source control to see what changed, in colour. Now you can commit from the app but can't review there.
 - **What this chat changed** · M
   A list of the files a chat edited, next to its Commands list. Tells two chats in one repo apart.
-- **Uncommitted and unpushed on project cards** · S
-  A small mark such as "3 changed · 2 to push" on each project card, so work doesn't get forgotten.
 - **Two chats, one repo warning** · S
   Tell you when you start a second chat in a repo where another is Working, since they can overwrite each other.
-- **Worktrees** · L
-  The full fix for that: give a chat its own copy of the repo, then merge or discard it. Already on the "Later" list.
 - **CI status** · M
   Show whether the last push passed its GitHub checks, with **Fix it** to start a chat on the failure.
 
@@ -94,12 +82,10 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 # Round 2
 
-**Best of this round:** Send to chat, Stuck chat alert, Dev server status.
+**Best of this round:** Dev server status.
 
 ## Talking to chats
 
-- **Send to chat** · M
-  Select text in a file preview, terminal or subagent report and click **Send to chat**. It is typed into the open chat with its file and line, ready for you to add a question.
 - **Reply from the board** · M
   A one-line reply box on a chat that is waiting for input, for answers like "yes" or "go with the second one".
 - **Drag a file from the tree into a chat** · S
@@ -111,8 +97,6 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 ## Catching problems early
 
-- **Stuck chat alert** · M
-  Flag a chat that has been Working for a long time with no new command or output, or that keeps failing the same command.
 - **Failed command mark on the card** · S
   The chat's Commands list has ✓ and ✗. Show "2 failed" on the board card too.
 - **Leftover processes** · M
@@ -175,7 +159,7 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 ## Bold ones
 
 - **Race two chats** · L
-  Give the same task to two chats in separate worktrees, compare the results, and keep one. Needs Worktrees first.
+  Give the same task to two chats in separate worktrees, compare the results, and keep one. Own copy already gives each chat its worktree.
 - **Chat relay** · L
   Set up steps once (build, review, fix), and each finished chat starts the next.
 - **Morning screen** · L
@@ -187,7 +171,7 @@ Written 2026-12-26. Nothing here is decided or built. Pick one and run it throug
 
 From four subagents: similar tools, Claude Code's own features, friction in the app, and original ideas.
 
-**Best of this round:** Suggested chats, Read the plan properly, Pick a direction.
+**Best of this round:** Read the plan properly, Pick a direction.
 
 ## Small things that slow you down
 
@@ -210,12 +194,8 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 
 ## Working with Claude
 
-- **Suggested chats** · M
-  When Claude spots something outside the current task, it offers a **Start chat** card with the prompt already written. Suits short chats. (From the Claude desktop app)
 - **Read the plan properly** · M
   Show a chat's plan as formatted text in the centre, with **Start a fresh chat with this plan**. (From Claude desktop and Conductor)
-- **Answer Claude's questions on the card** · M
-  Show a multiple-choice question with its options as buttons. Less risky than Allow / Deny, so it could come first.
 - **Branch off this chat** · M
   Open a second chat that knows everything the first one does, to try another approach.
 - **Bigger prompt box** · M
@@ -230,7 +210,7 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 ## Reviewing
 
 - **Comment on lines of the diff** · M
-  Click changed lines, leave notes, and send them to the chat together. Needs See the diff first. (From Claude desktop)
+  Click changed lines, leave notes, and send them to the chat together. The diff view is there to build on. (From Claude desktop)
 - **Commit only this chat's files** · M
   Tick just the files one chat edited, so two chats in one repo don't end up in one commit. Files changed by shell commands would be missed.
 - **Open ports on cards** · M
@@ -270,8 +250,6 @@ From four subagents: similar tools, Claude Code's own features, friction in the 
 
 Checked against the official docs and `claude` 2.1.358 on 2026-12-26, except where noted. None of it has been tried in the app.
 
-- **Undo End chat:** possible with `--resume`; the app already keeps each chat's session id (`src/main/resume.ts`).
-- **Worktrees:** `claude --worktree` makes the separate copy, so this may be smaller than L.
 - **Context meter:** partly. Hooks give the size of the context window but not how much is used; that is in the status line data.
 - **Usage limit warning:** partly. Reported to be only in the status line data, so the app would have to wrap your own status line. Not double-checked.
 - **Check on chats from your phone:** `claude --remote-control` may do this without a server of our own. Check its login and security first.

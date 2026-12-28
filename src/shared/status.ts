@@ -22,3 +22,7 @@ export function statusLabel(c: Pick<Chat, 'status' | 'needsReason' | 'needsTool'
 
 /** `Waiting on <what>` for a chat whose turn is over but whose background work isn't. */
 export const waitingText = (w: NonNullable<Chat['waitingOn']>) => `Waiting on ${w.text ?? (w.count === 1 ? '1 command' : `${w.count} commands`)}`
+
+/** Why a Working chat is flagged (Chat.stuck). */
+export const stuckText = (s: NonNullable<Chat['stuck']>, now: number) =>
+  s.kind === 'repeating' ? 'Same command failed 3 times' : `No activity for ${Math.max(1, Math.floor((now - s.since) / 60_000))} min`

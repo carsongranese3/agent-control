@@ -15,6 +15,14 @@ export function nextChat(chats: Chat[], ended: Chat): Chat | undefined {
     .sort((a, b) => rank(a) - rank(b) || a.statusSince - b.statusSince)[0]
 }
 
+/** ⌘J: the chat that has waited longest for you, in any project: Needs an answer, then Finished; pressed again, the next one. */
+export function nextNeedsYou(chats: Chat[], onScreen?: string): Chat | undefined {
+  const rank = (c: Chat) => (laneOf(c) === 'answer' ? 0 : 1)
+  const list = chats.filter(isNeeds).sort((a, b) => rank(a) - rank(b) || a.statusSince - b.statusSince)
+  const next = list[(list.findIndex((c) => c.id === onScreen) + 1) % list.length] // from a waiting chat: the one after it, so every one gets its turn
+  return next?.id === onScreen ? undefined : next
+}
+
 /** Backslash-escape a path for a shell prompt, like iTerm: anything but plain path characters, incl. unicode spaces (U+202F in screenshot names). */
 export const escapeShellPath = (p: string) => p.replace(/\p{Cc}/gu, '').replace(/[^\p{L}\p{M}\p{N}_\-.,:/@%+=~]|\p{Zs}/gu, '\\$&')
 
@@ -101,6 +109,9 @@ export function pollFocused(fn: () => void) {
   return () => { clearInterval(id); window.removeEventListener('focus', fn) }
 }
 
+/** A path a chat printed -> repo-relative: one in its own copy is in the copy's folder. Absolute paths stay. */
+export const inCopy = (dir: string | undefined, path: string) => (dir && !path.startsWith('/') ? `${dir}/${path}` : path)
+
 export const sameProject = (c: Chat, root: string, repo: string) => c.root === root && c.repo === repo
 
 // A markdown link/image target -> repo-relative path, as GitHub resolves it: relative to the file's folder, `/` = repo root.
@@ -151,4 +162,10 @@ export function splitFrontmatter(text: string): { meta: [string, string][]; body
     else if (line.trim() && meta.length) meta[meta.length - 1][1] = `${meta[meta.length - 1][1]} ${line.trim()}`.trim()
   }
   return meta.length ? { meta, body: text.slice(m[0].length) } : { meta: [], body: text }
+}
+
+/** After a modal closes: Chromium focuses an edit box behind it without its caret, and typing then does nothing. Focus it again. */
+export function wakeField() {
+  const field = document.activeElement
+  if (field instanceof HTMLTextAreaElement) { field.blur(); field.focus() }
 }

@@ -26,6 +26,7 @@ export interface Project {
 
 /** A main-agent permission request the board can answer (memory only). */
 export interface PermissionAsk {
+  questions?: AskQuestion[]    // AskUserQuestion: answered with answerQuestion, never with Allow; absent when clipped
   id: string                   // app-made UUID
   tool: string
   detail: string               // what is asked, control and bidi characters made visible
@@ -50,6 +51,9 @@ export interface Chat {
   startedAt: number
   exitCode?: number            // present only when status === 'exited'
   subagents?: { running: number; type: string; since: number }   // running subagents: count, and the latest-started one's agent_type and start (epoch ms); absent when none
+  stuck?: { kind: 'quiet' | 'repeating'; since: number }   // Working, but nothing has happened for 10 min, or one command failed 3 times in a row; absent when not
+  copy?: { id: string; branch: string; dir: string }   // it runs in its own copy of the repo (Copy.id); dir = the copy's folder, repo-relative
+  handingOff?: true            // Hand off was pressed and Claude's summary hasn't come yet (cleared when its turn ends)
   running?: { text: string; since: number }   // latest-started in-flight non-background Bash command: text = description if non-empty, else command; since = epoch ms; absent when none
 }
 
@@ -204,6 +208,29 @@ export type DeviceId = keyof typeof DEVICES
 /** device null = Desktop (no emulation). */
 export type BrowserEmulate = BrowserTabRef & { device: DeviceId | null; landscape: boolean }
 
+// ---- Top ten (specs/top-ten.md, docs/api.md §10)
+export interface AskQuestion { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }   // display text; answers go back as option indexes
+export interface GitDiffLine { kind: ' ' | '+' | '-' | '@'; old?: number; new?: number; text: string }   // '@' = a hunk header or, in a copy's diff, a file header
+export type GitDiff =
+  | { state: 'ok'; lines: GitDiffLine[]; truncated: boolean }   // truncated: over 256 KB, the start is shown
+  | { state: 'binary' | 'none' | 'gone' | 'invalid' | 'unavailable' }   // none = nothing changed any more
+export interface GitCount { root: string; name: string; changed: number; ahead: number }   // changed = distinct paths
+export interface EndedChat { id: string; repo: string; title: string; wasWorking: boolean }   // id = the ended chat's; for undoEnd
+export interface Suggestion { id: string; root: string; repo: string; title: string; reason: string; prompt: string; from: string; at: number }   // from = title of the chat that suggested it
+/** A chat's own copy of a repo: a git worktree the app made. */
+export interface Copy {
+  id: string                   // app-made UUID, the only thing the renderer sends back
+  root: string
+  repo: string
+  branch: string
+  chatId: string | null        // the open chat in it; null = kept after its chat ended
+  title: string                // that chat's title
+  changed: number              // uncommitted paths in the copy
+  commits: number              // commits on its branch that the repo's current branch lacks
+  ignored: number              // ignored files and folders in it, node_modules aside: Discard deletes them too
+}
+export type MergeResult = { ok: true } | { ok: false; reason: 'needs_message' | 'conflict' | 'failed'; message: string }
+
 // docs/api.md §2: the shape of window.agentControl
 export interface AgentControlApi {
   refresh(): Promise<{ projects: Project[]; appState: AppState }>
@@ -220,7 +247,9 @@ export interface AgentControlApi {
   gitStatus(root: string, repo: string): Promise<GitState>
   gitCommit(root: string, repo: string, message: string): Promise<GitResult>
   gitPush(root: string, repo: string): Promise<GitResult>
-  startChat(root: string, repo: string, name?: string, prompt?: string, browserId?: string): Promise<Result<Chat>>  // browserId: the project Browser this chat takes over (§9)
+  gitDiff(root: string, repo: string, path: string, staged: boolean): Promise<GitDiff>   // path must be one gitStatus lists now
+  gitCounts(): Promise<GitCount[]>                                                        // listed projects git could read; never fetches
+  startChat(root: string, repo: string, name?: string, prompt?: string, browserId?: string, ownCopy?: boolean): Promise<Result<Chat>>  // browserId: the project Browser this chat takes over (§9)
   endChat(chatId: string): Promise<void>
   dismissChat(chatId: string): Promise<void>
   listResumable(): Promise<ResumableChat[]>
@@ -229,6 +258,21 @@ export interface AgentControlApi {
   dismissResumable(id: string): Promise<void>
   listChats(): Promise<Chat[]>
   answerPermission(chatId: string, askId: string, allow: boolean): Promise<boolean> // false: that ask is no longer open
+  answerQuestion(chatId: string, askId: string, picks: number[][]): Promise<boolean>   // picks[i] = chosen option indexes of questions[i]
+  sendToChat(chatId: string, text: string, from?: { path: string; line?: number; endLine?: number }): Promise<boolean>   // pasted, never submitted
+  onChatEnded(cb: (e: EndedChat) => void): Unsubscribe                 // End chat (or Hand off) ended a chat undoEnd can bring back
+  undoEnd(id: string): Promise<Result<Chat>>
+  listSuggestions(): Promise<Suggestion[]>                             // oldest first
+  onSuggestionsChanged(cb: (list: Suggestion[]) => void): Unsubscribe
+  startSuggestion(id: string): Promise<Result<Chat>>                   // main holds the prompt; removes the card once started
+  dismissSuggestion(id: string): Promise<void>
+  listCopies(root: string, repo: string): Promise<Copy[]>
+  onCopiesChanged(cb: () => void): Unsubscribe                         // refetch listCopies
+  copyDiff(id: string): Promise<GitDiff>                               // everything the copy changed, commits and uncommitted
+  mergeCopy(id: string, message?: string): Promise<MergeResult>        // message commits the copy's uncommitted work first
+  discardCopy(id: string): Promise<GitResult>                          // the renderer asks first; refused while a chat is open in it
+  handOff(chatId: string): Promise<boolean>                            // asks the chat for its summary; false = it can't take text now
+  onHandedOff(cb: (m: { from: string; chat: Chat }) => void): Unsubscribe
   setViewedChat(chatId: string | null): void
   onChatsChanged(cb: (chats: Chat[]) => void): Unsubscribe
   chatCommands(chatId: string): Promise<ChatCommand[]>                 // oldest to newest, running included; unknown chat: []

@@ -88,6 +88,18 @@ test('a malformed file is ignored; every field is validated; duplicates dropped'
   expect(loadOpenChats(f)).toEqual([good])
 })
 
+test('a chat in its own copy keeps the copy id; a bad one drops the record, so it never resumes in the main folder', () => {
+  const f = file()
+  const o = new OpenChats(f)
+  o.started(A, { ...meta(), copy: B }); o.hook(A, prompt())
+  expect(o.usesCopy(B)).toBe(true)
+  expect(new OpenChats(f).get(A)?.copy).toBe(B)
+  writeFileSync(f, readFileSync(f, 'utf8').replace(B, '../x'))
+  expect(loadOpenChats(f)).toEqual([])
+  o.ended(A)
+  expect(o.usesCopy(B)).toBe(false)
+})
+
 test('a failed write leaves the old file whole', () => {
   const f = file()
   const o = new OpenChats(f)

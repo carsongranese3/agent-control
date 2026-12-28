@@ -12,7 +12,7 @@ html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 14px/1.4 "Geist Variable", Geist, system-ui, sans-serif; }
 button, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
-button:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+button:disabled, .btn[aria-disabled="true"], select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--needs); outline-offset: 2px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .mono { font-family: var(--mono); }
@@ -82,7 +82,7 @@ h1:focus { outline: none; }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 8px; font-size: 13px; background: none; }
 .ghost { border: 1px solid #3A3D46; }
-.ghost:hover:not(:disabled) { border-color: #5A5E6A; }
+.ghost:hover:not(:disabled, [aria-disabled="true"]) { border-color: #5A5E6A; }
 .solid { background: var(--needs); border-color: var(--needs); color: #1A1406; font-weight: 600; }
 .solid:hover:not(:disabled) { background: var(--needs-hi); border-color: var(--needs-hi); }
 .big { min-height: 44px; padding: 0 18px; font-size: 14px; }
@@ -187,7 +187,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .gchanges { list-style: none; margin: 0; padding: 0; }
 .gchange { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 0 10px 0 22px; background: none; border: 0; border-radius: 6px; text-align: left; overflow: hidden; white-space: nowrap; }
 .gchange:hover:not(:disabled) { background: #202228; }
-.gchange:disabled { opacity: 1; cursor: default; text-decoration: line-through; }
+.gchange.git-del .gname { text-decoration: line-through; }
 .gname { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
 .gdir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
 .gchange .tstat { margin-left: auto; }
@@ -284,6 +284,15 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .preview { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .ppath { font-size: 12px; overflow-wrap: anywhere; }
 .code { margin: 0; padding: 14px 16px; background: var(--term); border: 1px solid #24262D; border-radius: 12px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Diff: old and new line number, sign, text; the numbers and sign stay out of a copied selection. */
+.diff { padding: 8px 0; }
+.dl { display: grid; grid-template-columns: 6ch 6ch 3ch minmax(0, 1fr); }
+.dl > .dn { padding-right: 1ch; text-align: right; color: var(--faint); user-select: none; }
+.dl > .ds { text-align: center; user-select: none; }
+.dl > .dt { min-height: 1.5em; padding-right: 16px; }
+.dl.add { background: #73C9911F; } .dl.add > .ds { color: var(--git-add); }
+.dl.del { background: #E573731F; } .dl.del > .ds { color: var(--git-del); }
+.dl.hunk { display: block; padding: 4px 16px; color: var(--muted); background: #1B1D23; }
 .editor { flex: 1; min-height: 360px; resize: none; color: var(--text); white-space: pre; overflow: auto; }
 .unsaved { align-self: center; font-size: 12px; }
 .md { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; color: var(--text); }
@@ -321,7 +330,8 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
   main { padding: 20px; }
   .sidebar, .sbtoggle { display: none; }
   .ws { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
-  .pane { overflow: visible; }
+  .pane { overflow: visible; min-height: auto; }
+  .centre-body, .centre-body .chatview { flex: none; }
   .sessions { overflow: visible; } .shalf { flex: none; overflow: visible; }
   .term { min-height: 440px; }
 }
@@ -398,7 +408,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 /* Chats page: one row per chat, grouped by whose move it is. */
 .chathead { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
 .boardhead .chathead h1 { flex: 1 0 auto; font-size: 26px; }
-.chathead .quick { flex: 0 1 500px; flex-wrap: nowrap; }
+.chathead .quick { flex: 0 1 570px; flex-wrap: nowrap; }
 .chathead .quick select { flex: 0 1 150px; min-width: 0; }
 .chathead .prompt { flex: 1 1 150px; min-width: 0; }
 .chathead .field { min-height: 36px; padding-block: 0; border-radius: 8px; }
@@ -420,6 +430,18 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .crow .perm .actions { align-self: end; } /* beside the request's last line: Allow is never on screen without the end of it */
 .crow .perm .status { color: var(--needs); }
 .crow .perm pre { border-color: #5A4720; }
+.stuck { color: var(--needs); }
+.q { display: flex; flex-direction: column; gap: 4px; }
+.q + .q { margin-top: 8px; }
+/* like .perm pre: every character of a question and its options is on screen, in order */
+.qtext, .qopt span { direction: ltr; unicode-bidi: isolate; white-space: break-spaces; overflow-wrap: anywhere; min-width: 0; }
+.qopts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 6px; margin-top: 2px; }
+.crow .qopt { position: relative; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding: 6px 10px; text-align: left; }
+.crow .qopt.one, .crow .qopt.many { padding-left: 30px; }
+.qopt.one::before, .qopt.many::before { content: ""; position: absolute; left: 10px; top: 9px; width: 12px; height: 12px; border: 1px solid var(--muted); border-radius: 50%; }
+.qopt.many::before { border-radius: 3px; }
+.qopt[aria-pressed="true"] { border-color: var(--needs); }
+.qopt[aria-pressed="true"]::before { border-color: var(--needs); background: var(--needs); box-shadow: inset 0 0 0 2px #2A2418; }
 @container (max-width: 680px) {
   .crow { grid-template-columns: minmax(0, 1fr) auto; }
   .crow .time { grid-column: 2; }
@@ -427,3 +449,39 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
   .crow .what:empty { display: none; }
   .crow .actions { grid-column: 1 / -1; grid-row: 3; }
 }
+
+/* Suggested chats: rows on the board, stacked in the Sessions pane */
+.suggested { container-type: inline-size; list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.suggested li { display: grid; grid-template-columns: 240px minmax(0, 1fr) auto; gap: 8px 16px; padding: 10px 14px; }
+.suggested li + li { border-top: 1px solid var(--border); }
+.suggested .who { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.suggested .title { font-size: 14px; }
+.suggested .what { min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.suggested pre { margin: 0; max-height: 240px; overflow-y: auto; direction: ltr; unicode-bidi: bidi-override; tab-size: 2; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--term); font: 12px/1.5 var(--mono); white-space: break-spaces; overflow-wrap: anywhere; }
+.suggested [role="alert"] { margin: 0; color: var(--needs); }
+.suggested .actions { align-self: end; }
+.suggested .btn { min-height: 32px; }
+@container (max-width: 680px) { .suggested li { grid-template-columns: minmax(0, 1fr); } }
+
+/* Undo End chat. Above a full-screen Browser (5000). */
+.undobar { position: fixed; z-index: 5001; left: 50%; bottom: 20px; translate: -50% 0; max-width: calc(100vw - 40px); }
+.undobar > div { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border: 1px solid #3A3D46; border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px #0008; font-size: 13px; }
+.undobar .btn { min-height: 30px; }
+/* Send to chat, by a selection; and a short status that goes by itself. */
+.btn.sendbtn { position: fixed; z-index: 2500; /* above .ghead */ min-height: 28px; padding: 0 10px; font-size: 12px; background: var(--surface); border-color: #3A3D46; box-shadow: 0 6px 18px #0008; user-select: none; }
+.flash { position: fixed; z-index: 2500; left: 50%; bottom: 76px; /* clear of .undobar */ transform: translateX(-50%); box-shadow: 0 8px 24px #0008; }
+
+/* A chat's own copy of the repo */
+.owncopy { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; font-size: 13px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+.owncopy input { margin: 0; accent-color: var(--needs); }
+.owncopy:has(:disabled) { opacity: .5; cursor: not-allowed; }
+.copybar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.copybar .pill { overflow-wrap: anywhere; }
+.copyacts { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.copyacts .btn { min-height: 28px; padding: 0 10px; }
+.copyacts .field { flex: 1 1 100%; min-width: 0; min-height: 32px; padding: 0 10px; font-size: 13px; border-radius: 8px; }
+.copyacts p { flex-basis: 100%; margin: 0; }
+.copies { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.copies li { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
+.copies li + li { border-top: 1px solid var(--border); }
+.copies .title { font-size: 14px; overflow-wrap: anywhere; }

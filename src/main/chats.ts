@@ -2,15 +2,18 @@ import * as pty from 'node-pty'
 import type { Chat, ChatCommand, ChatSubagent } from '../shared/types'
 import { applyPrompts, applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState, type Task } from './status'
 import { backgroundShells } from './procs'
-import { answersPrompt, type Held } from './asks'
+import { answersPrompt, validPicks, type Held } from './asks'
+import { applyFails, canGoQuiet, quietSince, repeating, STUCK_MS, type Fails } from './stuck'
 
 // shortcut: scrollback capped by characters, not lines (trimmed from the front); switch to a line ring if memory matters
 const MAX_SCROLLBACK = 2_000_000
+export const KILL_MS = 2000 // End chat: SIGHUP, then SIGKILL after this
 const MAX_HELD = 20 // permission asks on one card; past it the terminal asks
 
 interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; lastOutput: number; exited: boolean
   cmds: ChatCommand[]; subs: SubState; prompts: string[]; held: Held[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number; tasks?: Task[]
   turnOver?: boolean // the main turn ended (Stop); only background work may still send hooks
+  fails: Fails; quiet?: NodeJS.Timeout; told?: 'quiet' | 'repeating' // stuck.ts; told = the episode already notified about
   interrupted?: { at: number; byUser: boolean } } // the turn ended by an Interrupt, not a Stop
 
 /** Background shell pids under a chat's claude pid, minus the baseline. Injectable for tests. */
@@ -21,13 +24,15 @@ interface Handlers {
   onSubagentsChanged?(chatId: string): void
   onData(chatId: string, data: string, end: number): void
   onNeedsYou(chat: Chat): void  // a transition into the Needs you lane (hook or non-zero exit)
-  onRemoved(chatId: string): void
+  onStuck?(chat: Chat): void    // Chat.stuck appeared: once per episode
+  onRemoved(chatId: string, chat: Chat | undefined, gone: Promise<void>): void  // gone: its process has exited
 }
 export interface StartOpts { chat: Chat; file: string; args: string[]; cwd: string; env: Record<string, string>; autoTitle?: boolean }
 
 export class ChatManager {
   private entries = new Map<string, Entry>()
-  constructor(private h: Handlers, private probe: Probe = backgroundShells) {}
+  private running = new Set<Entry>() // until the process has exited, so also a chat just ended
+  constructor(private h: Handlers, private probe: Probe = backgroundShells, private stuckMs = STUCK_MS) {}
 
   list(): Chat[] { return [...this.entries.values()].map((e) => ({ ...e.chat })) } // insertion order = startedAt order
   commands(id: string): ChatCommand[] { return (this.entries.get(id)?.cmds ?? []).map((c) => ({ ...c })) }
@@ -45,9 +50,10 @@ export class ChatManager {
 
   start(o: StartOpts): Chat {
     const proc = pty.spawn(o.file, o.args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: o.cwd, env: o.env })
-    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], seq: 0, lastHook: 0 }
+    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], fails: new Map(), seq: 0, lastHook: 0 }
     if (o.chat.status !== 'unknown') o.chat.noTyping = true // until its first hook: before that it may be asking whether to trust the folder
     this.entries.set(o.chat.id, e)
+    this.running.add(e)
     proc.onData((d) => {
       e.buf += d
       e.end += d.length
@@ -58,6 +64,7 @@ export class ChatManager {
     })
     proc.onExit(({ exitCode }) => {
       e.exited = true
+      this.running.delete(e)
       this.dropAsks(e)
       this.cancel(e) // no more settle polling for a dead chat
       this.tools(e, { event: 'Exit' }) // running commands never close (not a hook: main's own event)
@@ -71,6 +78,7 @@ export class ChatManager {
       delete e.chat.message
       delete e.chat.needsTool
       delete e.chat.noTyping
+      this.watch(e)
       this.h.onChange()
       this.h.onNeedsYou({ ...e.chat })
     })
@@ -81,6 +89,13 @@ export class ChatManager {
   hook(id: string, hook: Hook): boolean {
     const e = this.entries.get(id)
     if (!e) return false
+    applyFails(e.fails, hook)
+    this.take(id, e, hook)
+    this.watch(e) // any hook ends a silence
+    return true
+  }
+
+  private take(id: string, e: Entry, hook: Hook): boolean {
     const ev = hook.event
     applyPrompts(e.prompts, hook)
     // that call ran (identical asks: which one can't be told, so all of them go), or the turn is over
@@ -100,6 +115,7 @@ export class ChatManager {
       this.cancel(e)
       e.turnOver = true
       e.tasks = hook.tasks
+      this.handingOff(id, false) // the turn ended without the tool
       if (hook.lastMessage) { e.chat.lastMessage = hook.lastMessage; this.h.onChange() }
       if (ev === 'Interrupt') e.interrupted = { at: e.lastHook, byUser: hook.source === 'user' }
       this.typing(e)
@@ -120,7 +136,7 @@ export class ChatManager {
       void this.probe(e.proc.pid, b).then((p) => p.forEach((x) => b.add(x)))
     }
     const open = next?.status === 'working' ? e.chat.asks?.[0] : undefined // another call going on doesn't answer this one
-    this.apply(e, open ? { status: 'needs_you', reason: 'permission', tool: open.tool, message: `Claude needs your permission to use ${open.tool}` } : next)
+    this.apply(e, open ? { status: 'needs_you', reason: 'permission', tool: open.tool, message: open.questions ? open.detail : `Claude needs your permission to use ${open.tool}` } : next)
     this.typing(e)
     if (background && !open && e.waitStart === undefined) { e.waitStart = Date.now(); void this.settle(e) }
     return true
@@ -142,14 +158,16 @@ export class ChatManager {
     this.syncAsks(e)
   }
 
-  /** Answers the one ask shown, once. False if it is no longer open. */
-  answer(id: string, askId: string, allow: boolean): boolean {
+  /** Answers the one ask shown, once: Allow, Deny, or a question's picks (untrusted). False if it is no longer open, or that answer doesn't fit it. */
+  answer(id: string, askId: string, answer: boolean | unknown[]): boolean {
     const e = this.entries.get(id)
     const ask = e?.chat.asks?.find((a) => a.id === askId)
     const h = ask && e!.held.find((x) => x.ask === ask)
-    if (!e || !h || (allow && h.ask.clipped)) return false
+    if (!e || !h) return false
+    const qs = h.ask.questions, allow = answer !== false
+    if (typeof answer !== 'boolean' ? !qs || !validPicks(qs, answer) : allow && (qs || h.ask.clipped)) return false
     e.held.splice(e.held.indexOf(h), 1)
-    const sent = h.send(allow)
+    const sent = h.send(answer as boolean | number[][])
     // the call runs now. Its prompt stays listed, so typing stays blocked, until its Post event
     if (sent && allow && e.prompts.length === 1 && e.chat.needsReason === 'permission') this.apply(e, { status: 'working' })
     // no Post event follows a Deny, so its prompt closes here; with a twin ask still held it can't be told apart, and stays
@@ -214,13 +232,13 @@ export class ChatManager {
   private stopSubs(e: Entry, which: (a: ChatSubagent) => boolean) {
     const was = e.subs.list.filter((a) => a.state === 'running')
     if (!stopSubagents(e.subs, Date.now(), which)) return
-    for (const a of was) if (a.state !== 'running') { const h = { event: 'SubagentStop', agentId: a.id }; this.tools(e, h); applyPrompts(e.prompts, h) } // drops its running commands and prompts
+    for (const a of was) if (a.state !== 'running') { const h = { event: 'SubagentStop', agentId: a.id }; this.tools(e, h); applyPrompts(e.prompts, h); applyFails(e.fails, h) } // drops its running commands and prompts
     this.subsChanged(e)
   }
 
   private apply(e: Entry, next: ReturnType<typeof mapHook>, quiet = false) {
     const { changed, entered } = applyStatus(e.chat, next, Date.now())
-    if (changed) this.h.onChange()
+    if (changed) { this.watch(e); this.h.onChange() }
     if (entered && !quiet) this.h.onNeedsYou({ ...e.chat })
   }
 
@@ -237,7 +255,24 @@ export class ChatManager {
     const o = e.chat.waitingOn
     if (o?.count === w?.count && o?.text === w?.text) return
     if (w) e.chat.waitingOn = w; else delete e.chat.waitingOn
+    this.watch(e)
     if (!e.exited) this.h.onChange()
+  }
+
+  /** Chat.stuck (stuck.ts), after a hook, a status change or its own timer; `since` = that timer found the chat silent since then. */
+  private watch(e: Entry, since?: number) {
+    clearTimeout(e.quiet)
+    const again = repeating(e.fails), working = !e.exited && e.chat.status === 'working'
+    if (!again && !since) e.told = undefined
+    if (working && !since && canGoQuiet(e.chat, !!e.turnOver)) {
+      const at = Date.now()
+      e.quiet = setTimeout(() => this.watch(e, quietSince(at, Date.now(), this.stuckMs)), this.stuckMs)
+    }
+    const kind = !working ? undefined : again ? 'repeating' as const : since ? 'quiet' as const : undefined
+    if (kind === e.chat.stuck?.kind) return
+    if (kind) e.chat.stuck = { kind, since: since ?? Date.now() }; else delete e.chat.stuck
+    if (!e.exited) this.h.onChange()
+    if (kind && e.told !== kind) { e.told = kind; this.h.onStuck?.({ ...e.chat }) }
   }
 
   /** After a Stop: Claude's own list says what is still in flight; the process check drops listed shells that are gone (killed: no new Stop) or are dev servers.
@@ -269,6 +304,14 @@ export class ChatManager {
     this.h.onChange()
   }
 
+  /** Chat.handingOff: the user pressed Hand off and Claude hasn't written its summary yet. */
+  handingOff(id: string, on: boolean) {
+    const c = this.entries.get(id)?.chat
+    if (!c || on === !!c.handingOff) return
+    if (on) c.handingOff = true; else delete c.handingOff
+    this.h.onChange()
+  }
+
   lastOutput(id: string) { return this.entries.get(id)?.lastOutput ?? 0 } // ms of its last output, for terminal_read (api.md §9)
   scrollback(id: string) { const e = this.entries.get(id); return e ? { data: e.buf, end: e.end } : { data: '', end: 0 } }
   write(id: string, data: string) {
@@ -283,25 +326,34 @@ export class ChatManager {
     if (e && !e.exited && Number.isInteger(cols) && Number.isInteger(rows) && cols >= 1 && cols <= 1000 && rows >= 1 && rows <= 1000) e.proc.resize(cols, rows)
   }
 
-  end(id: string) {
+  /** Resolves once the process has really exited. */
+  end(id: string): Promise<void> {
     const e = this.entries.get(id)
-    if (!e) return
+    if (!e) return Promise.resolve()
+    const gone = this.gone(e)
     this.kill(e)
     this.remove(id)
+    return gone
   }
   dismiss(id: string) { if (this.entries.get(id)?.chat.status === 'exited') this.remove(id) }
-  killAll() { for (const e of this.entries.values()) { this.dropAsks(e); this.kill(e) } } // shortcut: no SIGKILL escalation on quit, the app exits right after
+  anyRunning() { return this.running.size > 0 }
+  /** For quitting. Resolves once every process has exited: node-pty aborts the whole app if one exits while Node is shutting down. */
+  async killAll(): Promise<void> {
+    for (const e of this.entries.values()) { this.dropAsks(e); this.kill(e) }
+    await Promise.all([...this.running].map((e) => this.gone(e)))
+  }
 
+  private gone(e: Entry): Promise<void> { return e.exited ? Promise.resolve() : new Promise((r) => { e.proc.onExit(() => r()) }) }
   private remove(id: string) {
     const e = this.entries.get(id)
-    if (e) { this.cancel(e); this.dropAsks(e) }
+    if (e) { this.cancel(e); this.dropAsks(e); clearTimeout(e.quiet) }
     this.entries.delete(id)
-    this.h.onRemoved(id)
+    this.h.onRemoved(id, e?.chat, e ? this.gone(e) : Promise.resolve())
     this.h.onChange()
   }
   private kill(e: Entry) {
     if (e.exited) return
     try { e.proc.kill('SIGHUP') } catch { /* already gone */ }
-    setTimeout(() => { if (!e.exited) try { process.kill(e.proc.pid, 'SIGKILL') } catch { /* gone */ } }, 2000).unref()
+    setTimeout(() => { if (!e.exited) try { process.kill(e.proc.pid, 'SIGKILL') } catch { /* gone */ } }, KILL_MS).unref()
   }
 }

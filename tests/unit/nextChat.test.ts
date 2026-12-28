@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { nextChat } from '../../src/renderer/util'
+import { nextChat, nextNeedsYou } from '../../src/renderer/util'
 import type { Chat } from '../../src/shared/types'
 
 const chat = (id: string, repo: string, status: Chat['status'], statusSince = 0, more: Partial<Chat> = {}): Chat =>
@@ -37,4 +37,21 @@ it('unknown counts as Working', () => {
 it('none left', () => {
   expect(nextChat([ended], ended)).toBeUndefined()
   expect(nextChat([], ended)).toBeUndefined()
+})
+
+it('⌘J: needs an answer, then finished, longest wait first, across projects; never the one on screen, working or not started', () => {
+  const all = [
+    chat('fin-new', 'a', 'needs_you', 9, { needsReason: 'finished' }), chat('fin-old', 'b', 'needs_you', 1, { needsReason: 'finished' }),
+    chat('perm', 'b', 'needs_you', 7, { needsReason: 'permission' }), chat('crashed', 'c', 'exited', 5),
+    chat('working', 'a', 'working', 0), chat('new', 'a', 'needs_you', 0, { needsReason: 'new' }), chat('off', 'a', 'unknown', 0)
+  ]
+  const out: string[] = []
+  for (let l = all, c = nextNeedsYou(l); c; l = l.filter((x) => x !== c), c = nextNeedsYou(l)) out.push(c.id)
+  expect(out).toEqual(['crashed', 'perm', 'fin-old', 'fin-new'])
+  expect(nextNeedsYou(all, 'crashed')?.id).toBe('perm')
+  expect(nextNeedsYou(all, 'perm')?.id).toBe('fin-old')
+  expect(nextNeedsYou(all, 'fin-new')?.id).toBe('crashed') // round again
+  expect(nextNeedsYou(all, 'working')?.id).toBe('crashed')
+  expect(nextNeedsYou([all[0]], 'fin-new')).toBeUndefined()
+  expect(nextNeedsYou([], 'fin-new')).toBeUndefined()
 })
