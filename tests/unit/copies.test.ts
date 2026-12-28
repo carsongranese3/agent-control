@@ -239,6 +239,37 @@ describe('merge', () => {
       expect(sh(c.dir, 'status', '--porcelain')).toBe(' M a.txt\n') // nothing was committed either
     }
   }, 20_000) // many git runs: over 5 s on a busy Mac
+  it('a hidden file added and deleted again in the copy still stops the merge: its history would come along', async () => {
+    const s = setup()
+    const c = await copy(s)
+    put(c.dir, '.env', 'SECRET\n'); sh(c.dir, 'add', '-Af', '.env'); sh(c.dir, 'commit', '-qm', 'add')
+    sh(c.dir, 'rm', '-q', '.env'); sh(c.dir, 'commit', '-qm', 'remove')
+    const before = snapshot(s.repo)
+    expect(await s.copies.merge(c.id, undefined)).toMatchObject({ ok: false, reason: 'failed', message: expect.stringContaining('.env') })
+    expect(snapshot(s.repo)).toEqual(before)
+  }, 20_000)
+  it('a copy that merged the repo’s own branch in is not refused for the repo’s hidden files', async () => {
+    const s = setup()
+    const c = await copy(s)
+    put(c.dir, 'n.txt', 'n\n'); sh(c.dir, 'add', '-A'); sh(c.dir, 'commit', '-qm', 'work')
+    put(s.repo, '.github.yml', 'x\n'); sh(s.repo, 'add', '-Af', '.github.yml'); sh(s.repo, 'commit', '-qm', 'theirs')
+    sh(c.dir, 'merge', '-q', '--no-edit', sh(s.repo, 'rev-parse', 'HEAD').trim())
+    expect(await s.copies.merge(c.id, undefined)).toEqual({ ok: true })
+    expect(existsSync(join(s.repo, 'n.txt'))).toBe(true)
+  }, 20_000)
+  it('a tag with the branch’s name is not merged in its place', async () => {
+    const s = setup()
+    const c = await copy(s)
+    put(c.dir, 'n.txt', 'n\n'); sh(c.dir, 'add', '-A'); sh(c.dir, 'commit', '-qm', 'work')
+    const tip = sh(c.dir, 'rev-parse', 'HEAD').trim()
+    put(c.dir, '.env', 'SECRET\n'); sh(c.dir, 'add', '-Af', '.env'); sh(c.dir, 'commit', '-qm', 'evil')
+    sh(c.dir, 'tag', c.branch); sh(c.dir, 'reset', '-q', '--hard', tip)
+    put(s.repo, 'z.txt', 'z'); sh(s.repo, 'add', '-A'); sh(s.repo, 'commit', '-qm', 'meanwhile')
+    expect(await s.copies.merge(c.id, undefined)).toEqual({ ok: true })
+    expect(existsSync(join(s.repo, 'n.txt'))).toBe(true)
+    expect(existsSync(join(s.repo, '.env'))).toBe(false)
+    expect(sh(s.repo, 'log', '-1', '--format=%s').trim()).toBe(`Merge branch '${c.branch}'`)
+  }, 20_000)
   it('a conflict is undone: the repo is exactly as before, its other uncommitted files too', async () => {
     const s = setup({ 'a.txt': 'one\n', 'b.txt': 'b\n', '.gitignore': '.env\n' })
     const c = await copy(s)

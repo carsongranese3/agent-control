@@ -230,7 +230,10 @@ export function createGit(d: GitDeps) {
     const worker = async () => {
       for (let r = queue.shift(); r; r = queue.shift()) {
         if (await notRepo(r.path, 10_000)) continue
-        const st = await run(r.path, ['-c', 'core.fsmonitor=false', ...STATUS], 10_000) // no command from the config of a repo nobody opened
+        // No command from the config of a repo nobody opened: no fsmonitor, no look inside submodules, and none at all if the repo brings its own filters (status runs them).
+        const own = await run(r.path, ['config', '-z', '--show-scope', '--includes', '--name-only', '--get-regexp', '^filter\\.'], 10_000)
+        if (own.code !== 1 && (own.code !== 0 || own.stdout.split('\0').some((x) => x === 'local' || x === 'worktree'))) continue // 1 = no filters
+        const st = await run(r.path, ['-c', 'core.fsmonitor=false', ...STATUS, '--ignore-submodules=dirty'], 10_000)
         if (st.code !== 0) continue
         const s = parseStatus(st.stdout)
         out.push({ root: r.root, name: r.name, changed: new Set(s.changes.map((c) => c.path)).size, ahead: s.ahead })

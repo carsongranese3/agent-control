@@ -236,9 +236,9 @@ export function createCopies(d: CopyDeps) {
   }
 
   /** Untracked or ignored files of the repo that the branch would write over: git replaces ignored ones without a word. */
-  async function inTheWay(repo: string, r: CopyRecord): Promise<string[] | null> {
+  async function inTheWay(repo: string, rev: string): Promise<string[] | null> {
     const [names, tracked] = await Promise.all([
-      git.run(repo, ['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', `HEAD...${ref(r)}`, '--']),
+      git.run(repo, ['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', `HEAD...${rev}`, '--']),
       git.run(repo, ['ls-files', '-z'], 30_000, 100 * 1024 * 1024)
     ])
     if (names.code !== 0 || tracked.code !== 0) return null
@@ -276,10 +276,16 @@ export function createCopies(d: CopyDeps) {
       const s = p.there ? await dirty(p.dir) : { changed: [] }
       if (!s) return no("Git can't read this copy.")
       // Changes never shows hidden files, so one committed in the copy must not slip into the repo unseen.
-      const inIt = await git.run(repo, ['diff', '--name-only', '--no-renames', '-z', `HEAD...${ref(r)}`, '--'])
-      if (inIt.code !== 0) return no("Git can't compare the copy with the repo.")
-      const secret = inIt.stdout.split('\0').find((f) => f.split('/').some(isHidden))
-      if (secret) return no(`The copy's commits change ${secret}, a hidden file that Changes doesn't show. Check it and merge ${r.branch} in a terminal.`)
+      // Every commit is looked at, not only the end result: one added and later deleted would still be in the history.
+      const unseen = async (rev: string) => {
+        const all = [await git.run(repo, ['diff', '--name-only', '--no-renames', '-z', `HEAD...${rev}`, '--']),
+          await git.run(repo, ['-c', 'log.showRoot=true', 'log', '--format=', '--name-only', '--no-renames', '-c', '-z', `HEAD..${rev}`, '--'])] // -c: of a merge, only what it changed itself
+        if (all.some((x) => x.code !== 0)) return "Git can't compare the copy with the repo."
+        const secret = all.flatMap((x) => x.stdout.split('\0')).map((f) => f.replace(/^\n/, '')).find((f) => f.split('/').some(isHidden))
+        return secret && `The copy's commits change ${secret}, a hidden file that Changes doesn't show. Check it and merge ${r.branch} in a terminal.`
+      }
+      const early = await unseen(ref(r))
+      if (early) return no(early)
       if (s.changed.length) {
         const hidden = s.changed.find((f) => f.split('/').some(isHidden))
         if (hidden) return no(`${hidden} is a hidden file, so it isn't committed from here. Commit or remove it in the copy first.`)
@@ -288,11 +294,15 @@ export function createCopies(d: CopyDeps) {
         const c = await git.commit(p.dir, message, true)
         if (!c.ok) return no(c.message)
       }
-      const blocked = await inTheWay(repo, r)
+      // From here on one commit id: what is checked is what is merged, even if the branch moves or a tag has its name.
+      const tip = (await git.run(repo, ['rev-parse', '--verify', '--quiet', `${ref(r)}^{commit}`])).stdout.trim()
+      const late = tip ? await unseen(tip) : "Git can't read this copy."
+      if (late) return no(late)
+      const blocked = await inTheWay(repo, tip)
       if (!blocked) return no("Git can't compare the copy with the repo.")
       if (blocked.length) return no(`The merge would overwrite ${blocked[0]}${blocked.length > 1 ? ` and ${blocked.length - 1} more` : ''}, which git doesn't track in the repo.`)
       // shortcut: quitting the app right as a merge conflicts leaves the repo mid-merge, make quit wait for a running merge if it ever happens
-      const m = await git.run(repo, ['merge', '--no-edit', '--commit', '--no-squash', '--no-autostash', r.branch], SLOW_MS)
+      const m = await git.run(repo, ['merge', '--no-edit', '--commit', '--no-squash', '--no-autostash', '-m', `Merge branch '${r.branch}'`, tip], SLOW_MS)
       if (m.code !== 0) {
         const why = git.fail(m).message
         if (!exists(files[0])) return no(why) // git refused before it started
