@@ -1,21 +1,34 @@
-// The shortcut list: on the Settings page, opened with ⌘/ from anywhere, a chat's terminal included.
+// The shortcuts popup: opened with ⌘/ from anywhere, a chat's terminal included.
 import { expect, test } from '@playwright/test'
-import { closeApp, launchWith, newChatIn, tab, type Harness } from './helpers'
+import { closeApp, launchWith, newChatIn, type Harness } from './helpers'
 
 let h: Harness
 test.afterEach(async () => { if (h) await closeApp(h) })
 
-test('⌘/ opens the shortcut list on the Settings page, from the board and from a chat', async () => {
+test('⌘/ toggles the shortcuts popup, from the board and from a chat; the Settings button and ⌘K open it too', async () => {
   h = await launchWith({})
-  const list = h.page.getByRole('table').filter({ hasText: 'Show this list' })
+  const popup = h.page.getByRole('dialog', { name: 'Keyboard shortcuts' })
   await h.page.keyboard.press('Meta+/')
-  await expect(h.page.getByRole('heading', { level: 2, name: 'Keyboard shortcuts' })).toBeFocused()
-  await expect(list.getByRole('row', { name: /⌘J.*next chat that needs an answer/ })).toBeVisible()
+  await expect(popup.getByRole('row', { name: /⌘J.*next chat that needs an answer/ })).toBeVisible()
+  await expect(popup.getByText('Every other key in a chat goes to Claude.')).toBeVisible()
+  await h.page.keyboard.press('Escape')
+  await expect(popup).toBeHidden()
 
-  await tab(h, 'Chats') // Settings has no project list
   await newChatIn(h, 'alpha')
-  await h.page.locator('.xterm-helper-textarea').first().focus()
+  const term = h.page.locator('.xterm-helper-textarea').first()
+  await term.focus()
   await h.page.keyboard.press('Meta+/')
-  await expect(h.page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
-  await expect(list).toBeVisible()
+  await expect(popup).toBeVisible()
+  await h.page.keyboard.press('Meta+/')
+  await expect(popup).toBeHidden()
+  await expect(term).toBeFocused()
+
+  await h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings' }).click()
+  await h.page.getByRole('button', { name: /^Keyboard shortcuts/ }).click()
+  await expect(popup).toBeVisible()
+  await h.page.keyboard.press('Escape')
+  await h.page.keyboard.press('Meta+k')
+  await h.page.getByRole('combobox', { name: 'Search' }).fill('shortcuts')
+  await h.page.keyboard.press('Enter')
+  await expect(popup).toBeVisible()
 })

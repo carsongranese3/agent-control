@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AppState, Chat, Project, Root } from '../shared/types'
 import type { Tab } from './App'
 import { Asks } from './Ask'
@@ -8,7 +8,7 @@ import { Resumable } from './Resumable'
 import { Suggested } from './Suggested'
 import { canPause, laneOf, memText, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
 import { ContextMeter } from './Context'
-import { ago, clock, elapsed, isNeeds, LANE_COLOR, sameProject, useNow, vtName } from './util'
+import { ago, clock, elapsed, isNeeds, LANE_COLOR, sameProject, useNow, useSettings, vtName } from './util'
 
 const NO_CLAUDE = "`claude` isn't on your PATH. Install Claude Code, then come back to this window."
 
@@ -84,7 +84,9 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
   const gitCount = useGitCounts(tab === 'projects')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [copy, setCopy] = useState(false)
+  const [picked, setCopy] = useState<boolean | null>(null) // null = not touched: Settings: Start in its own copy
+  const [copyable, setCopyable] = useState('') // the selected project, once git says it can have a copy
+  const [saved] = useSettings()
   const list = projects ?? []
   const key = (p: { root: string; name: string }) => `${p.root}|${p.name}` // root ids never contain '|'
   const [pick, setPick] = useState<string | null>(null)
@@ -101,12 +103,27 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
   const inRoot = list.filter((p) => p.root === selRoot)
   const noRepos = projects !== null && inRoot.length === 0 && !loadError
 
+  const ownCopy = !!saved?.ownCopy
+  useEffect(() => { // only to preselect: a repo without a commit would refuse the start
+    const [r, n] = selected.split('|')
+    if (!ownCopy || !roots.some((x) => x.id === r)) return
+    void window.agentControl.gitStatus(r, n).then((g) => { if (g.state === 'ok' && g.commits.length) setCopyable(selected) })
+  }, [ownCopy, selected]) // eslint-disable-line react-hooks/exhaustive-deps
+  const copy = picked ?? (ownCopy && copyable === selected)
+
   async function submit(e?: React.FormEvent) {
     e?.preventDefault()
     if (blocked || busy || !selected) return
     const i = selected.indexOf('|')
     setBusy(true)
-    try { if (await onNewChat(selected.slice(0, i), selected.slice(i + 1), text.trim() || undefined, undefined, copy)) { setText(''); setCopy(false) } } finally { setBusy(false) }
+    try {
+      let own = copy
+      if (picked === null && ownCopy && !own) { // pressed before the preselect check above answered
+        const g = await window.agentControl.gitStatus(selected.slice(0, i), selected.slice(i + 1))
+        own = g.state === 'ok' && g.commits.length > 0
+      }
+      if (await onNewChat(selected.slice(0, i), selected.slice(i + 1), text.trim() || undefined, undefined, own)) { setText(''); setCopy(null) }
+    } finally { setBusy(false) }
   }
 
   if (tab === 'projects') return (

@@ -7,7 +7,9 @@ import { guardKeys, LANE_COLOR, wakeField } from './util'
 const api = window.agentControl
 const LISTS = [['skills', 'Skills'], ['agents', 'Agents'], ['plugins', 'Plugins']] as const
 // The setting labels on the Settings page (Settings.tsx); ac-search.spec.ts fails if they drift.
-const SETTINGS = ['Coding agent', 'Claude model', 'Chats use Chrome', 'Show browsers Claude opens', 'New subagent box', 'Open at login']
+const SETTINGS = ['Coding agent', 'Claude model', 'Start in its own copy', 'Chats use Chrome', 'New subagent box',
+  'Tell me when a chat finishes', 'Notification sound', 'Mark a chat stuck after', 'Keep the Mac awake',
+  'Terminal text size', 'Open the app on', 'Show browsers Claude opens', 'Open at login']
 
 interface Props {
   chats: Chat[]
@@ -18,6 +20,7 @@ interface Props {
   onProject(root: string, repo: string): void
   onItem(entry: string, name: string, file: string | null): void
   onSettings(): void
+  onShortcuts(): void
 }
 type Result = SearchItem & { id: string; note?: string; chat?: Chat; open(): void }
 
@@ -49,7 +52,7 @@ export function Search(props: Props) {
   return open ? <Box {...props} dialog={ref} close={close} /> : null
 }
 
-function Box({ chats, projects, roots, pages, onChat, onProject, onItem, onSettings, dialog, close }:
+function Box({ chats, projects, roots, pages, onChat, onProject, onItem, onSettings, onShortcuts, dialog, close }:
   Props & { dialog: React.RefObject<HTMLDialogElement | null>; close(): void }) {
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<string | null>(null) // by id, so results arriving or leaving don't move the selection
@@ -69,7 +72,8 @@ function Box({ chats, projects, roots, pages, onChat, onProject, onItem, onSetti
     ...(lists ?? []).flatMap((l, n) => l.map((it, i): Result => ({
       id: `${LISTS[n][0]}:${i}`, group: LISTS[n][1], title: it.name, note: it.group ?? undefined, open: () => onItem(LISTS[n][0], LISTS[n][1], it.file)
     }))),
-    ...SETTINGS.map((s): Result => ({ id: `set:${s}`, group: 'Settings', title: s, open: onSettings }))
+    ...SETTINGS.map((s): Result => ({ id: `set:${s}`, group: 'Settings', title: s, open: onSettings })),
+    { id: 'set:keys', group: 'Settings', title: 'Keyboard shortcuts', open: onShortcuts }
   ]
   const groups = rank(all, query)
   const flat = groups.flatMap((g) => g.items)

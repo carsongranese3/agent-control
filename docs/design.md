@@ -28,6 +28,11 @@ Status and a live clock (elapsed time, shown only while Working; v2), title, rep
 
 **Top ten (2026-12-28):** existing parts only, no new colours. Questions sit in the amber row like a permission request, with radios or checkboxes and one ghost **Send**. The **Undo bar** (`.undobar`) floats at the bottom centre for 8 s, and `.flash` messages sit just above it. A copy's branch is a mono pill in the chat header beside ghost **Changes** and **Merge**. A button that is busy uses `aria-disabled`, not `disabled`, so it keeps the keyboard focus.
 
+## Usage and Settings pages (picked 2026-12-28; canvas pages "Usage page", "Settings page")
+
+- **Usage** (`design/usage.dc.html`, replaces Context): two plan-limit boxes (40/600 number, 8px bar; amber from 70, red from 85), then **Tokens by model**: total, a model dropdown, Today / 7 days / 30 days, a model table (400px) beside a stacked daily chart; then the open-chats table. Model colours reuse `--needs`, `--working`, `--done` and `#C9C7C1`.
+- **Settings** (`design/settings.dc.html`): a 170px left column (Find a setting, section list, **Keyboard shortcuts ⌘/**) and grouped `--surface` boxes (New chats, Alerts, Look, Folders), one-line hints, 36×20 switches. The shortcuts list is a popup styled like ⌘K search, not a section.
+
 ## Logo
 
 "Front of the stack" (picked 2026-12-27; canvas page "App logo"): `design/logo.svg`, `logo-small.svg` for 64px and under, `logo-tray.svg` for the one-colour menu bar icon. Built into `build/icon.icns` and `resources/trayTemplate*.png`.

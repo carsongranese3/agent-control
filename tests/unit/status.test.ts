@@ -22,6 +22,10 @@ describe('parseWire', () => {
     expect(parseWire(wire(ID, { hook_event_name: 'AgentControlOpenUrl', url: 'http://localhost:5173' }))?.hook)
       .toMatchObject({ event: 'AgentControlOpenUrl', url: 'http://localhost:5173' })
   })
+  it('keeps the status line data', () => {
+    expect(parseWire(wire(ID, { hook_event_name: 'AgentControlStatusLine', data: { rate_limits: {} } }))?.hook)
+      .toMatchObject({ event: 'AgentControlStatusLine', data: { rate_limits: {} } })
+  })
   it.each([
     ['bad id', wire('nope', { hook_event_name: 'Stop' })],
     ['bad json', wire(ID, '{x')],

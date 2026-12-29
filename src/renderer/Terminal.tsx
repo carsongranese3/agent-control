@@ -159,8 +159,9 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, p
 
     ;(async () => {
       await document.fonts.ready // fit needs the real glyph metrics
-      const sb = await api.ptyScrollback(chatId)
+      const [sb, saved] = await Promise.all([api.ptyScrollback(chatId), api.getSettings().catch(() => null)])
       if (disposed || !host.current) return
+      if (saved) term.options.fontSize = saved.termFontSize
       term.open(host.current)
       if (inputId) term.textarea!.id = inputId
       if (!NO_GPU) try { // GPU renderer; on failure or a lost context xterm falls back to its DOM renderer
@@ -203,6 +204,11 @@ export function Terminal({ chatId, readOnly, autoFocus, onOpenUrl, onOpenFile, p
     })
     const input = term.onData((d) => !readOnly && api.ptyWrite(chatId, d))
     const size = term.onResize(({ cols, rows }) => api.ptyResize(chatId, cols, rows))
+    const offSize = api.onSettingsChanged((s) => {
+      term.options.fontSize = s.termFontSize
+      if (term.element && host.current?.offsetWidth) fit.fit() // hidden ones re-fit when the observer sees them again
+    })
+    cleanups.push(offSize)
     const ro = new ResizeObserver(() => term.element && host.current?.offsetWidth && fit.fit()) // 0 width = hidden under a file preview; fitting would shrink the pty
     ro.observe(host.current!)
 

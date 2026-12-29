@@ -15,7 +15,7 @@ interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; 
   cmds: ChatCommand[]; subs: SubState; prompts: string[]; held: Held[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number; tasks?: Task[]
   turnOver?: boolean // the main turn ended (Stop); only background work may still send hooks
   asked?: boolean // ...and its last message ended in a question
-  fails: Fails; quiet?: NodeJS.Timeout; told?: 'quiet' | 'repeating' // stuck.ts; told = the episode already notified about
+  fails: Fails; quiet?: NodeJS.Timeout; quietFrom?: number; told?: 'quiet' | 'repeating' // stuck.ts; told = the episode already notified about
   interrupted?: { at: number; byUser: boolean } // the turn ended by an Interrupt, not a Stop
   heavyLast?: number } // the last sample that found it heavy
 
@@ -36,7 +36,7 @@ export interface StartOpts { chat: Chat; file: string; args: string[]; cwd: stri
 export class ChatManager {
   private entries = new Map<string, Entry>()
   private running = new Set<Entry>() // until the process has exited, so also a chat just ended
-  constructor(private h: Handlers, private probe: Probe = backgroundShells, private stuckMs = STUCK_MS) {}
+  constructor(private h: Handlers, private probe: Probe = backgroundShells, private stuckMs: () => number = () => STUCK_MS) {} // read each time: Settings can change it; 0 = never quiet
 
   list(): Chat[] { return [...this.entries.values()].map((e) => ({ ...e.chat })) } // insertion order = startedAt order
   commands(id: string): ChatCommand[] { return (this.entries.get(id)?.cmds ?? []).map((c) => ({ ...c })) }
@@ -266,14 +266,27 @@ export class ChatManager {
     if (!e.exited) this.h.onChange()
   }
 
-  /** Chat.stuck (stuck.ts), after a hook, a status change or its own timer; `since` = that timer found the chat silent since then. */
-  private watch(e: Entry, since?: number) {
+  /** The quiet time changed (Settings): running clocks keep the moment they started. */
+  rewatch() {
+    const ms = this.stuckMs()
+    for (const e of this.entries.values()) {
+      if (!e.exited && e.quietFrom !== undefined) this.watch(e, ms && Date.now() - e.quietFrom >= ms ? e.quietFrom : undefined, e.quietFrom)
+    }
+  }
+
+  /** Chat.stuck (stuck.ts), after a hook, a status change or its own timer; `since` = that timer found the chat silent since then.
+   *  `from` = the clock started then, not now. */
+  private watch(e: Entry, since?: number, from = Date.now()) {
     clearTimeout(e.quiet)
     const again = repeating(e.fails), working = !e.exited && e.chat.status === 'working'
     if (!again && !since) e.told = undefined
-    if (working && !since && canGoQuiet(e.chat, !!e.turnOver)) {
-      const at = Date.now()
-      e.quiet = setTimeout(() => this.watch(e, quietSince(at, Date.now(), this.stuckMs)), this.stuckMs)
+    if (!since) {
+      e.quietFrom = working && canGoQuiet(e.chat, !!e.turnOver) ? from : undefined
+      const ms = this.stuckMs()
+      if (e.quietFrom !== undefined && ms) {
+        const due = Math.max(Date.now(), from + ms)
+        e.quiet = setTimeout(() => this.watch(e, quietSince(from, Date.now(), due - from)), due - Date.now())
+      }
     }
     const kind = !working ? undefined : again ? 'repeating' as const : since ? 'quiet' as const : undefined
     if (kind === e.chat.stuck?.kind) return

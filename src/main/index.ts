@@ -18,7 +18,7 @@ import { OpenChats, type OpenRecord } from './resume'
 import { line, Suggestions } from './suggest'
 import { EndedChats } from './undo'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
-import { checkNewRoot, ENTRY_IDS, RootStore, rootState, type EntryId } from './roots'
+import { checkNewRoot, ENTRY_IDS, RootStore, rootState, flagsFor, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { deviceOf, emulate, isDeviceId } from './devices'
 import { cancelPick, isPicking, pick, plain, pointMessage, type Picked } from './point'
@@ -26,7 +26,8 @@ import { createCaller, HANDOFF_MAX, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PR
 import { startSocket } from './socket'
 import { pasteOf } from './sendTo'
 import { ASK_HOOK_TIMEOUT_S, startAsks, visible } from './asks'
-import { contextFromTranscript, isUuid, modelFromTranscript, OPEN_URL, readTranscript, titleFromTranscript } from './status'
+import { contextFromTranscript, isUuid, modelFromTranscript, OPEN_URL, readTranscript, STATUS_LINE, titleFromTranscript } from './status'
+import { createLimits, readStats, readStatusLine } from './usage'
 
 const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -46,6 +47,7 @@ const entryRoots = (): Root[] => ENTRY_IDS.map((id) => {
 })
 let store: RootStore // created in whenReady (needs userData)
 let openChats: OpenChats | undefined // the same; open-chats.json (resume after a restart)
+let limits: ReturnType<typeof createLimits> // the same; usage.json
 let setupDone!: () => void
 const setupPromise = new Promise<void>((r) => (setupDone = r))
 const RES = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources')
@@ -111,6 +113,7 @@ const inNeedsLane = (c: Chat) => laneOf(c) === 'answer' || laneOf(c) === 'finish
 
 // While a chat is Working the Mac doesn't go to sleep on its own (the screen may; closing the lid still does).
 let awake: number | null = null
+function syncAwake() { keepAwake(store.settings.keepAwake && chats.list().some((c) => c.status === 'working')) }
 function keepAwake(on: boolean) {
   if (on === (awake !== null)) return
   if (on) awake = powerSaveBlocker.start('prevent-app-suspension')
@@ -120,7 +123,7 @@ function keepAwake(on: boolean) {
 function notify(chat: Chat, title: string, body: string) {
   const click = () => { showWindow(); win?.webContents.send('chats:open', chats.get(chat.id) ? chat.id : null) }
   if (TEST) return void T.notifications.push({ id: randomUUID(), chatId: chat.id, title, body, withdrawn: false, click })
-  const n = new Notification({ title, body })
+  const n = new Notification({ title, body, silent: !store.settings.sound })
   n.on('click', click)
   live.get(chat.id)?.close()
   live.set(chat.id, n)
@@ -132,7 +135,7 @@ const chats: ChatManager = new ChatManager({
     win?.webContents.send('chats:changed', chats.list())
     openChats?.titles(chats.list())
     copies?.titles(chats.list())
-    keepAwake(chats.list().some((c) => c.status === 'working'))
+    syncAwake()
     const n = chats.list().filter(inNeedsLane).length
     tray?.setTitle(n > 0 ? String(n) : '')
     T.trayTitle = n > 0 ? String(n) : ''
@@ -145,6 +148,7 @@ const chats: ChatManager = new ChatManager({
     if (chat.status === 'exited') openChats?.failed(chat.id, chats.scrollback(chat.id).data)
     if (chat.status === 'exited') { failedBrowsers.set(chat.id, chat.browserId); dropMcp(chat.id); dropAsks(chat.id); dropPoints(chat.id) }
     if (quitting || (viewedChat === chat.id && win?.isFocused() && win.isVisible())) return // Q4: user is looking at it
+    if (laneOf(chat) === 'finished' && !store.settings.finishNotice) return
     const title = chat.status === 'exited' ? `${chat.repo} chat crashed` : laneOf(chat) === 'finished' ? `${chat.repo} finished` : `${chat.repo} needs an answer`
     const body = laneOf(chat) === 'finished' ? chat.title : `${statusLabel(chat)}: ${chat.title}`
     notify(chat, title, body)
@@ -176,7 +180,7 @@ const chats: ChatManager = new ChatManager({
     live.delete(chatId)
     if (viewedChat === chatId) viewedChat = null
   }
-}, undefined, (TEST && Number(process.env.AGENT_CONTROL_STUCK_MS)) || undefined)
+}, undefined, () => (TEST && Number(process.env.AGENT_CONTROL_STUCK_MS)) || store.settings.stuckMinutes * 60_000)
 // Memory per chat (api.md §3 Memory): only while there are chats, and one sample at a time
 let sampling = false
 if (!TEST) setInterval(() => {
@@ -686,6 +690,8 @@ function openFromChat(chatId: string, raw: unknown) {
 }
 const hookSh = join(RES, 'hook', 'hook.sh')
 const askSh = join(RES, 'hook', 'ask.sh')
+const statusSh = join(RES, 'hook', 'statusline.sh')
+let userLine: ReturnType<typeof readStatusLine> = {} // the user's own status line, read once at launch
 let asksOn = false
 let hooksFor: string | undefined // the claude binary (real path + mtime) the hooks file was last written for
 /** The app-owned --settings file (api.md §3). Names Interrupt only if this claude knows it. */
@@ -702,6 +708,8 @@ function writeHooksFile(events: string[]) {
   // the board's Allow / Deny: a second, long-running hook beside the status one
   const ask = { hooks: [{ type: 'command', command: `/bin/sh '${askSh}'`, timeout: ASK_HOOK_TIMEOUT_S }] }
   writeFileSync(settingsFile, JSON.stringify({
+    // api.md §12: a --settings statusLine replaces the user's, so ours keeps its other fields and runs its command.
+    statusLine: { ...userLine.line, type: 'command', command: `/bin/sh '${statusSh}'${userLine.command ? ` '${userLine.command.replaceAll("'", `'\\''`)}'` : ''}` }, // an argument, not env: a project's settings can set env for the chat
     hooks: Object.fromEntries(events.map((e) => [e, asksOn && e === 'PermissionRequest' ? [...entry, ask] : entry])),
     permissions: { allow: ['mcp__agent-control__terminal_read', 'mcp__agent-control__suggest_chat', 'mcp__agent-control__hand_off'] } // the app asks itself, for every read (askTerminal), so Claude Code needn't too; a suggestion only adds a card; hand_off works only after the user's click
   }, null, 2), { mode: 0o600 })
@@ -711,12 +719,14 @@ async function setupStatus() {
   if (hookSh.includes("'")) return setState({ status: { on: false, reason: 'Unsupported install path' } })
   try {
     const dir = app.getPath('userData')
+    userLine = readStatusLine(join(CLAUDE_DIR, 'settings.json'))
     shimDir = join(dir, 'bin')
     mkdirSync(shimDir, { recursive: true, mode: 0o700 })
     copyFileSync(join(RES, 'bin', 'open'), join(shimDir, 'open'))
     chmodSync(join(shimDir, 'open'), 0o700)
     const s = await startSocket(dir, (id, h) => {
       if (h.event === OPEN_URL) return openFromChat(id, h.url)
+      if (h.event === STATUS_LINE) return void (chats.get(id) && limits.report(h.data))
       if (!chats.hook(id, h)) return console.error('[socket] dropped: unknown chat', id)
       openChats?.hook(id, h)
       if (h.event === 'Stop' || h.event === 'StopFailure') {
@@ -1108,6 +1118,21 @@ function registerIpc() {
   handle('app:state', appState(), () => appState())
   handle('app:getOpenAtLogin', false, () => getOpenAtLogin())
   handle('app:setOpenAtLogin', false, (v) => (typeof v === 'boolean' ? setOpenAtLogin(v) : getOpenAtLogin()))
+  handle('app:getSettings', store.settings, () => store.settings)
+  handle('app:setSetting', store.settings, (key, value) => {
+    const change = flagsFor(key, value)
+    if (change) try {
+      store.setFlags(change)
+      if (key === 'keepAwake') syncAwake()
+      if (key === 'stuckMinutes') chats.rewatch()
+      win?.webContents.send('app:settingsChanged', store.settings)
+    } catch (e) { console.error(`[roots] could not save ${key}:`, (e as Error).message) }
+    return store.settings
+  })
+  handle('usage:get', { limits: {}, days: [] }, () => {
+    const days = readStats(join(CLAUDE_DIR, 'stats-cache.json'))
+    return { limits: limits.get(), days, ...(days.length && { through: days[days.length - 1].date }) }
+  })
   handle('app:getChrome', false, () => store.chrome)
   handle('app:setChrome', false, (v) => {
     if (typeof v === 'boolean') try { store.setFlag('chrome', v) } catch (e) { console.error('[roots] could not save Chats use Chrome:', (e as Error).message) }
@@ -1138,6 +1163,7 @@ function registerIpc() {
 app.whenReady().then(async () => {
   store = new RootStore(join(app.getPath('userData'), 'roots.json'), real(REPOS_ROOT))
   openChats = new OpenChats(join(app.getPath('userData'), 'open-chats.json'), () => win?.webContents.send('chats:resumableChanged'))
+  limits = createLimits(join(app.getPath('userData'), 'usage.json'), () => win?.webContents.send('usage:changed'))
   copies = createCopies({
     file: join(app.getPath('userData'), 'worktrees.json'), git, chats: () => chats.list(),
     repo: (root, repo) => { const r = isEntry(root) ? undefined : resolveIn(root, repo); return r?.ok ? r.path : null },

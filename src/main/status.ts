@@ -5,6 +5,7 @@ import type { Chat, ChatCommand, ChatSubagent, NeedsReason } from '../shared/typ
 import { stripMd } from './docs'
 
 export interface Hook { event: string; notificationType?: string; message?: string; toolName?: string; agentId?: string; url?: string; transcriptPath?: string
+  data?: unknown // AgentControlStatusLine: Claude Code's status line JSON, unchecked (usage.ts)
   agentType?: string; report?: string; source?: string; call?: string; sessionId?: string
   tasks?: Task[]; agents?: string[]; lastMessage?: string; asked?: boolean
   window?: number // Stop: the context window in tokens, when the hook says
@@ -16,8 +17,10 @@ export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsR
 
 /** Not a Claude Code hook: sent by resources/bin/open when a chat opens a web URL (api.md §3). */
 export const OPEN_URL = 'AgentControlOpenUrl'
+/** Likewise, from resources/hook/statusline.sh (api.md §12). */
+export const STATUS_LINE = 'AgentControlStatusLine'
 const ALLOWED = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
-  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', OPEN_URL])
+  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', OPEN_URL, STATUS_LINE])
 const INPUT_TYPES = new Set(['idle_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isUuid = (s: unknown): s is string => typeof s === 'string' && UUID.test(s)
@@ -35,6 +38,7 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (typeof event !== 'string' || !ALLOWED.has(event)) return null
   const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
   const hook: Hook = { event, notificationType: s(p.notification_type), message: s(p.message), toolName: s(p.tool_name), agentId: typeof p.agent_id === 'string' && p.agent_id.length <= 128 ? p.agent_id : undefined, url: s(p.url), transcriptPath: s(p.transcript_path) }
+  if (event === STATUS_LINE) hook.data = p.data
   if (isUuid(p.session_id)) hook.sessionId = p.session_id
   if (hook.toolName && PROMPT_EVENTS.has(event)) hook.call = callOf(hook, p.tool_input)
   if (p.tool_name === 'Bash') hook.bash = bashOf(p)
@@ -374,7 +378,7 @@ const SHELLS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash'])
 const isShell = (command: string) => SHELLS.has((command.split(/\s+/)[0].split('/').pop() ?? '').replace(/^-/, ''))
 
 /** Shells that are nobody's command: the app's hook scripts, and the git watcher Claude Code itself keeps running all session (it starts after the baseline). */
-const NOT_WORK = /hook\/(hook|ask)\.sh|^\S*sh -c exec 3<&0; "\$@" & watcher=/
+const NOT_WORK = /hook\/(hook|ask|statusline)\.sh|^\S*sh -c exec 3<&0; "\$@" & watcher=/
 
 /** Shell processes under `root` (not in `baseline`, not NOT_WORK), each with its subtree pids. */
 export function shellTrees(rows: PsRow[], root: number, baseline: ReadonlySet<number>): { pid: number; tree: number[] }[] {

@@ -62,8 +62,8 @@ test('R4-5 Pause on the board row ends the process, lists the chat first as Paus
   expect((await api.chats(h)).map((x) => x.id)).toEqual([other.id]) // the other chat is untouched
   await resumeList().getByRole('button', { name: 'Resume park me' }).click()
   await expect(h.page.locator('#chat-h1')).toHaveText('park me')
+  await expect.poll(() => session(stubLog(h).at(-1)!.argv, '--resume')).toBe(sid) // the header shows before the new process has logged
   const back = stubLog(h).at(-1)!
-  expect(session(back.argv, '--resume')).toBe(sid)
   expect(back.cwd).toBe(join(h.reposRoot, 'alpha'))
   expect(records().some((r) => r.paused)).toBe(false)
   expect(await h.page.evaluate(() => window.agentControl.listResumable())).toEqual([])
@@ -113,7 +113,7 @@ test('R4-5 Pause in the chat header moves on like End chat; paused chats survive
   await expect(resumeList().getByRole('listitem').first()).toContainText('Paused')
   await resumeList().getByRole('button', { name: 'Resume second' }).click()
   await expect(h.page.locator('#chat-h1')).toHaveText('second')
-  expect(session(stubLog(h).at(-1)!.argv, '--resume')).toBe(sid)
+  await expect.poll(() => session(stubLog(h).at(-1)!.argv, '--resume')).toBe(sid)
   expect([a.id, c.id].every((id) => records().some((r) => r.id === id))).toBe(true)
 })
 
@@ -172,7 +172,7 @@ test('R4-10 the context meter comes from the transcript at Stop, on the row and 
   await expect(h.page.locator('.headcard').getByRole('meter')).toHaveCount(0)
 })
 
-test('the Context page (rail, above Settings) lists every open chat with its model and context, fullest first; a row opens its chat; ⌘K finds it', async () => {
+test('the Usage page (rail, above Settings) lists every open chat with its model and context, fullest first; a row opens its chat; ⌘K finds it', async () => {
   await boot()
   const a = await api.startWorking(h, 'alpha', 'half full')
   const b = await api.startWorking(h, 'Beta', 'nearly full')
@@ -180,26 +180,26 @@ test('the Context page (rail, above Settings) lists every open chat with its mod
   await say(a.id, ':usage 100000'); await say(b.id, ':usage 180000')
   await expect.poll(async () => (await chat(b.id))?.model).toBe('claude-stub')
   const rail = h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button')
-  expect((await rail.allTextContents()).slice(-2)).toEqual(['Context', 'Settings'])
-  await rail.filter({ hasText: 'Context' }).click()
-  await expect(h.page.getByRole('heading', { level: 1, name: 'Context' })).toBeFocused()
-  const rows = h.page.getByRole('table', { name: 'Context of open chats' }).locator('tbody tr')
+  expect((await rail.allTextContents()).slice(-2)).toEqual(['Usage', 'Settings'])
+  await rail.filter({ hasText: 'Usage' }).click()
+  await expect(h.page.getByRole('heading', { level: 1, name: 'Usage' })).toBeFocused()
+  const rows = h.page.getByRole('table', { name: 'Open chats' }).locator('tbody tr')
   await expect(rows).toHaveText([/nearly full.*Beta.*claude-stub.*90%/, /half full.*alpha.*claude-stub.*50%/, /no reading.*gamma.*Not known yet.*Not known yet/])
   await expect(rows.nth(0).getByRole('meter', { name: 'Context' })).toHaveAttribute('data-level', 'full')
   await rows.nth(1).getByRole('button', { name: 'Open half full' }).click()
   await expect(h.page.locator('.headcard').getByRole('meter', { name: 'Context' })).toHaveText('50%')
   await h.page.keyboard.press('Meta+Escape'); await h.page.keyboard.press('Escape') // leave the terminal, then Back: to the page it came from
-  await expect(h.page.getByRole('heading', { level: 1, name: 'Context' })).toBeVisible()
+  await expect(h.page.getByRole('heading', { level: 1, name: 'Usage' })).toBeVisible()
   await h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Chats/ }).click()
   await h.page.keyboard.press('Meta+k')
-  await h.page.getByRole('combobox', { name: 'Search' }).fill('Context')
+  await h.page.getByRole('combobox', { name: 'Search' }).fill('Usage')
   await h.page.keyboard.press('Enter')
-  await expect(h.page.getByRole('heading', { level: 1, name: 'Context' })).toBeVisible()
+  await expect(h.page.getByRole('heading', { level: 1, name: 'Usage' })).toBeVisible()
 })
 
-test('the Context page: empty state, and a crashed chat stays listed with its last reading and still opens', async () => {
+test('the Usage page: empty state, and a crashed chat stays listed with its last reading and still opens', async () => {
   await boot()
-  await h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Context' }).click()
+  await h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Usage' }).click()
   await expect(h.page.getByText('No open chats.')).toBeVisible()
   await expect(h.page.getByRole('table')).toHaveCount(0)
   const c = await api.startWorking(h, 'alpha', 'goes down')
@@ -207,7 +207,7 @@ test('the Context page: empty state, and a crashed chat stays listed with its la
   await expect.poll(async () => (await chat(c.id))?.context).toBe(50)
   await say(c.id, ':exit 1')
   await expect.poll(async () => (await chat(c.id))?.status).toBe('exited')
-  const row = h.page.getByRole('table', { name: 'Context of open chats' }).locator('tbody tr')
+  const row = h.page.getByRole('table', { name: 'Open chats' }).locator('tbody tr')
   await expect(row).toHaveText([/goes down.*alpha.*claude-stub.*50%/])
   await row.getByRole('button', { name: 'Open goes down' }).press('Enter')
   await expect(h.page.getByRole('heading', { level: 1, name: 'goes down' })).toBeVisible()

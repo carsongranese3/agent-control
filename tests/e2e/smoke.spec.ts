@@ -69,7 +69,7 @@ test('Settings (rail gear): switches save Chats use Chrome and Open at login', a
   const login = h.page.getByRole('switch', { name: 'Open at login' })
   await expect(chrome).not.toBeChecked()
   await expect(login).not.toBeChecked()
-  await expect(chrome).toHaveAccessibleDescription(/in-app Browser/)
+  await expect(chrome).toHaveAccessibleDescription(/Browser tab/)
   await chrome.focus()
   await h.page.keyboard.press('Space')
   await expect(chrome).toBeChecked()

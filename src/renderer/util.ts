@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import type { Chat, Decision } from '../shared/types'
+import type { Chat, Decision, Settings } from '../shared/types'
 import { laneOf, type Lane } from '../shared/status'
 
 /** Your move: Claude asked something, crashed, or finished. */
@@ -168,4 +168,15 @@ export function splitFrontmatter(text: string): { meta: [string, string][]; body
 export function wakeField() {
   const field = document.activeElement
   if (field instanceof HTMLTextAreaElement) { field.blur(); field.focus() }
+}
+
+/** Main's Settings (null until read), kept current; the setter takes what setSetting resolves to. */
+export function useSettings() {
+  const [s, setS] = useState<Settings | null>(null)
+  useEffect(() => {
+    const off = window.agentControl.onSettingsChanged(setS)
+    void window.agentControl.getSettings().then(setS)
+    return off
+  }, [])
+  return [s, setS] as const
 }

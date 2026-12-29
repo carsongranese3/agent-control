@@ -14,7 +14,8 @@ if (ri >= 0 && fs.existsSync('.gone')) { console.log(`No conversation found with
 let session = argv[(ri >= 0 ? ri : argv.indexOf('--session-id')) + 1]
 
 const si = argv.indexOf('--settings')
-const hooks = si >= 0 ? JSON.parse(fs.readFileSync(argv[si + 1], 'utf8')).hooks : {}
+const settings = si >= 0 ? JSON.parse(fs.readFileSync(argv[si + 1], 'utf8')) : {}
+const hooks = settings.hooks || {}
 function fire(event, extra = {}) {
   for (const g of hooks[event] || []) for (const h of g.hooks) {
     if (h.command.includes('ask.sh')) { ask(h.command, { hook_event_name: event, session_id: session, ...extra }); continue }
@@ -63,6 +64,11 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
   if (cmds[t]) cmds[t]()
   // `:open <url> [delayMs]` runs `open` from PATH, as Claude's Bash tool would (the app puts its shim first)
   else if (t.startsWith(':open ')) { const [, u, ms] = t.split(/\s+/); setTimeout(() => spawnSync('open', [u], { env: process.env, timeout: 5000 }), Number(ms || 0)) }
+  // `:statusline <json>` runs the --settings statusLine command (the real statusline.sh) with that input; prints STATUSLINE <its output>
+  else if (t.startsWith(':statusline ')) {
+    const r = spawnSync('/bin/sh', ['-c', settings.statusLine.command], { input: t.slice(12), env: process.env, timeout: 5000 })
+    console.log('STATUSLINE ' + String(r.stdout).trim())
+  }
   // `:title <text>` appends an ai-title to this chat's transcript under $AGENT_CONTROL_CLAUDE_DIR/projects, then fires Stop with transcript_path
   else if (t.startsWith(':title ')) {
     const d = require('path').join(process.env.AGENT_CONTROL_CLAUDE_DIR, 'projects', 'x'); fs.mkdirSync(d, { recursive: true })

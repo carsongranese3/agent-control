@@ -8,7 +8,7 @@ import { api, card, closeApp, expandPanel, launchWith, sleep, type Harness } fro
 let h: Harness
 test.afterEach(async () => { await closeApp(h) })
 
-test('screenshots: the board, the Context page and the open-chat view', async () => {
+test('screenshots: the board, the Usage page and the open-chat view', async () => {
   const dir = 'test-results/screens'
   mkdirSync(dir, { recursive: true })
   h = await launchWith({
@@ -53,8 +53,8 @@ test('screenshots: the board, the Context page and the open-chat view', async ()
   await h.page.getByRole('button', { name: /^Commands/ }).click()
   await sleep(800)
   await h.page.screenshot({ path: `${dir}/chat-view.png` })
-  await h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Context' }).click()
-  await expect(h.page.getByRole('table', { name: 'Context of open chats' })).toBeVisible()
+  await h.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Usage' }).click()
+  await expect(h.page.getByRole('table', { name: 'Open chats' })).toBeVisible()
   await sleep(800)
-  await h.page.screenshot({ path: `${dir}/context.png` })
+  await h.page.screenshot({ path: `${dir}/usage.png` })
 })

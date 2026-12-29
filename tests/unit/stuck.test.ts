@@ -89,6 +89,19 @@ describe('ChatManager stuck', () => {
     fire({ event: 'UserPromptSubmit' }); fire({ event: 'SubagentStart', agentId: 'a' }); fire({ event: 'Stop' })
     await wait(STUCK_MS); expect(told).toEqual(['quiet'])
   })
+  it('a changed quiet time applies to the running clock; 0 = never', async () => {
+    let ms = STUCK_MS
+    ;(mgr as unknown as { stuckMs: () => number }).stuckMs = () => ms
+    const set = (v: number) => { ms = v; mgr.rewatch() }
+    const at = Date.now()
+    await wait(5 * MIN); set(0)
+    await wait(STUCK_MS * 3); expect(st().stuck).toBeUndefined()
+    set(20 * MIN); expect(st().stuck).toEqual({ kind: 'quiet', since: at })
+    set(60 * MIN); expect(st().stuck).toBeUndefined()
+    await wait(25 * MIN - 1); expect(st().stuck).toBeUndefined() // 60 after the last hook, not after the change
+    await wait(1); expect(st().stuck).toEqual({ kind: 'quiet', since: at })
+    set(0); expect(st().stuck).toBeUndefined()
+  })
   it('sleep is not quiet time', async () => {
     await wait(5 * MIN)
     vi.setSystemTime(Date.now() + 60 * MIN)

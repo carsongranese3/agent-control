@@ -14,7 +14,7 @@ import { GhMarkdown, Preview } from './Preview'
 import { guard } from './Unsaved'
 import { Suggested } from './Suggested'
 import { SendToChat, type SendFrom } from './SendToChat'
-import { chatFocusId, clock, go, guardKeys, inCopy, isNeeds, LANE_COLOR, runCommand, sameProject, useNow, vtName } from './util'
+import { chatFocusId, clock, go, guardKeys, inCopy, isNeeds, LANE_COLOR, runCommand, sameProject, useNow, useSettings, vtName } from './util'
 import { laneOf, statusLabel } from '../shared/status'
 
 const api = window.agentControl
@@ -60,7 +60,9 @@ function Sessions({ root, repo, chat, chats, pages, blockedReason, canCopy, subs
   blockedReason: string | null; canCopy: boolean; subs: ReturnType<typeof useSubagents>; report: string | null; onNew(): void; onOpenReport(id: string): void; onSubStarted(): void }) {
   const now = useNow()
   const [text, setText] = useState('')
-  const [copy, setCopy] = useState(false)
+  const [picked, setCopy] = useState<boolean | null>(null) // null = not touched: Settings: Start in its own copy
+  const [saved] = useSettings()
+  const copy = picked ?? !!saved?.ownCopy
   const mine = chats.filter((c) => sameProject(c, root, repo))
 
   function submit(e?: React.FormEvent) {
@@ -68,7 +70,7 @@ function Sessions({ root, repo, chat, chats, pages, blockedReason, canCopy, subs
     if (blockedReason) return
     guard(async () => {
       onNew()
-      if (await onNewChat(root, repo, text.trim() || undefined, undefined, copy && canCopy)) { setText(''); setCopy(false) }
+      if (await onNewChat(root, repo, text.trim() || undefined, undefined, copy && canCopy)) { setText(''); setCopy(null) }
     })
   }
 

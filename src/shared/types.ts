@@ -100,6 +100,30 @@ export interface AppState {
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
 }
 
+/** Settings added 2026-12-28 (specs/usage-settings.md 3), saved in roots.json; only a non-default value is written. */
+export interface Settings {
+  ownCopy: boolean                   // New chat forms start with Own copy ticked. Default false
+  finishNotice: boolean              // macOS notification when a chat finishes. Default true (off = roots.json `noFinishNotice`)
+  sound: boolean                     // notifications play the macOS sound. Default true (off = `noSound`)
+  stuckMinutes: 0 | 10 | 20 | 30     // quiet minutes before a Working chat is marked stuck; 0 = never. Default 10
+  keepAwake: boolean                 // hold the Mac awake while a chat is Working. Default true (off = `noKeepAwake`)
+  termFontSize: 12 | 13 | 14 | 15 | 16   // every terminal. Default 13
+  startTab: 'chats' | 'projects'     // the tab shown at launch. Default 'chats'
+}
+
+/** One plan limit as Claude Code last reported it. */
+export interface UsageLimit {
+  used: number       // percent of the window used, 0-100
+  resetsAt: number   // Unix epoch seconds
+}
+
+/** The Usage page's data (specs/usage-settings.md 1). */
+export interface Usage {
+  limits: { fiveHour?: UsageLimit; sevenDay?: UsageLimit; asOf?: number }   // a window is absent until a chat reports it and once its resetsAt has passed; asOf = epoch ms of the last report
+  days: Array<{ date: string; tokens: Record<string, number> }>             // exactly 30 calendar days (YYYY-MM-DD) oldest first, ending at `through`; [] when Claude Code's stats file can't be read
+  through?: string                                                          // the last day Claude Code has counted (YYYY-MM-DD)
+}
+
 /** Settings: what New chat starts. */
 export interface NewChatSettings {
   agent: string    // the chosen agent's id
@@ -324,6 +348,11 @@ export interface AgentControlApi {
   setShowBrowser(value: boolean): Promise<boolean> // resolves to the saved value (unchanged if the save failed)
   getNewSubagent(): Promise<boolean>               // Settings: New subagent box (on unless roots.json `noNewSubagent`)
   setNewSubagent(value: boolean): Promise<boolean> // resolves to the saved value (unchanged if the save failed)
+  getSettings(): Promise<Settings>                 // Settings added 2026-12-28
+  setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<Settings>   // resolves to what is saved (unchanged if the key or value is invalid, or the save failed)
+  onSettingsChanged(cb: (s: Settings) => void): Unsubscribe
+  getUsage(): Promise<Usage>                       // never rejects
+  onUsageChanged(cb: () => void): Unsubscribe      // a plan limit changed: refetch getUsage()
   getNewChat(): Promise<NewChatSettings>           // Settings: Coding agent and Claude model
   setAgent(id: string): Promise<string>            // resolves to the saved id (unchanged if unknown, not installed or the save failed)
   setModel(model: string): Promise<string>         // resolves to the saved model (unchanged if invalid or the save failed)
