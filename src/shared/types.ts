@@ -104,6 +104,10 @@ export interface AppState {
 export interface Settings {
   ownCopy: boolean                   // New chat forms start with Own copy ticked. Default false
   finishNotice: boolean              // macOS notification when a chat finishes. Default true (off = roots.json `noFinishNotice`)
+  answerNotice: boolean              // macOS notification when a chat needs an answer (a question, a permission request). Default true (off = `noAnswerNotice`)
+  crashNotice: boolean               // ... when a chat crashes. Default true (off = `noCrashNotice`)
+  stuckNotice: boolean               // ... when a chat is marked stuck. Default true (off = `noStuckNotice`)
+  heavyNotice: boolean               // ... when a chat is heavy on memory. Default true (off = `noHeavyNotice`)
   sound: boolean                     // notifications play the macOS sound. Default true (off = `noSound`)
   stuckMinutes: 0 | 10 | 20 | 30     // quiet minutes before a Working chat is marked stuck; 0 = never. Default 10
   keepAwake: boolean                 // hold the Mac awake while a chat is Working. Default true (off = `noKeepAwake`)

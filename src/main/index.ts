@@ -148,16 +148,18 @@ const chats: ChatManager = new ChatManager({
     if (chat.status === 'exited') openChats?.failed(chat.id, chats.scrollback(chat.id).data)
     if (chat.status === 'exited') { failedBrowsers.set(chat.id, chat.browserId); dropMcp(chat.id); dropAsks(chat.id); dropPoints(chat.id) }
     if (quitting || (viewedChat === chat.id && win?.isFocused() && win.isVisible())) return // Q4: user is looking at it
-    if (laneOf(chat) === 'finished' && !store.settings.finishNotice) return
+    if (!store.settings[chat.status === 'exited' ? 'crashNotice' : laneOf(chat) === 'finished' ? 'finishNotice' : 'answerNotice']) return // Settings, Alerts
     const title = chat.status === 'exited' ? `${chat.repo} chat crashed` : laneOf(chat) === 'finished' ? `${chat.repo} finished` : `${chat.repo} needs an answer`
     const body = laneOf(chat) === 'finished' ? chat.title : `${statusLabel(chat)}: ${chat.title}`
     notify(chat, title, body)
   },
   onStuck(chat) {
+    if (!store.settings.stuckNotice) return
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return
     notify(chat, `${chat.repo} may be stuck`, `${stuckText(chat.stuck!, Date.now())}: ${chat.title}`)
   },
   onHeavy(chat) {
+    if (!store.settings.heavyNotice) return
     if (viewedChat === chat.id && win?.isFocused() && win.isVisible()) return
     notify(chat, `${chat.repo} is using ${memText(chat.mem!)}`, `Heavy on memory: ${chat.title}`)
   },
@@ -572,7 +574,7 @@ function askBox(chatId: string, box: Box, gone?: AbortSignal): Promise<boolean> 
 }
 async function showAsk(c: Chat, box: Box, signal: AbortSignal): Promise<boolean> {
   const message = `Let "${boxName(c.title)}" ${box.what} in ${c.repo}?`
-  if (!win?.isVisible() || !win.isFocused()) notify(c, `${c.repo} needs an answer`, `${box.note}: ${c.title}`)
+  if (store.settings.answerNotice && (!win?.isVisible() || !win.isFocused())) notify(c, `${c.repo} needs an answer`, `${box.note}: ${c.title}`)
   if (TEST) {
     T.terminalAsk.shown.push(message)
     while (!T.terminalAsk.answer && !signal.aborted) await new Promise((r) => setTimeout(r, 25))

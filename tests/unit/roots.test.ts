@@ -148,22 +148,22 @@ describe('New subagent box', () => {
 })
 
 describe('Settings', () => {
-  const DEFAULTS = { ownCopy: false, finishNotice: true, sound: true, stuckMinutes: 10, keepAwake: true, termFontSize: 13, startTab: 'chats' }
-  const CHANGED = { ownCopy: true, finishNotice: false, sound: false, stuckMinutes: 0, keepAwake: false, termFontSize: 16, startTab: 'projects' }
+  const DEFAULTS = { ownCopy: false, finishNotice: true, answerNotice: true, crashNotice: true, stuckNotice: true, heavyNotice: true, sound: true, stuckMinutes: 10, keepAwake: true, termFontSize: 13, startTab: 'chats' }
+  const CHANGED = { ownCopy: true, finishNotice: false, answerNotice: false, crashNotice: false, stuckNotice: false, heavyNotice: false, sound: false, stuckMinutes: 0, keepAwake: false, termFontSize: 16, startTab: 'projects' }
   it('defaults, round trip, only non-default values saved', () => {
     const dir = tmp(), def = tmp(), file = join(dir, 'roots.json')
     const s = new RootStore(file, def)
     expect(s.settings).toEqual(DEFAULTS)
     for (const [k, v] of Object.entries(CHANGED)) s.setFlags(flagsFor(k, v)!)
     expect(new RootStore(file, def).settings).toEqual(CHANGED)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ ownCopy: true, noFinishNotice: true, noSound: true, stuckMinutes: 0, noKeepAwake: true, termFontSize: 16, startTab: 'projects' })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ ownCopy: true, noFinishNotice: true, noAnswerNotice: true, noCrashNotice: true, noStuckNotice: true, noHeavyNotice: true, noSound: true, stuckMinutes: 0, noKeepAwake: true, termFontSize: 16, startTab: 'projects' })
     for (const [k, v] of Object.entries(DEFAULTS)) s.setFlags(flagsFor(k, v)!)
     expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')))).toEqual(['roots', 'entries'])
   })
   it('an unknown key or a wrong value changes nothing; a wrong value in the file is the default', () => {
     for (const [k, v] of [['nope', true], ['__proto__', true], ['ownCopy', 1], ['sound', 'no'], ['stuckMinutes', 15], ['stuckMinutes', '10'], ['termFontSize', 17], ['startTab', 'usage']]) expect(flagsFor(k, v)).toBeNull()
     const f = join(tmp(), 'roots.json')
-    writeFileSync(f, '{"ownCopy":1,"noFinishNotice":"yes","noSound":0,"stuckMinutes":15,"noKeepAwake":null,"termFontSize":"14","startTab":"usage"}')
+    writeFileSync(f, '{"ownCopy":1,"noFinishNotice":"yes","noAnswerNotice":1,"noHeavyNotice":"true","noSound":0,"stuckMinutes":15,"noKeepAwake":null,"termFontSize":"14","startTab":"usage"}')
     expect(new RootStore(f, tmp()).settings).toEqual(DEFAULTS)
   })
 })

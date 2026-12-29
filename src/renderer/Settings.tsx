@@ -17,7 +17,11 @@ const GROUPS = [
     'New subagent box': 'An agent picker and task box in the Sessions pane.'
   }],
   ['alerts', 'Alerts', {
-    'Tell me when a chat finishes': 'A macOS notification. Needs-an-answer ones always show.',
+    'Tell me when a chat needs an answer': 'A macOS notification for a question or a permission request.',
+    'Tell me when a chat finishes': 'A macOS notification.',
+    'Tell me when a chat crashes': 'A macOS notification.',
+    'Tell me when a chat may be stuck': 'A macOS notification. The chat is still marked stuck.',
+    'Tell me when a chat is heavy on memory': 'A macOS notification. The chat is still marked Heavy.',
     'Notification sound': 'Play the macOS sound with each one.',
     'Mark a chat stuck after': 'A Working chat that has gone quiet.',
     'Keep the Mac awake': 'While any chat is Working.'
@@ -70,7 +74,11 @@ export function Settings({ folders, onFolder, onShortcuts }: { folders: Folder[]
     'Start in its own copy': toggle(saved?.ownCopy, (v) => save('ownCopy', v)),
     'Chats use Chrome': toggle(chrome, (v) => api.setChrome(v).then(setChrome)),
     'New subagent box': toggle(newSub, (v) => api.setNewSubagent(v).then(setNewSub)),
+    'Tell me when a chat needs an answer': toggle(saved?.answerNotice, (v) => save('answerNotice', v)),
     'Tell me when a chat finishes': toggle(saved?.finishNotice, (v) => save('finishNotice', v)),
+    'Tell me when a chat crashes': toggle(saved?.crashNotice, (v) => save('crashNotice', v)),
+    'Tell me when a chat may be stuck': toggle(saved?.stuckNotice, (v) => save('stuckNotice', v)),
+    'Tell me when a chat is heavy on memory': toggle(saved?.heavyNotice, (v) => save('heavyNotice', v)),
     'Notification sound': toggle(saved?.sound, (v) => save('sound', v)),
     'Mark a chat stuck after': select('stuckMinutes', [[10, '10 minutes'], [20, '20 minutes'], [30, '30 minutes'], [0, 'Never']]),
     'Keep the Mac awake': toggle(saved?.keepAwake, (v) => save('keepAwake', v)),

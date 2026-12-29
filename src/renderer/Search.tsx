@@ -8,7 +8,7 @@ const api = window.agentControl
 const LISTS = [['skills', 'Skills'], ['agents', 'Agents'], ['plugins', 'Plugins']] as const
 // The setting labels on the Settings page (Settings.tsx); ac-search.spec.ts fails if they drift.
 const SETTINGS = ['Coding agent', 'Claude model', 'Start in its own copy', 'Chats use Chrome', 'New subagent box',
-  'Tell me when a chat finishes', 'Notification sound', 'Mark a chat stuck after', 'Keep the Mac awake',
+  'Tell me when a chat needs an answer', 'Tell me when a chat finishes', 'Tell me when a chat crashes', 'Tell me when a chat may be stuck', 'Tell me when a chat is heavy on memory', 'Notification sound', 'Mark a chat stuck after', 'Keep the Mac awake',
   'Terminal text size', 'Open the app on', 'Show browsers Claude opens', 'Open at login']
 
 interface Props {

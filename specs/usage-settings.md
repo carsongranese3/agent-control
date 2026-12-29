@@ -27,7 +27,11 @@ Mockups: `design/usage.dc.html`, `design/settings.dc.html` (layout, sizes, colou
 | Key | Label (group) | Default | Saved as | What it does |
 |---|---|---|---|---|
 | `ownCopy` | Start in its own copy (New chats) | off | `"ownCopy": true` | The New chat forms (Chats board, Sessions pane) start with **Own copy** ticked where the project allows a copy. The tick can still be changed per chat. |
-| `finishNotice` | Tell me when a chat finishes (Alerts) | on | `"noFinishNotice": true` | Off: no macOS notification for Finished. Needs-an-answer, crashed, heavy and stuck notices are unchanged. |
+| `finishNotice` | Tell me when a chat finishes (Alerts) | on | `"noFinishNotice": true` | Off: no macOS notification for Finished. |
+| `answerNotice` | Tell me when a chat needs an answer (Alerts) | on | `"noAnswerNotice": true` | Off: no notification for a question or a permission request (2026-12-28). The chat still shows under Needs an answer and counts on the rail and tray. |
+| `crashNotice` | Tell me when a chat crashes (Alerts) | on | `"noCrashNotice": true` | Off: no notification when a chat's process exits on its own. |
+| `stuckNotice` | Tell me when a chat may be stuck (Alerts) | on | `"noStuckNotice": true` | Off: no notification; the chat is still marked stuck. |
+| `heavyNotice` | Tell me when a chat is heavy on memory (Alerts) | on | `"noHeavyNotice": true` | Off: no notification; the chat is still marked Heavy. |
 | `sound` | Notification sound (Alerts) | on | `"noSound": true` | Off: every notification is `silent`. |
 | `stuckMinutes` | Mark a chat stuck after (Alerts) | 10 | `"stuckMinutes": 20` | 10 / 20 / 30 minutes, or 0 = Never (the quiet rule only; the same-command-failing rule stays). `AGENT_CONTROL_STUCK_MS` still wins under test. Applies to running chats at once. |
 | `keepAwake` | Keep the Mac awake (Alerts) | on | `"noKeepAwake": true` | Off: the `powerSaveBlocker` is released at once and not taken again. |
