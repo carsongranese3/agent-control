@@ -107,6 +107,7 @@ export function resolveLink(repoPath: string, text: unknown, cwd: unknown): Term
 }
 
 const MAX_ENTRIES = 1000
+const dirsFirst = (a: DirEntry, b: DirEntry) => (a.kind === b.kind ? 0 : a.kind === 'dir' ? -1 : 1) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
 const MAX_FILE = 256 * 1024
 const MAX_IMAGE = 10 * 1024 * 1024
 export const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }
@@ -124,8 +125,17 @@ export function listDir(repoPath: string, rel: unknown, granted: readonly string
     let dir = d.isDirectory()
     if (isSymlink) try { dir = statSync(join(c.real, d.name)).isDirectory() } catch { dir = false }
     return { name: d.name, kind: (dir ? 'dir' : 'file') as DirEntry['kind'], isSymlink }
-  }).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'dir' ? -1 : 1) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  }).sort(dirsFirst)
   return { state: 'ok', entries: all.slice(0, MAX_ENTRIES), truncated: Math.max(0, all.length - MAX_ENTRIES) }
+}
+
+/** HQ (api.md §5): an area links only the subfolders of its real folder, so its top level also lists the files at the top of the folders it grants. The area's own names win. */
+export function withGrantFiles(l: DirListing, granted: readonly string[]): DirListing {
+  if (l.state !== 'ok') return l
+  const have = new Set(l.entries.map((e) => e.name))
+  const extra = granted.flatMap((g) => { const x = listDir(g, ''); return x.state === 'ok' ? x.entries : [] })
+    .filter((e) => e.kind === 'file' && !have.has(e.name) && have.add(e.name)).map((e) => ({ ...e, isSymlink: true }))
+  return { ...l, entries: [...l.entries, ...extra].sort(dirsFirst) }
 }
 
 export function readFile(repoPath: string, rel: unknown, granted: readonly string[] = []): FileContent {

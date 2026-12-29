@@ -236,9 +236,6 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .centre-body, .centre-body .chatview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
 .tree { font-size: 13px; }
-.tup { display: flex; gap: 8px; align-items: center; padding: 0 0 8px; }
-.tup .btn { flex: none; max-width: 60%; min-height: 28px; padding: 0 10px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tupname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .titem { display: flex; align-items: center; gap: 4px; min-height: 28px; padding-right: 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .titem:hover { background: #202228; }
 /* Sticky scroll: open folder rows pin under the section header, stacked by depth; opaque so rows scroll under them. */

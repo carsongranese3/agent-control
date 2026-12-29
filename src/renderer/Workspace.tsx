@@ -37,8 +37,6 @@ interface Props {
   noClaude: boolean
   backLabel: string
   initialPreview?: string        // file shown in the Preview pane on open
-  land?: string                  // opened from HQ's file tree: Files starts open, focus on this row ('' = the first)
-  onArea(repo: string, land: string): void
   browserUrl?: OpenUrl | null    // a page the chat whose Browser is on screen opened (api.md §3)
   onBrowserUrlShown(): void
   pages: Record<string, string>  // chat id -> page it opened, not yet shown
@@ -210,7 +208,7 @@ export function Workspace(p: Props) {
     setCopyNote(ok ? 'Copied' : 'Nothing to copy')
     setTimeout(() => setCopyNote(''), 1500)
   }
-  const [filesOpen, setFilesOpen] = useState(p.land !== undefined)
+  const [filesOpen, setFilesOpen] = useState(false)
   const { git, refresh } = useGit(root, repo, copy)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
   const [diffOf, setDiffOf] = useState<'staged' | 'unstaged' | null>(null) // `preview` shows as this diff, not as a file
@@ -290,7 +288,7 @@ export function Workspace(p: Props) {
           {/* hidden, not unmounted, so expanded folders survive a collapse */}
           <div hidden={!filesOpen}>
             {!p.rootInfo ? <p className="muted small">This project's root was removed.</p>
-              : <FileTree key={copy ?? ''} root={root} repo={repo} copy={copy} startFile={p.initialPreview} land={p.land} onArea={p.onArea} selected={treePath} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(inOwn(f), undefined, key)} />}
+              : <FileTree key={copy ?? ''} root={root} repo={repo} copy={copy} selected={treePath} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(inOwn(f), undefined, key)} />}
           </div>
         </div></div>
         {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel key={copy ?? ''} root={root} repo={repo} copy={copy} git={git} refresh={refresh} onOpenDiff={openDiff} onOpenAll={() => guard(() => { setPreview(null); setReport(ALL) })} />}

@@ -17,7 +17,7 @@ import { createGitHub } from './github'
 import { OpenChats, type OpenRecord } from './resume'
 import { line, Suggestions } from './suggest'
 import { EndedChats } from './undo'
-import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, writeFile, type Resolved } from './repos'
+import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, withGrantFiles, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, flagsFor, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { deviceOf, emulate, isDeviceId } from './devices'
@@ -988,8 +988,16 @@ function registerIpc() {
   })
   // HQ area folders may link out to the folders that area grants (api.md §5); view only, so not write/url/terminal links.
   const grants = (root: unknown, repo: unknown, p: string, rel: unknown) => root !== 'hq' ? [] : repo === ENTRY_NAMES.hq ? areaGrants(p, rel) : areaGrants(dirname(p), repo)
-  handle('files:listDir', { state: 'invalid' }, (root, repo, rel, copy) => fileCall(root, repo, copy, (p) => listDir(p, rel, grants(root, repo, p, rel))))
-  handle('files:readFile', { state: 'invalid' }, (root, repo, rel, copy) => fileCall(root, repo, copy, (p) => readFile(p, rel, grants(root, repo, p, rel))))
+  // The path below its HQ area ('' = the area's top level), where the granted folders' own top-level files are shown too.
+  const inArea = (repo: unknown, rel: unknown) => typeof rel !== 'string' ? null : repo !== ENTRY_NAMES.hq ? rel : rel ? rel.split('/').slice(1).join('/') : null
+  handle('files:listDir', { state: 'invalid' }, (root, repo, rel, copy) => fileCall(root, repo, copy, (p) => {
+    const g = grants(root, repo, p, rel), l = listDir(p, rel, g)
+    return inArea(repo, rel) === '' ? withGrantFiles(l, g) : l
+  }))
+  handle('files:readFile', { state: 'invalid' }, (root, repo, rel, copy) => fileCall(root, repo, copy, (p) => {
+    const g = grants(root, repo, p, rel), r = readFile(p, rel, g), name = inArea(repo, rel)
+    return r.state === 'gone' && name && !name.includes('/') ? g.map((x) => readFile(x, name)).find((x) => x.state !== 'gone') ?? r : r
+  }))
   handle('files:write', { ok: false, message: 'Invalid sender' }, (root, repo, rel, text, base) => {
     const r = resolveIn(root, repo)
     return r.ok ? writeFile(r.path, rel, text, base) : { ok: false, message: "Can't save: this project isn't available." }
