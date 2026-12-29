@@ -185,6 +185,8 @@ export type GitState =
   | { state: 'not-git' | 'gone' | 'invalid' | 'unavailable' }
 export type GitResult = { ok: true } | { ok: false; message: string }
 export type WriteResult = { ok: true } | { ok: false; message: string; conflict?: true }   // conflict: the file no longer holds `base`; nothing was written
+/** A Files tree operation (api.md §2 Files). `paths`: the repo-relative paths made or moved; with a failure, the ones done before it. */
+export type FileOpResult = { ok: true; paths: string[] } | { ok: false; message: string; paths?: string[] }
 // docs/api.md §2 Roots: a card on the Skills / Agents / Plugins page
 export interface EntryItem {
   name: string
@@ -284,6 +286,13 @@ export interface AgentControlApi {
   readFile(root: string, repo: string, relPath: string, copy?: string): Promise<FileContent>
   writeFile(root: string, repo: string, relPath: string, text: string, base?: string): Promise<WriteResult>  // base: the text the edit started from; omitted = overwrite whatever is there
   fileUrl(root: string, repo: string, relPath: string): Promise<string | null>   // agent-file:// URL for the browser webview; null if invalid
+  // The Files tree's operations (specs/file-explorer.md pass 2). None replaces a file or deletes one for good.
+  createEntry(root: string, repo: string, relDir: string, name: string, kind: 'file' | 'dir', copy?: string): Promise<FileOpResult>   // name may be a/b/c.txt
+  renameEntry(root: string, repo: string, relPath: string, newName: string, copy?: string): Promise<FileOpResult>
+  moveEntries(root: string, repo: string, relPaths: string[], destDir: string, asCopy: boolean, copy?: string): Promise<FileOpResult>
+  trashEntries(root: string, repo: string, relPaths: string[], copy?: string): Promise<FileOpResult>   // to the macOS Trash
+  revealEntry(root: string, repo: string, relPath: string, copy?: string): Promise<void>                // Reveal in Finder; '' = the project folder
+  copyEntryPath(root: string, repo: string, relPath: string, relative: boolean, copy?: string): Promise<void>   // onto the clipboard
   gitStatus(root: string, repo: string, copy?: string): Promise<GitState>
   gitCommit(root: string, repo: string, message: string, copy?: string): Promise<GitResult>
   gitPush(root: string, repo: string): Promise<GitResult>

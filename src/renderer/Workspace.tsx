@@ -287,6 +287,8 @@ export function Workspace(p: Props) {
         <div className="filesbody"><div>
           <h2 className="ghead"><button aria-expanded={filesOpen} onClick={() => setFilesOpen(!filesOpen)}><Chevron open={filesOpen} />Files</button>
             {filesOpen && p.rootInfo && <span className="tacts">
+              <button aria-label="New file" title="New file" onClick={() => tree.current?.newEntry('file')}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M9 2.5H4.5v11h4M9 2.5l3 3v2M9 2.5v3h3M12 10v4M10 12h4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+              <button aria-label="New folder" title="New folder" onClick={() => tree.current?.newEntry('dir')}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 12.5H2.5v-9h4l1.5 2h5.5V8M12 10v4M10 12h4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
               <button aria-label="Refresh files" title="Refresh files" onClick={() => tree.current?.refresh()}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 3v3h-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
               <button aria-label="Collapse folders" title="Collapse folders" onClick={() => tree.current?.collapseAll()}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M5.5 3.5h7v7M3.5 5.5h7v7h-7zM5.5 9h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
             </span>}

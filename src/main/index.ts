@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray, webContents, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray, webContents, type IpcMainInvokeEvent } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -17,6 +17,7 @@ import { createGitHub } from './github'
 import { OpenChats, type OpenRecord } from './resume'
 import { line, Suggestions } from './suggest'
 import { EndedChats } from './undo'
+import { createEntry, entryPath, moveEntries, renameEntry, trashEntries } from './fileOps'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, withGrantFiles, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, flagsFor, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
@@ -85,6 +86,7 @@ const T = {
   folderDialog: { answer: null as string | null, shown: 0 },
   terminalAsk: { answer: null as 'allow' | 'deny' | null, shown: [] as string[], waitMs: 5 * 60_000, coolMs: 60_000 }, // null = not answered yet
   github: { desktopInstalled: true, opened: [] as string[] },
+  files: { trashed: [] as string[], revealed: [] as string[], copied: [] as string[] }, // the Files tree's Trash, Finder and clipboard stand-ins
   chatPids: () => chats.pids(),
   memory: (rows: MemRow[], pressure: boolean) => chats.memory(rows, pressure), // stands in for the 15 s sample, which doesn't run under test
   shellPids: () => shells.pids(),
@@ -1005,6 +1007,29 @@ function registerIpc() {
     return r.ok ? writeFile(r.path, rel, text, base) : { ok: false, message: "Can't save: this project isn't available." }
   })
   handle('files:url', null, fileUrl)
+  // The Files tree's operations (api.md §2 Files): confined in fileOps.ts; under test nothing reaches the real Trash, Finder or clipboard.
+  const NO_OP: import('../shared/types').FileOpResult = { ok: false, message: "This project isn't available." }
+  const fileOp = async <T,>(root: unknown, repo: unknown, copy: unknown, none: T, fn: (path: string) => T | Promise<T>) => { const r = await resolveAt(root, repo, copy); return r.ok ? fn(r.path) : none }
+  const trash = TEST ? async (abs: string) => {
+    const bin = join(app.getPath('userData'), 'test-trash')
+    mkdirSync(bin, { recursive: true })
+    renameSync(abs, join(bin, `${randomUUID()}-${basename(abs)}`))
+    T.files.trashed.push(abs)
+  } : (abs: string) => shell.trashItem(abs)
+  handle('files:create', NO_OP, (root, repo, relDir, name, kind, copy) => fileOp(root, repo, copy, NO_OP, (p) => createEntry(p, relDir, name, kind)))
+  handle('files:rename', NO_OP, (root, repo, rel, newName, copy) => fileOp(root, repo, copy, NO_OP, (p) => renameEntry(p, rel, newName)))
+  handle('files:move', NO_OP, (root, repo, rels, destDir, asCopy, copy) => fileOp(root, repo, copy, NO_OP, (p) => moveEntries(p, rels, destDir, asCopy)))
+  handle('files:trash', NO_OP, (root, repo, rels, copy) => fileOp(root, repo, copy, NO_OP, (p) => trashEntries(p, rels, trash)))
+  handle('files:reveal', undefined, (root, repo, rel, copy) => fileOp(root, repo, copy, undefined, (p) => {
+    const abs = entryPath(p, rel)
+    if (abs) TEST ? T.files.revealed.push(abs) : shell.showItemInFolder(abs)
+  }))
+  handle('files:copyPath', undefined, (root, repo, rel, relative, copy) => fileOp(root, repo, copy, undefined, (p) => {
+    const abs = entryPath(p, rel)
+    if (!abs) return
+    const text = relative === true ? (rel as string) : abs
+    TEST ? T.files.copied.push(text) : clipboard.writeText(text)
+  }))
   handle('git:status', { state: 'invalid' }, (root, repo, copy) => fileCall(root, repo, copy, (p) => git.status(p)))
   handle('git:diff', { state: 'invalid' }, (root, repo, rel, staged, copy) => fileCall(root, repo, copy, (p) => git.diff(p, rel, staged)))
   handle('git:diffAll', { state: 'invalid' }, (root, repo, copy) => fileCall(root, repo, copy, (p) => git.diffAll(p)))

@@ -5,8 +5,10 @@ Goal (2026-12-28): the Files pane should feel like VS Code's Explorer. Three age
 under `src/vs/`.
 
 Decided with Carson:
-- Two passes. **Pass 1** is the look and navigation and stays read-only. **Pass 2** is file operations, which
-  needs a new exception to "the app never writes to a repo's files".
+- Two passes. **Pass 1** is the look and navigation and stays read-only. **Pass 2** is file operations, a new
+  exception to "the app never writes to a repo's files".
+- Pass 2 (2026-12-29) is the **core set**, allowed everywhere the tree shows (repos, a chat's own copy, HQ,
+  `~/.claude`): see "Pass 2: what is built".
 - The app's own colours and fonts (`docs/design.md`), not VS Code's hex values.
 - No Open Editors section: the app has one preview pane.
 
@@ -33,19 +35,50 @@ Decided with Carson:
 | 17 | ARIA: `tree` and `treeitem` with `aria-level`, `aria-setsize`, `aria-posinset`, `aria-expanded`, `aria-selected` | `abstractTree.ts`, `explorerViewer.ts` |
 
 Kept from before, because the app already had them: lazy loading one folder at a time, re-listing on window focus
-and every few seconds (VS Code watches the disk instead), folder rows that pin to the top while their contents
-scroll, and Enter opening a file.
+and every few seconds (VS Code watches the disk instead), and folder rows that pin to the top while their contents
+scroll.
 
 Left out of pass 1, on purpose:
-- **Enter renames** in VS Code. It keeps opening the file until pass 2 has rename.
-- **Several rows selected** (⌘ and ⇧ click, ⇧ arrows, ⌘A). Only file operations use it.
 - **Double click** moving the keyboard into the file, and **⌥ click** opening a folder and everything in it.
 - **Stepping through `a/b/c`** with ← →: a compact row acts as its last folder.
 - **Find in the tree** (⌥⌘F), file nesting, and hiding git-ignored files. The last two are off by default in VS Code.
 - A spinner in the chevron after 800 ms: a "Loading…" row shows instead.
 - The home-relative path in the tooltip: the renderer never has real paths, so it shows `repo/path`.
 
-## Pass 2: file operations (not built)
+## Pass 2: what is built
+
+The contract is `docs/api.md` §2 Files ("Files tree operations") and §5; main's side is `src/main/fileOps.ts`.
+
+| Operation | How |
+|---|---|
+| New File, New Folder | The Files header buttons (in the focused folder, or the focused file's folder) and a folder's or the empty space's right-click menu. The name box, its checks and `a/b/c.txt` as below |
+| Rename | Enter or F2, or the menu. One name, in the same folder. The previewed file and open folders follow the new name |
+| Delete | ⌘⌫ or the menu, after "Are you sure you want to delete …? You can restore from the Trash." with **Move to Trash**. Always the Trash; the next row takes the focus |
+| Cut, Copy, Paste | ⌘X, ⌘C, ⌘V or the menu. The tree's own clipboard, not the Mac's. Cut rows at 50%, Esc cancels a cut. A copy that collides is `file copy.txt`, then `file copy 2.txt` |
+| Drag to move | Onto a folder, a file (its folder) or the space under the rows (the top); ⌥ copies; a move asks first; a closed folder opens after 500 ms; several rows drag as a count |
+| Several rows | ⌘ click, ⇧ click, ⇧ with ↑ ↓, ⌘A. A command on a selected row acts on all of them |
+| Right-click menu | The table under "Right-click menu" below, plus nothing else |
+| Reveal in Finder, Copy Path, Copy Relative Path | Menu only. Main does them; the renderer never gets a real path |
+
+Safety rules, all enforced in main: every path is confined to the project; a hidden name (`.env`, `.git`, …) can't
+be made, renamed to, moved or trashed; a link is handled as the link and never followed; nothing replaces an
+existing file; nothing is deleted for good.
+
+Left out, on purpose (Carson picked the core set):
+- **Undo** (⌘Z already brings back an ended chat; the Trash undoes a delete).
+- **Finder**: files dragged in or pasted from it.
+- **Permanent delete** (⌥⌘⌫) and **Replace** on a name clash: a clash is refused with a message.
+- "Do not ask me again" on the delete and move questions.
+- A `/` in a new name when renaming (VS Code moves the item), double-clicking empty space for New File, and
+  Open in Integrated Terminal.
+- A file with unsaved edits in the preview can't be renamed, moved or trashed until they are saved or discarded
+  (the tree says so); VS Code carries the edits along.
+- A loose file listed at the top of an HQ area lives in a linked folder, so it is view-only: an operation on it
+  says the file no longer exists.
+- The menu opens by right-click only (no keyboard opener), and trashing the previewed file leaves its last
+  contents in the preview.
+
+## Pass 2: VS Code reference
 
 All from `workbench/contrib/files/browser/fileActions.ts`, `fileActions.contribution.ts`, `explorerViewer.ts`.
 

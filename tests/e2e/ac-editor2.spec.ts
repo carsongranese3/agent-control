@@ -395,5 +395,5 @@ test('preview: pencil edits the raw file, saves to disk, Preview shows the draft
   await expect(p.getByText('• unsaved')).toHaveCount(0)
   expect(readFileSync(join(h.reposRoot, 'alpha', 'n.md'), 'utf8')).toBe('# New\n')
   await p.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(p.getByRole('heading', { name: 'New' })).toBeVisible()
+  await expect(p.getByRole('heading', { name: 'New', exact: true })).toBeVisible()
 })

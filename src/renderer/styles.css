@@ -254,6 +254,20 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .tree:hover .tguide { background: var(--border); }
 .tree .tguide.on { background: #5A5E6B; }
 .tdot { flex: none; width: 6px; height: 6px; margin: 0 4px 0 8px; border-radius: 50%; background: currentColor; opacity: .5; }
+/* File operations (specs/file-explorer.md pass 2): the name box, cut rows, a drop target, the right-click menu. */
+.tree.editing .titem:not(.tedit) { opacity: .3; }
+.titem.tedit { overflow: visible; z-index: 1500; cursor: default; }
+.tinput { flex: 1; min-width: 0; height: 20px; padding: 0 3px; border: 0; outline: 1px solid var(--needs); outline-offset: -1px; background: var(--term); color: var(--strong); font: inherit; }
+.tmsg { position: absolute; left: 30px; right: 0; top: var(--row-h); padding: 4px 8px; border: 1px solid var(--needs); background: #2A2418; color: var(--text); font-size: 12px; line-height: 1.35; white-space: normal; }
+.tmsg.err { border-color: var(--git-del); background: #2E1E1E; }
+.titem.cut { opacity: .5; }
+.titem.drop, .tree.droptop { background: #2A2D36; }
+.tnotice { margin: 6px 10px; color: var(--git-del); }
+.tdragtag { position: fixed; top: -100px; left: 0; padding: 2px 8px; border-radius: 5px; background: var(--needs); color: var(--rail); font: 600 12px var(--mono); }
+.ctxmenu.tmenu { min-width: 210px; }
+.ctxmenu.tmenu button { display: flex; justify-content: space-between; gap: 24px; padding: 5px 10px; }
+.ctxmenu.tmenu hr { margin: 4px 0; border: 0; border-top: 1px solid #3A3D46; }
+.ctxmenu.tmenu .mkey { color: var(--muted); font-size: 12px; }
 .tacts { display: flex; gap: 2px; margin-left: auto; opacity: 0; }
 .filesbody:hover .tacts, .filesbody:focus-within .tacts { opacity: 1; }
 .ghead .tacts button { display: grid; padding: 4px; border-radius: 5px; color: var(--muted); }

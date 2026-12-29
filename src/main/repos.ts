@@ -47,7 +47,7 @@ export const displayPath = (p: string) => (p === homedir() || p.startsWith(homed
 
 // ---- files (api.md §2 Files, §5)
 export const isHidden = (name: string) => {
-  const n = name.toLowerCase()
+  const n = name.toLowerCase().toUpperCase().toLowerCase() // full case fold: on APFS `.ſſh` opens `.ssh`
   return n === '.git' || n === 'node_modules' || n === '.netrc' || n === '.npmrc' || n.startsWith('.env') ||
     ['.ssh', '.aws', '.gnupg', '.docker', '.pypirc', '.git-credentials', '.mcp.json', '.claude.json', 'shell-snapshots', 'session-env', 'paste-cache'].includes(n) || n.startsWith('credentials') || n.startsWith('.credentials') || n.startsWith('secrets.') ||
     /^id_(rsa|dsa|ecdsa|ed25519)(\..*)?$/.test(n) || /\.(pem|key|p12|pfx|jks|keystore|ppk|p8|kdbx)$/.test(n)

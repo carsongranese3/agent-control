@@ -14,6 +14,9 @@ const KEYS: [string, string, string][] = [
   ['⌘Enter', 'Commit', 'In Source control'],
   ['⌘S', 'Save the file', 'While editing a file'],
   ['⌘↓', 'Open the file or folder', 'In the file tree'],
+  ['Enter', 'Rename', 'In the file tree'],
+  ['⌘⌫', 'Move to the Trash', 'In the file tree'],
+  ['⌘X ⌘C ⌘V', 'Cut, copy and paste files', 'In the file tree'],
   ['⌘←', 'Close every folder', 'In the file tree'],
   ['Esc', 'Leave full screen', 'In the Browser tab'],
 ]
