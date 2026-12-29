@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { GitChange, GitCommit, GitState } from '../shared/types'
-import { gitClass } from './FileTree'
+import { ChevronIcon, gitClass } from './FileTree'
 import { pollFocused } from './util'
 
 const api = window.agentControl
@@ -22,7 +22,7 @@ const base = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 const dir = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 
 export function Chevron({ open }: { open: boolean }) {
-  return <span className="tcaret chev" data-open={open} aria-hidden="true">&gt;</span>
+  return <span className="tcaret chev" data-open={open} aria-hidden="true"><ChevronIcon /></span>
 }
 
 function refPills(refs: string[], branch: string | null) {

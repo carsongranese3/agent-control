@@ -112,6 +112,13 @@ describe('listDir / readFile', () => {
     const dirs = l.entries.filter((e) => e.kind === 'dir').map((e) => e.name)
     expect(dirs).toEqual(['outdir', 'src', 'srclink', 'Zed'])
   })
+  it('sorts numbers inside names in number order', () => {
+    const d = join(repo, 'nums')
+    mkdirSync(d)
+    for (const n of ['a10.txt', 'a2.txt', 'A1.txt']) writeFileSync(join(d, n), '')
+    const l = listDir(repo, 'nums')
+    expect(l.state === 'ok' && l.entries.map((e) => e.name)).toEqual(['A1.txt', 'a2.txt', 'a10.txt'])
+  })
   it('caps at 1,000 entries and reports truncated', () => {
     const d = join(repo, 'many')
     mkdirSync(d)

@@ -6,7 +6,7 @@ import { BackButton, ChatView } from './ChatView'
 import { SubagentPane, SubagentReport, useSubagents } from './Subagents'
 import { Terminal, type TermHandle } from './Terminal'
 import type { OpenUrl } from './Browser'
-import { FileTree } from './FileTree'
+import { FileTree, type TreeHandle } from './FileTree'
 import { AllDiff, CopyDiff, Diff } from './Diff'
 import { KeptCopies, OwnCopy } from './Copies'
 import { changeId, Chevron, GitPanel, useGit } from './GitPanel'
@@ -209,6 +209,7 @@ export function Workspace(p: Props) {
     setTimeout(() => setCopyNote(''), 1500)
   }
   const [filesOpen, setFilesOpen] = useState(false)
+  const tree = useRef<TreeHandle>(null)
   const { git, refresh } = useGit(root, repo, copy)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])
   const [diffOf, setDiffOf] = useState<'staged' | 'unstaged' | null>(null) // `preview` shows as this diff, not as a file
@@ -284,11 +285,16 @@ export function Workspace(p: Props) {
     <div className="ws">
       <div className={`pane files${filesOpen ? '' : ' shut'}`}>
         <div className="filesbody"><div>
-          <h2 className="ghead"><button aria-expanded={filesOpen} onClick={() => setFilesOpen(!filesOpen)}><Chevron open={filesOpen} />Files</button>{copyPill}</h2>
+          <h2 className="ghead"><button aria-expanded={filesOpen} onClick={() => setFilesOpen(!filesOpen)}><Chevron open={filesOpen} />Files</button>
+            {filesOpen && p.rootInfo && <span className="tacts">
+              <button aria-label="Refresh files" title="Refresh files" onClick={() => tree.current?.refresh()}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 3v3h-3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+              <button aria-label="Collapse folders" title="Collapse folders" onClick={() => tree.current?.collapseAll()}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M5.5 3.5h7v7M3.5 5.5h7v7h-7zM5.5 9h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+            </span>}
+            {copyPill}</h2>
           {/* hidden, not unmounted, so expanded folders survive a collapse */}
           <div hidden={!filesOpen}>
             {!p.rootInfo ? <p className="muted small">This project's root was removed.</p>
-              : <FileTree key={copy ?? ''} root={root} repo={repo} copy={copy} selected={treePath} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(inOwn(f), undefined, key)} />}
+              : <FileTree key={`${root}/${repo}/${copy ?? ''}`} ref={tree} root={root} repo={repo} copy={copy} selected={treePath} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(inOwn(f), undefined, key)} />}
           </div>
         </div></div>
         {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel key={copy ?? ''} root={root} repo={repo} copy={copy} git={git} refresh={refresh} onOpenDiff={openDiff} onOpenAll={() => guard(() => { setPreview(null); setReport(ALL) })} />}

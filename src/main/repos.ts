@@ -107,7 +107,7 @@ export function resolveLink(repoPath: string, text: unknown, cwd: unknown): Term
 }
 
 const MAX_ENTRIES = 1000
-const dirsFirst = (a: DirEntry, b: DirEntry) => (a.kind === b.kind ? 0 : a.kind === 'dir' ? -1 : 1) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+const dirsFirst = (a: DirEntry, b: DirEntry) => (a.kind === b.kind ? 0 : a.kind === 'dir' ? -1 : 1) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) || a.name.length - b.name.length // VS Code's order: a2 before a10
 const MAX_FILE = 256 * 1024
 const MAX_IMAGE = 10 * 1024 * 1024
 export const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }

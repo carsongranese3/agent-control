@@ -13,6 +13,8 @@ const KEYS: [string, string, string][] = [
   ['⌘↑ ⌘↓', 'Jump between prompts', 'In a project terminal'],
   ['⌘Enter', 'Commit', 'In Source control'],
   ['⌘S', 'Save the file', 'While editing a file'],
+  ['⌘↓', 'Open the file or folder', 'In the file tree'],
+  ['⌘←', 'Close every folder', 'In the file tree'],
   ['Esc', 'Leave full screen', 'In the Browser tab'],
 ]
 
