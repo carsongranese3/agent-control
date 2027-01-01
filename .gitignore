@@ -10,3 +10,7 @@ playwright-report
 .claude/*.local.*
 .claude/.cc-writes/
 .claude/scheduled_tasks.lock
+
+# env files: never commit secrets
+.env*
+!.env.example
