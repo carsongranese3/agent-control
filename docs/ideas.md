@@ -111,6 +111,11 @@ Good ideas without the urgency of group 1. Roughly best first inside each headin
 - **Retry on "Couldn't read your projects"**, and a × on the error banner · S — the rest of "Better errors".
 
 ### Bigger bets
+- **Review page** · L — one diff of everything a chat changed; comment on lines, send them to the chat, commit there.
+- **Run pipeline** · L — a `/feature` run as its steps, with subagents, gate verdicts and checkpoints answered from the board.
+- **Past chats** · L — ended chats per project, searchable, with files changed and Resume. (Also Build next 10.)
+- **Today page** · M — every repo's loose ends in one list: uncommitted, unpushed, kept copies, unfinished runs.
+- **Start queue** · M — on low memory a new chat waits as Not started and starts when there is room; nothing running is stopped.
 - **Scheduled chats** · L — run a prompt at a set time, such as HQ's `/checkup` every Monday morning, and find it in the Finished lane.
 - **Grid view** · L — two to four live terminals side by side. Your notes ask to "see all of them running at the same time"; on 8 GB, two is the realistic number.
 
