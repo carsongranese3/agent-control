@@ -148,15 +148,15 @@ describe('New subagent box', () => {
 })
 
 describe('Settings', () => {
-  const DEFAULTS = { ownCopy: false, finishNotice: true, answerNotice: true, crashNotice: true, stuckNotice: true, heavyNotice: true, sound: true, stuckMinutes: 10, keepAwake: true, termFontSize: 13, startTab: 'chats' }
-  const CHANGED = { ownCopy: true, finishNotice: false, answerNotice: false, crashNotice: false, stuckNotice: false, heavyNotice: false, sound: false, stuckMinutes: 0, keepAwake: false, termFontSize: 16, startTab: 'projects' }
+  const DEFAULTS = { ownCopy: false, finishNotice: true, answerNotice: true, crashNotice: true, stuckNotice: true, heavyNotice: true, limitNotice: true, sound: true, stuckMinutes: 10, keepAwake: true, termFontSize: 13, startTab: 'chats' }
+  const CHANGED = { ownCopy: true, finishNotice: false, answerNotice: false, crashNotice: false, stuckNotice: false, heavyNotice: false, limitNotice: false, sound: false, stuckMinutes: 0, keepAwake: false, termFontSize: 16, startTab: 'projects' }
   it('defaults, round trip, only non-default values saved', () => {
     const dir = tmp(), def = tmp(), file = join(dir, 'roots.json')
     const s = new RootStore(file, def)
     expect(s.settings).toEqual(DEFAULTS)
     for (const [k, v] of Object.entries(CHANGED)) s.setFlags(flagsFor(k, v)!)
     expect(new RootStore(file, def).settings).toEqual(CHANGED)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ ownCopy: true, noFinishNotice: true, noAnswerNotice: true, noCrashNotice: true, noStuckNotice: true, noHeavyNotice: true, noSound: true, stuckMinutes: 0, noKeepAwake: true, termFontSize: 16, startTab: 'projects' })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ ownCopy: true, noFinishNotice: true, noAnswerNotice: true, noCrashNotice: true, noStuckNotice: true, noHeavyNotice: true, noLimitNotice: true, noSound: true, stuckMinutes: 0, noKeepAwake: true, termFontSize: 16, startTab: 'projects' })
     for (const [k, v] of Object.entries(DEFAULTS)) s.setFlags(flagsFor(k, v)!)
     expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')))).toEqual(['roots', 'entries'])
   })

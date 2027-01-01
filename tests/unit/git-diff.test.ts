@@ -153,7 +153,7 @@ it('counts: distinct paths and commits to push; an unreadable repo is absent; pa
   const all = [['d', d], ['clean', clean], ['empty', empty]].map(([name, path]) => ({ root: 'r', name, path }))
   const [one, two] = await Promise.all([git.counts(all), git.counts(all)])
   expect(two).toBe(one)
-  expect(one.sort((x, y) => x.name.localeCompare(y.name))).toEqual([{ root: 'r', name: 'clean', changed: 0, ahead: 0 }, { root: 'r', name: 'd', changed: 2, ahead: 1 }])
+  expect(one.sort((x, y) => x.name.localeCompare(y.name))).toEqual([{ root: 'r', name: 'clean', changed: 0, ahead: 0, behind: 0 }, { root: 'r', name: 'd', changed: 2, ahead: 1, behind: 0 }])
 })
 
 it('a file replaced by a folder: its diff leaves out what is in the folder', async () => {

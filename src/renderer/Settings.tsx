@@ -22,6 +22,7 @@ const GROUPS = [
     'Tell me when a chat crashes': 'A macOS notification.',
     'Tell me when a chat may be stuck': 'A macOS notification. The chat is still marked stuck.',
     'Tell me when a chat is heavy on memory': 'A macOS notification. The chat is still marked Heavy.',
+    'Tell me when a plan limit is nearly used': 'A macOS notification at 80% and at 95% of the 5-hour or the weekly limit.',
     'Notification sound': 'Play the macOS sound with each one.',
     'Mark a chat stuck after': 'A Working chat that has gone quiet.',
     'Keep the Mac awake': 'While any chat is Working.'
@@ -79,6 +80,7 @@ export function Settings({ folders, onFolder, onShortcuts }: { folders: Folder[]
     'Tell me when a chat crashes': toggle(saved?.crashNotice, (v) => save('crashNotice', v)),
     'Tell me when a chat may be stuck': toggle(saved?.stuckNotice, (v) => save('stuckNotice', v)),
     'Tell me when a chat is heavy on memory': toggle(saved?.heavyNotice, (v) => save('heavyNotice', v)),
+    'Tell me when a plan limit is nearly used': toggle(saved?.limitNotice, (v) => save('limitNotice', v)),
     'Notification sound': toggle(saved?.sound, (v) => save('sound', v)),
     'Mark a chat stuck after': select('stuckMinutes', [[10, '10 minutes'], [20, '20 minutes'], [30, '30 minutes'], [0, 'Never']]),
     'Keep the Mac awake': toggle(saved?.keepAwake, (v) => save('keepAwake', v)),

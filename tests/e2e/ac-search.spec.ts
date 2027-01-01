@@ -121,7 +121,7 @@ test('unsaved edits are still asked about, and the box does not open over that q
   for (const q of ['c1', 'alpha', 'Settings']) {
     await file.focus()
     await find(q)
-    if (q === 'alpha') await dialog().getByRole('group', { name: 'Projects' }).getByRole('option').click()
+    if (q === 'alpha') await dialog().getByRole('group', { name: 'Projects' }).getByRole('option').first().click() // the project; New chat in alpha follows it
     else await p.keyboard.press('Enter')
     await expect(question).toBeVisible()
     await p.keyboard.press('Meta+k')
@@ -137,7 +137,7 @@ test('unsaved edits are still asked about, and the box does not open over that q
   await p.keyboard.type('!') // typing goes on in the edit box
   await expect(file).toHaveValue(/!/)
   await find('alpha')
-  await dialog().getByRole('group', { name: 'Projects' }).getByRole('option').click()
+  await dialog().getByRole('group', { name: 'Projects' }).getByRole('option').first().click() // the project; New chat in alpha follows it
   await question.getByRole('button', { name: 'Discard' }).click()
   await expect(p.getByRole('heading', { level: 1, name: 'alpha' })).toBeVisible()
 })

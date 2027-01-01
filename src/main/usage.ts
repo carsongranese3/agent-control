@@ -63,13 +63,28 @@ export function takeLimits(data: unknown, now: number): Windows {
   return out
 }
 
-/** The last reported limits, kept in usage.json (0600, atomic, written only when a value changed). */
-export function createLimits(file: string, changed: () => void) {
+/** Chat.context from a status line message (round five C1): `context_window.used_percentage`, a number 0-100, rounded. undefined = not said. */
+export function contextOf(data: unknown): number | undefined {
+  const n = isObject(data) && isObject(data.context_window) ? data.context_window.used_percentage : undefined
+  return typeof n === 'number' && n >= 0 && n <= 100 ? Math.round(n) : undefined // NaN fails both comparisons
+}
+
+/** The plan-limit notice's marks (round five B1): the highest one `used` has reached, 0 = none. */
+export const markOf = (used: number): 0 | 80 | 95 => (used >= 95 ? 95 : used >= 80 ? 80 : 0)
+type Key = typeof WINDOWS[number][0]
+type Marks = Partial<Record<Key, { resetsAt: number; mark: 80 | 95 }>> // the highest mark already notified in the window that ends at `resetsAt`
+
+/** The last reported limits, kept in usage.json (0600, atomic, written only when a value changed) with the marks already notified.
+ *  `crossed` is called once per mark per window: a window is told apart by its `resetsAt`, and a jump past both marks is one call (the higher).
+ *  shortcut: a window whose `resets_at` drifted between reports would count as new and notify again, compare with a tolerance if Claude Code ever reports it that way. */
+export function createLimits(file: string, changed: () => void, crossed?: (key: Key, limit: UsageLimit) => void) {
   let saved: Usage['limits'] = {}
+  const marks: Marks = {}
   try {
     const j = JSON.parse(readFileSync(file, 'utf8'))
     for (const [key] of WINDOWS) { const l = limitOf(j?.[key]?.used, j?.[key]?.resetsAt, 0); if (l) saved[key] = l }
     if (typeof j?.asOf === 'number' && Number.isFinite(j.asOf)) saved.asOf = j.asOf
+    for (const [key] of WINDOWS) { const m = j?.marks?.[key]; if ((m?.mark === 80 || m?.mark === 95) && typeof m.resetsAt === 'number' && Number.isFinite(m.resetsAt)) marks[key] = { resetsAt: m.resetsAt, mark: m.mark } }
   } catch { /* nothing saved yet */ }
   return {
     report(data: unknown, now = Date.now()) {
@@ -79,14 +94,22 @@ export function createLimits(file: string, changed: () => void) {
       for (const [key] of WINDOWS) { const g = got[key], s = saved[key]; if (g && s && g.resetsAt === s.resetsAt && g.used < s.used) got[key] = s }
       const differs = WINDOWS.some(([key]) => got[key] && (got[key]!.used !== saved[key]?.used || got[key]!.resetsAt !== saved[key]?.resetsAt))
       saved = { ...saved, ...got, asOf: now }
-      if (!differs) return
-      try {
+      const fresh: Key[] = []
+      for (const [key] of WINDOWS) {
+        const g = got[key], mark = g ? markOf(g.used) : 0
+        if (!g || !mark || (marks[key]?.resetsAt === g.resetsAt && marks[key]!.mark >= mark)) continue
+        marks[key] = { resetsAt: g.resetsAt, mark }
+        fresh.push(key)
+      }
+      if (!differs && !fresh.length) return
+      try { // the marks are saved before anyone is told, so a crash in between can't notify twice
         const tmp = join(dirname(file), `.usage.${process.pid}.tmp`)
-        writeFileSync(tmp, JSON.stringify(saved), { mode: 0o600 })
+        writeFileSync(tmp, JSON.stringify({ ...saved, marks }), { mode: 0o600 })
         chmodSync(tmp, 0o600)
         renameSync(tmp, file)
       } catch (e) { console.error('[usage] limits not saved:', (e as Error).message) }
-      changed()
+      if (differs) changed()
+      for (const key of fresh) crossed?.(key, got[key]!)
     },
     get(now = Date.now()): Usage['limits'] {
       const out: Usage['limits'] = {}

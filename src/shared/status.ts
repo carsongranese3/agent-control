@@ -9,9 +9,9 @@ export function laneOf(c: Pick<Chat, 'status' | 'needsReason'>): Lane {
 }
 
 const EDITS = new Set(['Edit', 'MultiEdit', 'NotebookEdit'])
-export function statusLabel(c: Pick<Chat, 'status' | 'needsReason' | 'needsTool'>): string {
+export function statusLabel(c: Pick<Chat, 'status' | 'needsReason' | 'needsTool' | 'compacting'>): string {
   if (c.status === 'exited') return 'Crashed'
-  if (c.status === 'working') return 'Working'
+  if (c.status === 'working') return c.compacting ? 'Compacting' : 'Working'
   if (c.status === 'unknown') return 'Open'
   if (c.needsReason === 'finished') return 'Finished'
   if (c.needsReason === 'new') return 'Not started'
@@ -34,3 +34,11 @@ export const canPause = (c: Pick<Chat, 'status' | 'needsReason' | 'asks' | 'noTy
   c.status === 'needs_you' && (c.needsReason === 'finished' || c.needsReason === 'asked') && !c.asks?.length && !c.noTyping && !c.handingOff
 /** A chat's memory (Chat.mem, bytes): `340 MB`, `1.2 GB`. */
 export const memText = (bytes: number) => (bytes >= 1023.5 * 1024 ** 2 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)
+
+/** Pause idle chats (specs/round-five.md B3): every chat Pause allows whose status began 10 minutes ago or more, never the one on screen. */
+export const IDLE_MS = 10 * 60_000
+export const idleChats = <C extends Pick<Chat, 'id' | 'status' | 'needsReason' | 'asks' | 'noTyping' | 'handingOff' | 'statusSince'>>(chats: C[], now: number, viewed: string | null) =>
+  chats.filter((c) => canPause(c) && now - c.statusSince >= IDLE_MS && c.id !== viewed)
+
+/** End all (specs/round-five.md F1): the chats that are Finished, so never one that asked a question or still waits on background work. Offered from two. */
+export const endable = <C extends Pick<Chat, 'status' | 'needsReason' | 'waitingOn'>>(chats: C[]) => chats.filter((c) => laneOf(c) === 'finished' && !c.waitingOn)

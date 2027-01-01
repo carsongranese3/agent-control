@@ -57,6 +57,7 @@ export function SubagentPane({ chat, list, now, selected, blockedReason, onOpen,
       <span className="grow stitle">{a.type}</span>
       <span className="mono muted small">{elapsed(a.startedAt, a.endedAt ?? now)}</span>
       {a.description && <span className="sdesc muted small">{a.description}</span>}
+      {a.state === 'running' && (a.running ?? a.doing) && <span className="sdesc mono muted small" title={(a.running ?? a.doing)!.text}>⏵ {(a.running ?? a.doing)!.text}</span>}
     </button>
   )
 
@@ -130,7 +131,7 @@ export function SubagentReport({ chat, a, onClose, onOpenUrl, onOpenFile }: { ch
       <div className="pbody" data-send="">
         {!a ? <p className="muted note">This subagent is no longer listed.</p>
           : a.state === 'running' ? <>
-            <p className="mono">{a.running ? `⏵ ${a.running.text} · ${elapsed(a.running.since, now)}` : 'Working…'}</p>
+            <p className="mono">{a.running ?? a.doing ? `⏵ ${(a.running ?? a.doing)!.text} · ${elapsed((a.running ?? a.doing)!.since, now)}` : 'Working…'}</p>
             <p className="muted small">Its report shows here when it finishes.</p>
           </>
           : a.report ? <GhMarkdown root={chat.root} repo={chat.repo} path="" text={a.report} onOpenUrl={onOpenUrl} onOpenFile={openLink} images={false} />

@@ -59,11 +59,11 @@ export function loadRoots(file: string): Stored[] {
  *  `"agent"` = Coding agent (absent or unknown: claude), `"model"` = Claude model (absent or invalid: '', Claude Code's own default).
  *  The rest are `Settings` as saved (specs/usage-settings.md 3): an on-by-default one as its `no…` flag, a wrong value = the default. */
 export type Flags = { chrome: boolean; showBrowser: boolean; noNewSubagent: boolean; agent: AgentId; model: string
-  ownCopy: boolean; noFinishNotice: boolean; noAnswerNotice: boolean; noCrashNotice: boolean; noStuckNotice: boolean; noHeavyNotice: boolean; noSound: boolean; stuckMinutes: Settings['stuckMinutes']; noKeepAwake: boolean; termFontSize: Settings['termFontSize']; startTab: Settings['startTab'] }
+  ownCopy: boolean; noFinishNotice: boolean; noAnswerNotice: boolean; noCrashNotice: boolean; noStuckNotice: boolean; noHeavyNotice: boolean; noLimitNotice: boolean; noSound: boolean; stuckMinutes: Settings['stuckMinutes']; noKeepAwake: boolean; termFontSize: Settings['termFontSize']; startTab: Settings['startTab'] }
 const STUCK_MINUTES = [0, 10, 20, 30] as const, FONT_SIZES = [12, 13, 14, 15, 16] as const, START_TABS = ['chats', 'projects'] as const
 const oneOf = <T>(list: readonly T[], v: unknown): v is T => (list as readonly unknown[]).includes(v)
 export function settingsOf(f: Flags): Settings {
-  return { ownCopy: f.ownCopy, finishNotice: !f.noFinishNotice, answerNotice: !f.noAnswerNotice, crashNotice: !f.noCrashNotice, stuckNotice: !f.noStuckNotice, heavyNotice: !f.noHeavyNotice, sound: !f.noSound, stuckMinutes: f.stuckMinutes, keepAwake: !f.noKeepAwake, termFontSize: f.termFontSize, startTab: f.startTab }
+  return { ownCopy: f.ownCopy, finishNotice: !f.noFinishNotice, answerNotice: !f.noAnswerNotice, crashNotice: !f.noCrashNotice, stuckNotice: !f.noStuckNotice, heavyNotice: !f.noHeavyNotice, limitNotice: !f.noLimitNotice, sound: !f.noSound, stuckMinutes: f.stuckMinutes, keepAwake: !f.noKeepAwake, termFontSize: f.termFontSize, startTab: f.startTab }
 }
 /** What `setSetting(key, value)` changes in the flags; null = unknown key or wrong value. */
 export function flagsFor(key: unknown, v: unknown): Partial<Flags> | null {
@@ -75,6 +75,7 @@ export function flagsFor(key: unknown, v: unknown): Partial<Flags> | null {
     case 'crashNotice': return bool ? { noCrashNotice: !v } : null
     case 'stuckNotice': return bool ? { noStuckNotice: !v } : null
     case 'heavyNotice': return bool ? { noHeavyNotice: !v } : null
+    case 'limitNotice': return bool ? { noLimitNotice: !v } : null
     case 'sound': return bool ? { noSound: !v } : null
     case 'keepAwake': return bool ? { noKeepAwake: !v } : null
     case 'stuckMinutes': return oneOf(STUCK_MINUTES, v) ? { stuckMinutes: v } : null
@@ -87,14 +88,14 @@ export function loadFlags(file: string): Flags {
   let j: any
   try { j = JSON.parse(readFileSync(file, 'utf8')) } catch { /* defaults */ }
   return { chrome: j?.chrome === true, showBrowser: j?.showBrowser === true, noNewSubagent: j?.noNewSubagent === true, agent: isAgentId(j?.agent) ? j.agent : 'claude', model: isModel(j?.model) ? j.model : '',
-    ownCopy: j?.ownCopy === true, noFinishNotice: j?.noFinishNotice === true, noAnswerNotice: j?.noAnswerNotice === true, noCrashNotice: j?.noCrashNotice === true, noStuckNotice: j?.noStuckNotice === true, noHeavyNotice: j?.noHeavyNotice === true, noSound: j?.noSound === true, noKeepAwake: j?.noKeepAwake === true,
+    ownCopy: j?.ownCopy === true, noFinishNotice: j?.noFinishNotice === true, noAnswerNotice: j?.noAnswerNotice === true, noCrashNotice: j?.noCrashNotice === true, noStuckNotice: j?.noStuckNotice === true, noHeavyNotice: j?.noHeavyNotice === true, noLimitNotice: j?.noLimitNotice === true, noSound: j?.noSound === true, noKeepAwake: j?.noKeepAwake === true,
     stuckMinutes: oneOf(STUCK_MINUTES, j?.stuckMinutes) ? j.stuckMinutes : 10, termFontSize: oneOf(FONT_SIZES, j?.termFontSize) ? j.termFontSize : 13, startTab: oneOf(START_TABS, j?.startTab) ? j.startTab : 'chats' }
 }
 
 function saveRoots(file: string, roots: Stored[], entries: Entries, f: Flags) {
   const tmp = join(dirname(file), `.roots.${process.pid}.tmp`)
   writeFileSync(tmp, JSON.stringify({ roots, entries, ...(f.chrome ? { chrome: true } : {}), ...(f.showBrowser ? { showBrowser: true } : {}), ...(f.noNewSubagent ? { noNewSubagent: true } : {}), ...(f.agent !== 'claude' ? { agent: f.agent } : {}), ...(f.model ? { model: f.model } : {}),
-    ...(f.ownCopy ? { ownCopy: true } : {}), ...(f.noFinishNotice ? { noFinishNotice: true } : {}), ...(f.noAnswerNotice ? { noAnswerNotice: true } : {}), ...(f.noCrashNotice ? { noCrashNotice: true } : {}), ...(f.noStuckNotice ? { noStuckNotice: true } : {}), ...(f.noHeavyNotice ? { noHeavyNotice: true } : {}), ...(f.noSound ? { noSound: true } : {}), ...(f.noKeepAwake ? { noKeepAwake: true } : {}),
+    ...(f.ownCopy ? { ownCopy: true } : {}), ...(f.noFinishNotice ? { noFinishNotice: true } : {}), ...(f.noAnswerNotice ? { noAnswerNotice: true } : {}), ...(f.noCrashNotice ? { noCrashNotice: true } : {}), ...(f.noStuckNotice ? { noStuckNotice: true } : {}), ...(f.noHeavyNotice ? { noHeavyNotice: true } : {}), ...(f.noLimitNotice ? { noLimitNotice: true } : {}), ...(f.noSound ? { noSound: true } : {}), ...(f.noKeepAwake ? { noKeepAwake: true } : {}),
     ...(f.stuckMinutes !== 10 ? { stuckMinutes: f.stuckMinutes } : {}), ...(f.termFontSize !== 13 ? { termFontSize: f.termFontSize } : {}), ...(f.startTab !== 'chats' ? { startTab: f.startTab } : {}) }, null, 2), { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, file)

@@ -123,7 +123,7 @@ test("plan limits: the user's status line still runs, percent and levels, stale 
 
 test('hand-written wrong values in roots.json read as the defaults', async () => {
   h = await launchWith({ setup: (f) => { mkdirSync(f.userData, { recursive: true }); writeFileSync(join(f.userData, 'roots.json'), JSON.stringify({ roots: [], ownCopy: 'yes', noFinishNotice: 1, noSound: 'true', noKeepAwake: 0, stuckMinutes: 15, termFontSize: '14', startTab: 'usage' })) } })
-  expect(await h.page.evaluate(() => window.agentControl.getSettings())).toEqual({ ownCopy: false, finishNotice: true, answerNotice: true, crashNotice: true, stuckNotice: true, heavyNotice: true, sound: true, stuckMinutes: 10, keepAwake: true, termFontSize: 13, startTab: 'chats' })
+  expect(await h.page.evaluate(() => window.agentControl.getSettings())).toEqual({ ownCopy: false, finishNotice: true, answerNotice: true, crashNotice: true, stuckNotice: true, heavyNotice: true, limitNotice: true, sound: true, stuckMinutes: 10, keepAwake: true, termFontSize: 13, startTab: 'chats' })
 })
 
 test('Start in its own copy ticks both New chat forms; text size changes an open terminal', async () => {

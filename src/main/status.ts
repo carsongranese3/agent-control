@@ -10,7 +10,10 @@ export interface Hook { event: string; notificationType?: string; message?: stri
   tasks?: Task[]; agents?: string[]; lastMessage?: string; asked?: boolean
   window?: number // Stop: the context window in tokens, when the hook says
   bash?: { id: string; command: string; description?: string; background: boolean; output?: string }
-  agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean } }
+  agentTool?: { id: string; type: string; description?: string; agentId?: string; async: boolean }
+  path?: string // a file tool's file (Read, Edit, MultiEdit, Write, NotebookEdit), as the hook gave it
+  arg?: string // another tool's main argument, ready to show: Grep and Glob's pattern and WebSearch's query in quotes, WebFetch's host
+  edited?: true } // PostToolUse of Edit, MultiEdit, Write or NotebookEdit that didn't fail
 /** Background work Claude Code lists at Stop. */
 export interface Task { type: string; text?: string }
 export type Next = { status: 'working' } | { status: 'needs_you'; reason: NeedsReason; tool?: string; message?: string } | null
@@ -20,7 +23,7 @@ export const OPEN_URL = 'AgentControlOpenUrl'
 /** Likewise, from resources/hook/statusline.sh (api.md §12). */
 export const STATUS_LINE = 'AgentControlStatusLine'
 const ALLOWED = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
-  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', OPEN_URL, STATUS_LINE])
+  'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact', OPEN_URL, STATUS_LINE])
 const INPUT_TYPES = new Set(['idle_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isUuid = (s: unknown): s is string => typeof s === 'string' && UUID.test(s)
@@ -42,6 +45,7 @@ export function parseWire(buf: Buffer): { chatId: string; hook: Hook } | null {
   if (isUuid(p.session_id)) hook.sessionId = p.session_id
   if (hook.toolName && PROMPT_EVENTS.has(event)) hook.call = callOf(hook, p.tool_input)
   if (p.tool_name === 'Bash') hook.bash = bashOf(p)
+  else if (hook.toolName && (event === 'PreToolUse' || event === 'PostToolUse')) targetOf(hook, p)
   const at = s(p.agent_type)?.trim().slice(0, 100)
   if (at) hook.agentType = at
   if (event === 'Interrupt' || event === 'SessionStart') hook.source = s(p.source)
@@ -112,6 +116,22 @@ export function applyPrompts(open: string[], h: Hook) {
   else if (h.event === 'PostToolUse' || h.event === 'PostToolUseFailure') { const i = h.call ? open.indexOf(h.call) : -1; if (i >= 0) open.splice(i, 1) }
   else if (h.event === 'UserPromptSubmit' || h.event === 'Stop' || h.event === 'StopFailure' || h.event === 'Interrupt') drop('')
   else if (h.event === 'SubagentStop' && h.agentId) drop(h.agentId)
+}
+
+const FILE_TOOLS = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit']), EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
+/** What a tool call other than Bash is about (round five C3, C4): Hook.path, Hook.arg and Hook.edited. */
+function targetOf(h: Hook, p: Record<string, unknown>) {
+  const i = (p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {}) as Record<string, unknown>
+  const s = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
+  const t = h.toolName!
+  if (FILE_TOOLS.has(t)) {
+    const f = s(i.file_path) ?? s(i.notebook_path) // NotebookEdit names its file notebook_path
+    if (f && f.length <= 4096) h.path = f
+    // a failed call normally comes as PostToolUseFailure; a PostToolUse whose response is the error text is one too
+    if (h.path && h.event === 'PostToolUse' && EDIT_TOOLS.has(t) && typeof p.tool_response !== 'string') h.edited = true
+  } else if (t === 'Grep' || t === 'Glob') { const v = s(i.pattern); if (v) h.arg = `"${v.slice(0, 120)}"` }
+  else if (t === 'WebSearch') { const v = s(i.query); if (v) h.arg = `"${v.slice(0, 120)}"` }
+  else if (t === 'WebFetch') { const v = s(i.url); if (v && v.length <= 4096) try { h.arg = new URL(v).host || undefined } catch { /* the tool's name alone */ } }
 }
 
 /** Bash fields of a Pre/Post hook (api.md §3 "Bash command tracking"); undefined = not trackable. */
@@ -220,6 +240,7 @@ export function applySubagent(st: SubState, h: Hook, now: number): boolean {
     if (!a || a.state === 'done') return false // 'stopped' by an interrupt: its late SubagentStop still brings the report
     a.state = 'done'
     a.endedAt = now
+    delete a.doing
     if (h.report) a.report = h.report
     const done = st.list.filter((x) => x.state !== 'running')
     if (done.length > MAX_SUBS_DONE) st.list.splice(st.list.indexOf(done[0]), 1)
@@ -231,7 +252,7 @@ export function applySubagent(st: SubState, h: Hook, now: number): boolean {
 /** Ends running subagents that will never send a SubagentStop: all of them (the chat process is gone), or those `which` picks. */
 export function stopSubagents(st: SubState, now: number, which: (a: ChatSubagent) => boolean = () => true): boolean {
   let changed = false
-  for (const a of st.list) if (a.state === 'running' && which(a)) { a.state = 'stopped'; a.endedAt = now; changed = true }
+  for (const a of st.list) if (a.state === 'running' && which(a)) { a.state = 'stopped'; a.endedAt = now; delete a.doing; changed = true }
   st.pending.length = 0
   return changed
 }
@@ -282,6 +303,15 @@ export function applyStatus(chat: Chat, next: Next, now: number): { changed: boo
   if (tool) chat.needsTool = tool; else delete chat.needsTool
   if (message) chat.message = message; else delete chat.message
   return { changed, entered }
+}
+
+/** Its turn is over: Finished or Asked a question. */
+export const turnOver = (c: Pick<Chat, 'status' | 'needsReason'>) => c.status === 'needs_you' && (c.needsReason === 'finished' || c.needsReason === 'asked')
+/** Chat.unseen (specs/round-five.md F3), after a status change. `was`: its turn was already over before the change; `viewed`: the user is looking at it.
+ *  Set only on the change into Finished / Asked, never for the viewed chat; gone as soon as it is anything else. */
+export function markUnseen(chat: Chat, was: boolean, viewed: boolean) {
+  if (!turnOver(chat)) delete chat.unseen
+  else if (!was && !viewed) chat.unseen = true
 }
 
 /** Claude Code's session title (what /resume shows): last custom-title, else last ai-title. */

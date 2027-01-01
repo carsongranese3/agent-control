@@ -17,6 +17,6 @@ export function useGitCounts(on: boolean) {
   return (root: string, name: string) => list.find((c) => c.root === root && c.name === name)
 }
 
-/** "3 changed · 2 to push"; '' when clean or unknown. */
+/** "3 changed · 2 to push · ↓1"; '' when clean or unknown. ↓ = commits to pull, as of the last fetch. */
 export const countText = (c?: GitCount) =>
-  !c ? '' : [c.changed && `${c.changed} changed`, c.ahead && `${c.ahead} to push`].filter(Boolean).join(' · ')
+  !c ? '' : [c.changed && `${c.changed} changed`, c.ahead && `${c.ahead} to push`, c.behind && `↓${c.behind}`].filter(Boolean).join(' · ')

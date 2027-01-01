@@ -262,6 +262,11 @@ export default function App() {
     if (wsKey !== `${root}/${repo}`) return open()
     guard(() => { flushSync(() => setView(null)); open() })
   }
+  // ⌘K's New chat (round five D4): started the way the Sessions pane starts one, Settings' Start in its own copy included (a repo without a commit can't have one).
+  const newChatFound = (root: string, repo: string) => guard(async () => {
+    const own = !!(await api.getSettings().catch(() => null))?.ownCopy && await api.gitStatus(root, repo).then((g) => g.state === 'ok' && g.commits.length > 0, () => false)
+    void newChat(root, repo, undefined, undefined, own)
+  })
   // A rail entry: its card page, or its project view; a missing folder asks for one.
   const openRail = (e: Root, open: (root: string, repo: string) => void) =>
     !projects?.some((p) => p.root === e.id) ? void setEntryFolder(e.id) : isListed(e.id as Tab) ? openTab(e.id as Tab) : open(e.id, ENTRY[e.id][0])
@@ -392,14 +397,15 @@ export default function App() {
             onBrowserShown={setBrowserOn} revealBrowser={!!reveal && reveal === shownBrowser} onRevealed={() => setReveal(null)}
             rootInfo={isEntry(wsRoot) ? entries.find((e) => e.id === wsRoot) : roots.find((r) => r.id === wsRoot)} project={projects?.find((p) => p.root === wsRoot && (p.name === wsRepo || wsRoot === 'hq'))}
             projects={projects ?? []} chats={chats} noClaude={noClaude} backLabel={backLabel}
-            onBack={back} onOpenChat={openFromWs} onNewChat={newChat}
+            onBack={back} onOpenChat={openFromWs} onOpenProject={(r, n) => openProject(r, n)} onNewChat={newChat}
             sendTarget={current ?? mine.find((c) => wsKey && c.id === lastOpen.current[wsKey])} onSend={sendTo}
             onEnd={() => { if (current) endOpen(current) }} onPause={() => { if (current) endOpen(current, true) }}
           />
         ) : isListed(tab) ? (
           <Entry key={tab} id={tab} name={ENTRY[tab][0]} display={entries.find((e) => e.id === tab)?.display ?? ''} projects={projects} team={team} onTeam={(t) => go(() => setTeam(t), 'board-h1')}
             onAllFiles={() => openProject(tab, ENTRY[tab][0])} onOpen={(f, name) => tab === 'hq' ? openProject('hq', f?.split('/')[0] ?? name, undefined, f ? 'CLAUDE.md' : undefined) : openProject(tab, ENTRY[tab][0], undefined, f ?? undefined)}
-            onCheckup={() => newChat('hq', 'HQ', 'Checkup', '/checkup')} />
+            onCheckup={() => newChat('hq', 'HQ', 'Checkup', '/checkup')}
+            roots={roots} noClaude={noClaude} onRun={(root, repo, prompt) => void newChat(root, repo, undefined, prompt)} />
         ) : tab === 'settings' ? (
           <Settings onFolder={setEntryFolder} onShortcuts={() => setKeys(true)}
             folders={Object.entries(ENTRY).flatMap(([id, [name]]) => {
@@ -418,7 +424,7 @@ export default function App() {
           onOpenProject={(repo, vt) => openProject('default', repo, vt)} onCloned={load} />
       </main>
       <BrowserLayer browsers={browsers} chats={chats} visible={browserOn} activeKey={shownBrowser} slot={slot} opens={opens} ensures={ensures} />
-      <Search chats={chats} projects={projects ?? []} roots={roots} onProject={openFound} onSettings={() => openTab('settings')} onShortcuts={() => setKeys(true)}
+      <Search chats={chats} projects={projects ?? []} roots={roots} noClaude={noClaude} onNewChat={newChatFound} onProject={openFound} onSettings={() => openTab('settings')} onShortcuts={() => setKeys(true)}
         onChat={(id) => guard(() => openFromWs(id))} onItem={(id, name, file) => openFound(id, name, file ?? undefined)}
         pages={[
           ...TABS.map(([t, name]) => ({ name, open: () => openTab(t) })),

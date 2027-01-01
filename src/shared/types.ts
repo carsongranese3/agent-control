@@ -59,8 +59,10 @@ export interface Chat {
   copy?: { id: string; branch: string; dir: string }   // it runs in its own copy of the repo (Copy.id); dir = the copy's folder, repo-relative
   handingOff?: true            // Hand off was pressed and Claude's summary hasn't come yet (cleared when its turn ends)
   running?: { text: string; since: number }   // latest-started in-flight non-background Bash command: text = description if non-empty, else command; since = epoch ms; absent when none
-  context?: number             // how full its context is, 0-100, whole; from the last Stop; absent when unknown
+  context?: number             // how full its context is, 0-100, whole; from the last Stop, or a later status line report during a turn; absent when unknown
   model?: string               // the model id of its last answer (e.g. claude-opus-5-6), max 100 chars; from the transcript at Stop; absent until known
+  compacting?: true            // Claude Code is compacting its context (PreCompact until PostCompact, SessionStart, Stop, a prompt or its end); specs/round-five.md C2
+  unseen?: true                // it finished, or asked a question, while it wasn't the chat on screen, and hasn't been opened since (round five F3)
 }
 
 /** A chat that was open when the app last closed (specs/next-four.md C). id is app-made; the session id stays in main. */
@@ -91,6 +93,15 @@ export interface ChatSubagent {
   endedAt?: number             // absent while running
   report?: string              // its final message (SubagentStop last_assistant_message), markdown, first 16,384 chars; absent when none
   running?: { text: string; since: number }   // its latest-started in-flight Bash command, like Chat.running; absent when none
+  doing?: { text: string; since: number }     // its latest tool call that isn't Bash, while it runs: 'Read src/x.ts', 'Grep "foo"', else the tool's name; max 120 chars, control and bidi characters made visible (round five C3)
+}
+
+// A file a chat's Edit, MultiEdit, Write or NotebookEdit calls changed (docs/api.md §13 C4). In memory only.
+export interface ChatFile {
+  path: string                 // relative to the chat's folder (its copy's, when it has one), '/' separators; never a hidden name
+  at: number                   // epoch ms of the latest edit
+  count: number                // successful edits so far
+  agent?: string               // the agent_type of the subagent that made the latest edit; absent for the main agent
 }
 
 export interface AppState {
@@ -98,6 +109,7 @@ export interface AppState {
   entries: Root[]              // rail entries claude, skills, agents, plugins (in that order); isDefault = no folder chosen
   claudeFound: boolean         // false -> show the PATH banner, disable every new-chat control; true until the launch check has run
   status: { on: boolean; reason?: string }   // on=false -> "Chat status is off: <reason>" banner
+  lowMemory: boolean           // macOS reports memory pressure (sampled with the chats' memory every 15 s); round five B2
 }
 
 /** Settings added 2026-12-28 (specs/usage-settings.md 3), saved in roots.json; only a non-default value is written. */
@@ -108,6 +120,7 @@ export interface Settings {
   crashNotice: boolean               // ... when a chat crashes. Default true (off = `noCrashNotice`)
   stuckNotice: boolean               // ... when a chat is marked stuck. Default true (off = `noStuckNotice`)
   heavyNotice: boolean               // ... when a chat is heavy on memory. Default true (off = `noHeavyNotice`)
+  limitNotice: boolean               // ... when a plan limit reaches 80% and 95%. Default true (off = `noLimitNotice`); round five B1
   sound: boolean                     // notifications play the macOS sound. Default true (off = `noSound`)
   stuckMinutes: 0 | 10 | 20 | 30     // quiet minutes before a Working chat is marked stuck; 0 = never. Default 10
   keepAwake: boolean                 // hold the Mac awake while a chat is Working. Default true (off = `noKeepAwake`)
@@ -250,7 +263,7 @@ export interface GitDiffLine { kind: ' ' | '+' | '-' | '@'; old?: number; new?: 
 export type GitDiff =
   | { state: 'ok'; lines: GitDiffLine[]; truncated: boolean }   // truncated: over 256 KB, the start is shown
   | { state: 'binary' | 'none' | 'gone' | 'invalid' | 'unavailable' }   // none = nothing changed any more
-export interface GitCount { root: string; name: string; changed: number; ahead: number }   // changed = distinct paths
+export interface GitCount { root: string; name: string; changed: number; ahead: number; behind: number }   // changed = distinct paths; behind = as of the last fetch
 export interface EndedChat { id: string; repo: string; title: string; wasWorking: boolean }   // id = the ended chat's; for undoEnd
 export interface Suggestion { id: string; root: string; repo: string; title: string; reason: string; prompt: string; from: string; at: number }   // from = title of the chat that suggested it
 /** A chat's own copy of a repo: a git worktree the app made. */
@@ -268,7 +281,7 @@ export interface Copy {
   setUp?: true                 // Set up was pressed for it
   install?: string             // the command Set up would type (the button's tooltip); absent when none or once set up
 }
-export type MergeResult = { ok: true } | { ok: false; reason: 'needs_message' | 'conflict' | 'failed'; message: string; files?: string[] }   // files: the clashing paths, only with 'conflict'
+export type MergeResult = { ok: true } | { ok: false; reason: 'needs_message' | 'conflict' | 'repo_dirty' | 'failed'; message: string; files?: string[] }   // files: the clashing paths with 'conflict'; with 'repo_dirty' the repo's own uncommitted files the merge would overwrite (max 50)
 /** Run this repo's command in its shell (specs/round-four.md 8). url: a localhost address that shell printed. */
 export interface RunState { running: boolean; url: string | null }
 
@@ -293,9 +306,14 @@ export interface AgentControlApi {
   trashEntries(root: string, repo: string, relPaths: string[], copy?: string): Promise<FileOpResult>   // to the macOS Trash
   revealEntry(root: string, repo: string, relPath: string, copy?: string): Promise<void>                // Reveal in Finder; '' = the project folder
   copyEntryPath(root: string, repo: string, relPath: string, relative: boolean, copy?: string): Promise<void>   // onto the clipboard
+  openEntry(root: string, repo: string, relPath: string, copy?: string): Promise<boolean>   // round five D3: open a document or media file in its default app; false = refused (kind not allowed, hidden, a link out) or it failed
+  listFiles(root: string, repo: string, copy?: string): Promise<string[]>                   // round five D1: git's tracked and untracked-not-ignored files, hidden names left out, max 20,000; [] when git can't list
   gitStatus(root: string, repo: string, copy?: string): Promise<GitState>
   gitCommit(root: string, repo: string, message: string, copy?: string): Promise<GitResult>
   gitPush(root: string, repo: string): Promise<GitResult>
+  gitPull(root: string, repo: string): Promise<GitResult>                                 // round five A2: git pull --ff-only, in the repo only
+  gitDiscard(root: string, repo: string, path: string, copy?: string): Promise<GitResult>  // round five A3: path must be one gitStatus lists now; tracked -> restored, untracked or added -> the Trash. The renderer asks first
+  gitShow(root: string, repo: string, hash: string, copy?: string): Promise<GitDiff>      // round five A4: that commit's diff, a '@' file header before each file; hash = 7-40 hex chars of a commit gitStatus lists now
   gitDiff(root: string, repo: string, path: string, staged: boolean, copy?: string): Promise<GitDiff>   // path must be one gitStatus lists now
   gitDiffAll(root: string, repo: string, copy?: string): Promise<GitDiff>                 // everything uncommitted, a '@' file header before each file; hidden files left out
   gitCounts(): Promise<GitCount[]>                                                        // listed projects git could read; never fetches
@@ -324,6 +342,7 @@ export interface AgentControlApi {
   fixConflict(id: string): Promise<boolean>                            // types and submits the fix request in the copy's chat; false = no chat there or it can't take text
   setUpCopy(id: string, command: string): Promise<boolean>             // types the repo's install command into the copy's Terminal; command = Copy.install as shown; false = none found, or it is no longer that command
   pauseChat(chatId: string): Promise<boolean>                          // stops its process and lists it under Resume as Paused; false = not allowed now
+  pauseIdle(): Promise<number>                                         // round five B3: pauses every chat canPause allows whose status began 10 min ago or more, except the viewed one; resolves to how many
   runState(root: string, repo: string, copy?: string): Promise<RunState>
   runStart(root: string, repo: string, command: string, copy?: string): Promise<Result<{ id: string }>>  // types Run this repo's command into the project's (or copy's) shell; id = that shell
   runStop(root: string, repo: string, copy?: string): void             // Ctrl+C to that shell
@@ -337,6 +356,8 @@ export interface AgentControlApi {
   onChatCommandsChanged(cb: (chatId: string) => void): Unsubscribe     // refetch chatCommands(chatId)
   chatSubagents(chatId: string): Promise<ChatSubagent[]>               // oldest to newest, running included; unknown chat: []
   onChatSubagentsChanged(cb: (chatId: string) => void): Unsubscribe    // refetch chatSubagents(chatId)
+  chatFiles(chatId: string): Promise<ChatFile[]>                       // round five C4: newest edit first, max 200; unknown chat: []
+  onChatFilesChanged(cb: (chatId: string) => void): Unsubscribe        // refetch chatFiles(chatId)
   chatAgents(chatId: string): Promise<string[]>                        // agent names that chat can run (user + its repo's .claude/agents); unknown chat: []
   onOpenChat(cb: (chatId: string | null) => void): Unsubscribe
   openTerminal(root: string, repo: string, copy?: string): Promise<Result<{ id: string }>>  // the project's first live shell, or a new one; its id works with the pty* calls

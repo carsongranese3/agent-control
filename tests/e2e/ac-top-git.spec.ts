@@ -88,9 +88,9 @@ test('the diff follows the panel; Esc closes it and focus goes back; unsaved edi
   await row('Edit file').click()
   await h.page.getByRole('textbox', { name: 'File contents' }).fill('edited\n')
   await row('a.txt, M').click()
-  await expect(h.page.getByRole('button', { name: 'Discard' })).toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Discard', exact: true })).toBeVisible()
   await expect(diff('a.txt')).toHaveCount(0)
-  await h.page.getByRole('button', { name: 'Discard' }).click()
+  await h.page.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(diff('a.txt')).toBeVisible()
 })
 

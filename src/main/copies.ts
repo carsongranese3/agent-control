@@ -344,7 +344,7 @@ export function createCopies(d: CopyDeps) {
   }
 
   async function merge(id: unknown, message: unknown): Promise<MergeResult> {
-    const no = (message: string, reason: 'needs_message' | 'conflict' | 'failed' = 'failed', files?: string[]): MergeResult => ({ ok: false, reason, message, ...(files && { files }) })
+    const no = (message: string, reason: 'needs_message' | 'conflict' | 'repo_dirty' | 'failed' = 'failed', files?: string[]): MergeResult => ({ ok: false, reason, message, ...(files && { files }) })
     const r = records.find((x) => x.id === id)
     const repo = r && d.repo(r.root, r.repo)
     if (!r || !repo) return no('That copy is gone.')
@@ -376,6 +376,16 @@ export function createCopies(d: CopyDeps) {
       }
       const early = await unseen(ref(r))
       if (early) return no(early)
+      // The repo's own uncommitted tracked files that the merge would change (round five A1): named before anything is committed or merged.
+      // A hidden one is not named, and an uncommitted rename's old name in the copy is not looked at: git then refuses in its own words, as before.
+      const [mine, theirs] = await Promise.all([
+        git.run(repo, ['diff', '--name-only', '--no-renames', '-z', 'HEAD', '--']),
+        git.run(repo, ['diff', '--name-only', '--no-renames', '-z', `HEAD...${ref(r)}`, '--'])
+      ])
+      if (mine.code !== 0 || theirs.code !== 0) return no("Git can't compare the copy with the repo.")
+      const touched = new Set([...theirs.stdout.split('\0'), ...s.changed])
+      const overlap = mine.stdout.split('\0').filter((f) => f && touched.has(f) && !f.split('/').some(isHidden))
+      if (overlap.length) return no(`Merge would overwrite uncommitted changes in ${r.repo}:`, 'repo_dirty', overlap.slice(0, 50).map((f) => visible(f).slice(0, 200)))
       if (s.changed.length) {
         const hidden = s.changed.find((f) => f.split('/').some(isHidden))
         if (hidden) return no(`${hidden} is a hidden file, so it isn't committed from here. Commit or remove it in the copy first.`)

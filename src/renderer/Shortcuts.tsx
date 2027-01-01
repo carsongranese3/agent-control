@@ -4,12 +4,14 @@ import { guardKeys, wakeField } from './util'
 // Every key the app takes for itself; the rest go to claude.
 const KEYS: [string, string, string][] = [
   ['⌘K', 'Search chats, projects, pages, skills, agents, plugins and settings', 'Anywhere'],
-  ['⌘J', 'Open the next chat that needs an answer, in any project', 'Anywhere'],
+  ['⌘J', 'Open the next chat that needs an answer, then the next finished one not read yet, in any project', 'Anywhere'],
+  ['⌘P', 'Go to a file of this project', 'In a project or chat'],
   ['⌘/', 'Show this list', 'Anywhere but a Browser-tab page'],
   ['⌘Z', 'Bring back the chat you just ended', 'While the Undo bar shows'],
   ['Esc', 'Close a menu, then the file preview, then go back', 'Outside a terminal'],
   ['⌘Esc', 'Leave the terminal', 'In a chat or terminal'],
   ['⌘F', 'Find', 'In a chat or terminal'],
+  ['⌘F', 'Find in the file (Enter and ⇧Enter move between matches)', 'In the file preview'],
   ['⌘↑ ⌘↓', 'Jump between prompts', 'In a project terminal'],
   ['⌘Enter', 'Commit', 'In Source control'],
   ['⌘S', 'Save the file', 'While editing a file'],

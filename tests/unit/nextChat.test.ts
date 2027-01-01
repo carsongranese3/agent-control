@@ -41,7 +41,7 @@ it('none left', () => {
 
 it('⌘J: needs an answer, then finished, longest wait first, across projects; never the one on screen, working or not started', () => {
   const all = [
-    chat('fin-new', 'a', 'needs_you', 9, { needsReason: 'finished' }), chat('fin-old', 'b', 'needs_you', 1, { needsReason: 'finished' }),
+    chat('fin-new', 'a', 'needs_you', 9, { needsReason: 'finished', unseen: true }), chat('fin-old', 'b', 'needs_you', 1, { needsReason: 'finished', unseen: true }), // round five F3: only Finished chats not read yet
     chat('perm', 'b', 'needs_you', 7, { needsReason: 'permission' }), chat('crashed', 'c', 'exited', 5),
     chat('working', 'a', 'working', 0), chat('new', 'a', 'needs_you', 0, { needsReason: 'new' }), chat('off', 'a', 'unknown', 0)
   ]
@@ -53,5 +53,9 @@ it('⌘J: needs an answer, then finished, longest wait first, across projects; n
   expect(nextNeedsYou(all, 'fin-new')?.id).toBe('crashed') // round again
   expect(nextNeedsYou(all, 'working')?.id).toBe('crashed')
   expect(nextNeedsYou([all[0]], 'fin-new')).toBeUndefined()
+  // opening a Finished chat reads it: from there ⌘J carries on with the next unread one, not from the top
+  const read = all.map((c) => (c.id === 'fin-old' ? { ...c, unseen: undefined } : c))
+  expect(nextNeedsYou(read, 'fin-old')?.id).toBe('fin-new')
+  expect(nextNeedsYou(read.map((c) => (c.id === 'fin-new' ? { ...c, unseen: undefined } : c)), 'fin-new')?.id).toBe('crashed')
   expect(nextNeedsYou([], 'fin-new')).toBeUndefined()
 })

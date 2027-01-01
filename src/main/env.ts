@@ -46,13 +46,19 @@ export function captureLoginEnv(): Promise<Record<string, string>> {
   })
 }
 
-/** `claude --version` output -> does it know the Interrupt hook (v2.1.335+)? Older ones open a Settings Warning at every start if a settings file names it. */
-export function knowsInterrupt(version: string): boolean {
+/** `claude --version` output -> is it that version or later? Unreadable output: no. */
+function atLeast(version: string, min: readonly number[]): boolean {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version.trim())
   if (!m) return false
-  const [a, b, c] = m.slice(1).map(Number)
-  return a > 2 || (a === 2 && (b > 1 || (b === 1 && c >= 335)))
+  const v = m.slice(1).map(Number), i = v.findIndex((n, k) => n !== min[k])
+  return i < 0 || v[i] > min[i]
 }
+/** Hook names that came after the ones every supported `claude` knows, with the version that added each (Claude Code's changelog).
+ *  An older one opens a Settings Warning at every start if a settings file names a hook it doesn't know. */
+const NEWER_HOOKS = [['PreCompact', [1, 0, 48]], ['PostCompact', [2, 1, 76]], ['Interrupt', [2, 1, 335]]] as const
+/** `claude --version` output -> the NEWER_HOOKS it knows. */
+export const newerHooks = (version: string): string[] => NEWER_HOOKS.filter(([, min]) => atLeast(version, min)).map(([name]) => name)
+export const knowsInterrupt = (version: string) => newerHooks(version).includes('Interrupt')
 
 /** Its `--version` output; '' on any error. */
 export const claudeVersion = (file: string, env: Record<string, string>) => new Promise<string>((resolve) => {

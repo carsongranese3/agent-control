@@ -5,11 +5,11 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEVICES, type AppState, type Chat, type ErrorCode, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
-import { canPause, laneOf, memText, statusLabel, stuckText } from '../shared/status'
+import { canPause, idleChats, laneOf, memText, statusLabel, stuckText } from '../shared/status'
 import { ChatManager, KILL_MS } from './chats'
 import { MEMORY_MS, sampleMemory, type MemRow } from './procs'
 import { readProjectDocs } from './docs'
-import { AGENTS, captureLoginEnv, claudeVersion, findAgent, findClaude, isAgentId, isModel, knowsInterrupt, withoutClaudeSession } from './env'
+import { AGENTS, captureLoginEnv, claudeVersion, findAgent, findClaude, isAgentId, isModel, newerHooks, withoutClaudeSession } from './env'
 import { createCopies, installCommand } from './copies'
 import { createGit } from './git'
 import { createRunTracker, validCommand, type RunTracker } from './run'
@@ -17,18 +17,19 @@ import { createGitHub } from './github'
 import { OpenChats, type OpenRecord } from './resume'
 import { line, Suggestions } from './suggest'
 import { EndedChats } from './undo'
-import { createEntry, entryPath, moveEntries, renameEntry, trashEntries } from './fileOps'
+import { createEntry, entryPath, moveEntries, openablePath, renameEntry, trashEntries } from './fileOps'
 import { agentNames, areaGrants, confine, discoverProjects, displayPath, listDir, listEntryItems, readFile, resolveArea, resolveLink, resolveRepo, withGrantFiles, writeFile, type Resolved } from './repos'
 import { checkNewRoot, ENTRY_IDS, RootStore, rootState, flagsFor, type EntryId } from './roots'
 import { isLocalDev } from './localDev'
 import { deviceOf, emulate, isDeviceId } from './devices'
 import { cancelPick, isPicking, pick, plain, pointMessage, type Picked } from './point'
-import { createCaller, HANDOFF_MAX, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, showBrowserPrompt, watchConsole, type McpServer } from './mcp'
+import { createCaller, HANDOFF_MAX, Registry, startMcp, SYSTEM_PROMPT, SYSTEM_PROMPT_CHROME, showBrowserPrompt, watchConsole, watchNetwork, type McpServer } from './mcp'
 import { startSocket } from './socket'
 import { pasteOf } from './sendTo'
 import { ASK_HOOK_TIMEOUT_S, startAsks, visible } from './asks'
 import { contextFromTranscript, isUuid, modelFromTranscript, OPEN_URL, readTranscript, STATUS_LINE, titleFromTranscript } from './status'
-import { createLimits, readStats, readStatusLine } from './usage'
+import { contextOf, createLimits, readStats, readStatusLine } from './usage'
+import { limitNotice, trayLines } from './tray'
 
 const TEST = process.env.NODE_ENV === 'test' && !app.isPackaged
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -81,14 +82,18 @@ const registry = new Registry()
 const T = {
   notifications: [] as Array<{ id: string; chatId: string; title: string; body: string; withdrawn: boolean; click(): void }>,
   trayTitle: '',
+  get trayMenu() { return trayItems().flatMap((i) => i.label ?? []) }, // the labels the right-click menu would show now, separators left out
+  trayClick: (label: string) => trayItems().find((i) => i.label === label)?.click?.(),
   loginItemCalls: [] as Array<{ openAtLogin: boolean }>,
   quitDialog: { answer: 'cancel' as 'quit' | 'cancel', shown: [] as string[] },
   folderDialog: { answer: null as string | null, shown: 0 },
   terminalAsk: { answer: null as 'allow' | 'deny' | null, shown: [] as string[], waitMs: 5 * 60_000, coolMs: 60_000 }, // null = not answered yet
   github: { desktopInstalled: true, opened: [] as string[] },
   files: { trashed: [] as string[], revealed: [] as string[], copied: [] as string[] }, // the Files tree's Trash, Finder and clipboard stand-ins
+  opened: [] as string[], // Open in default app: the real paths that would have been opened
   chatPids: () => chats.pids(),
-  memory: (rows: MemRow[], pressure: boolean) => chats.memory(rows, pressure), // stands in for the 15 s sample, which doesn't run under test
+  memory: (rows: MemRow[], pressure: boolean) => memorySample(rows, pressure), // stands in for the 15 s sample, which doesn't run under test
+  backdate: (id: string, ms: number) => { const c = chats.get(id); if (c) { c.statusSince -= ms; win?.webContents.send('chats:changed', chats.list()) } }, // as if its status began `ms` earlier (Pause idle chats)
   shellPids: () => shells.pids(),
   trayShow: () => showWindow(),
   requestQuit: () => app.quit(),
@@ -122,13 +127,15 @@ function keepAwake(on: boolean) {
   else { powerSaveBlocker.stop(awake!); awake = null }
 }
 
-function notify(chat: Chat, title: string, body: string) {
-  const click = () => { showWindow(); win?.webContents.send('chats:open', chats.get(chat.id) ? chat.id : null) }
-  if (TEST) return void T.notifications.push({ id: randomUUID(), chatId: chat.id, title, body, withdrawn: false, click })
+/** `chat`: a chat, or for a notice about no chat (a plan limit) the key that a newer one of its kind replaces; its click only shows the window. */
+function notify(chat: Chat | string, title: string, body: string) {
+  const id = typeof chat === 'string' ? '' : chat.id, key = id || (chat as string)
+  const click = () => { showWindow(); if (id) win?.webContents.send('chats:open', chats.get(id) ? id : null) }
+  if (TEST) return void T.notifications.push({ id: randomUUID(), chatId: id, title, body, withdrawn: false, click })
   const n = new Notification({ title, body, silent: !store.settings.sound })
   n.on('click', click)
-  live.get(chat.id)?.close()
-  live.set(chat.id, n)
+  live.get(key)?.close()
+  live.set(key, n)
   n.show()
 }
 
@@ -145,7 +152,9 @@ const chats: ChatManager = new ChatManager({
   },
   onCommandsChanged: (chatId) => win?.webContents.send('chats:commandsChanged', chatId),
   onSubagentsChanged: (chatId) => win?.webContents.send('chats:subagentsChanged', chatId),
+  onFilesChanged: (chatId) => win?.webContents.send('chats:filesChanged', chatId),
   onData: (chatId, data, end) => win?.webContents.send('pty:data', { chatId, data, end }),
+  isViewed: (id) => viewedChat === id && !!win?.isFocused() && win.isVisible(), // as for notifications: a chat behind a hidden or unfocused window isn't being read
   onNeedsYou(chat) {
     if (chat.status === 'exited') openChats?.failed(chat.id, chats.scrollback(chat.id).data)
     if (chat.status === 'exited') { failedBrowsers.set(chat.id, chat.browserId); dropMcp(chat.id); dropAsks(chat.id); dropPoints(chat.id) }
@@ -190,8 +199,16 @@ let sampling = false
 if (!TEST) setInterval(() => {
   if (sampling || !chats.openCount()) return
   sampling = true
-  void sampleMemory().then((s) => chats.memory(s.rows, s.pressure)).finally(() => { sampling = false })
+  void sampleMemory().then((s) => memorySample(s.rows, s.pressure)).finally(() => { sampling = false })
 }, MEMORY_MS).unref()
+// AppState.lowMemory (round five B2) is the pressure of the last sample. Samples stop with the last chat, and the board shows it only beside chats' memory.
+let lowMemory = false
+function memorySample(rows: MemRow[], pressure: boolean) {
+  chats.memory(rows, pressure)
+  if (pressure === lowMemory) return
+  lowMemory = pressure
+  setState()
+}
 
 
 // Project terminals (api.md §2 Terminal): login shells cd'd into the project, several per project, alive until they exit or the app quits.
@@ -298,7 +315,7 @@ function runRestart(root: unknown, repo: unknown, copy?: unknown) {
   r.again = setTimeout(() => { r.again = undefined }, 5000) // still running after 5 s: nothing is typed into it
 }
 
-function appState(): AppState { return { roots: store ? store.list() : [], entries: store ? entryRoots() : [], claudeFound, status } }
+function appState(): AppState { return { roots: store ? store.list() : [], entries: store ? entryRoots() : [], claudeFound, status, lowMemory } }
 let lastState = ''
 function setState(patch: { claudeFound?: boolean; status?: AppState['status'] } = {}) {
   if (patch.claudeFound !== undefined) claudeFound = patch.claudeFound
@@ -469,6 +486,8 @@ function pauseChat(id: unknown): boolean {
   pausing.set(c.id, gone)
   return true
 }
+/** Pause idle chats (round five B3): only ever from the board's button, never on main's own. */
+const pauseIdle = () => idleChats(chats.list(), Date.now(), viewedChat).filter((c) => pauseChat(c.id)).length
 
 // ---- Suggested chats (specs/top-ten.md 8)
 const suggestions = new Suggestions((list) => win?.webContents.send('suggestions:changed', list))
@@ -698,13 +717,13 @@ const statusSh = join(RES, 'hook', 'statusline.sh')
 let userLine: ReturnType<typeof readStatusLine> = {} // the user's own status line, read once at launch
 let asksOn = false
 let hooksFor: string | undefined // the claude binary (real path + mtime) the hooks file was last written for
-/** The app-owned --settings file (api.md §3). Names Interrupt only if this claude knows it. */
+/** The app-owned --settings file (api.md §3). Names the newer hooks only if this claude knows them. */
 async function writeHooks(claude: string) {
   const key = `${real(claude)}:${statSync(claude).mtimeMs}`
   if (key === hooksFor) return
   const v = await claudeVersion(claude, loginEnv)
   if (key === hooksFor) return // a parallel call wrote it, and a chat may be reading it now
-  writeHooksFile(knowsInterrupt(v) ? [...HOOK_EVENTS, 'Interrupt'] : HOOK_EVENTS)
+  writeHooksFile([...HOOK_EVENTS, ...newerHooks(v)]) // PreCompact, PostCompact, Interrupt: each only for a claude that knows it
   hooksFor = key
 }
 function writeHooksFile(events: string[]) {
@@ -730,7 +749,13 @@ async function setupStatus() {
     chmodSync(join(shimDir, 'open'), 0o700)
     const s = await startSocket(dir, (id, h) => {
       if (h.event === OPEN_URL) return openFromChat(id, h.url)
-      if (h.event === STATUS_LINE) return void (chats.get(id) && limits.report(h.data))
+      if (h.event === STATUS_LINE) {
+        if (!chats.get(id)) return
+        limits.report(h.data)
+        const used = contextOf(h.data) // round five C1: the meter moves during a turn; the Stop read below still runs
+        if (used !== undefined) chats.meter(id, 'context', used)
+        return
+      }
       if (!chats.hook(id, h)) return console.error('[socket] dropped: unknown chat', id)
       openChats?.hook(id, h)
       if (h.event === 'Stop' || h.event === 'StopFailure') {
@@ -759,6 +784,7 @@ async function setupStatus() {
         registry, ensure: (m) => win?.webContents.send('browser:ensure', m.url ? { ...m, show: store.showBrowser } : m),
         chatRef: (id) => { const c = chats.get(id); return c && c.status !== 'exited' ? { root: c.root, repo: c.repo, browserId: c.browserId } : undefined },
         askTerminal,
+        runState: (id) => { const c = chats.get(id); return (c && runMarks.get(runShell(c.root, c.repo, c.copy?.id) ?? '')?.state()) ?? { running: false, url: null } },
         suggest: (id, a) => { const c = chats.get(id); return c ? suggestions.add(c, a) : 'This chat has ended.' },
         handOff: handOffTool,
         shells: (root, repo) => listTerminals(root, repo).map((t) => ({ id: t.id, title: t.title, lastOutput: shells.lastOutput(t.id), data: shells.scrollback(t.id).data }))
@@ -818,6 +844,7 @@ function createWindow(hidden: boolean) {
     lockDown(guest, true)
   })
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win?.hide() } })
+  win.on('focus', () => { if (viewedChat) chats.seen(viewedChat) }) // it finished on screen while the window was behind another: read now
   win.on('closed', () => (win = null))
   if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'), TEST ? { query: { nogpu: '1' } } : undefined) // e2e reads terminal text from xterm's DOM rows; WebGL draws to a canvas
@@ -875,11 +902,20 @@ function createTray() {
   tray = new Tray(icon)
   tray.setToolTip('Agent Control')
   tray.on('click', showWindow)
-  tray.on('right-click', () => tray?.popUpContextMenu(Menu.buildFromTemplate([
+  tray.on('right-click', () => tray?.popUpContextMenu(Menu.buildFromTemplate(trayItems())))
+}
+/** The tray's right-click menu (round five B4), built when it opens: waiting chats, read-only lines, then Show and Quit. No switches. */
+function trayItems(): { label?: string; click?: () => void; enabled?: boolean; type?: 'separator' }[] {
+  const { waiting, info } = trayLines(chats.list(), limits?.get() ?? {}, Date.now())
+  return [
+    ...waiting.map(({ id, label }) => ({ label, click: () => { showWindow(); win?.webContents.send('chats:open', chats.get(id) ? id : null) } })),
+    ...(waiting.length ? [{ type: 'separator' as const }] : []),
+    ...info.map((label) => ({ label, enabled: false })),
+    ...(info.length ? [{ type: 'separator' as const }] : []),
     { label: 'Show Agent Control', click: showWindow },
-    { type: 'separator' },
+    { type: 'separator' as const },
     { label: 'Quit', click: () => app.quit() }
-  ])))
+  ]
 }
 
 let leaving = false, settled = false
@@ -1030,6 +1066,14 @@ function registerIpc() {
     const text = relative === true ? (rel as string) : abs
     TEST ? T.files.copied.push(text) : clipboard.writeText(text)
   }))
+  // Round five D (api.md §13): Go to file's list, and Open in default app for documents and media only.
+  handle('files:listAll', [], (root, repo, copy) => fileOp(root, repo, copy, [] as string[], (p) => git.listFiles(p)))
+  handle('files:open', false, (root, repo, rel, copy) => fileOp(root, repo, copy, false, async (p) => {
+    const abs = openablePath(p, rel)
+    if (!abs) return false
+    if (TEST) { T.opened.push(abs); return true }
+    return (await shell.openPath(abs)) === '' // openPath resolves to an error message, '' when it worked
+  }))
   handle('git:status', { state: 'invalid' }, (root, repo, copy) => fileCall(root, repo, copy, (p) => git.status(p)))
   handle('git:diff', { state: 'invalid' }, (root, repo, rel, staged, copy) => fileCall(root, repo, copy, (p) => git.diff(p, rel, staged)))
   handle('git:diffAll', { state: 'invalid' }, (root, repo, copy) => fileCall(root, repo, copy, (p) => git.diffAll(p)))
@@ -1045,6 +1089,15 @@ function registerIpc() {
     const r = resolveIn(root, repo)
     return r.ok ? git.push(r.path) : { ok: false, message: 'That project is gone.' }
   })
+  handle('git:pull', { ok: false, message: 'Invalid sender' }, (root, repo) => { // in the repo only, like Push
+    const r = resolveIn(root, repo)
+    return r.ok ? git.pull(r.path) : { ok: false, message: 'That project is gone.' }
+  })
+  handle('git:discard', { ok: false, message: 'Invalid sender' }, async (root, repo, rel, copy) => {
+    const r = await resolveAt(root, repo, copy, true)
+    return r.ok ? git.discard(r.path, rel, (f) => trashEntries(r.path, [f], trash)) : { ok: false, message: 'That project is gone.' }
+  })
+  handle('git:show', { state: 'invalid' }, (root, repo, hash, copy) => fileCall(root, repo, copy, (p) => git.show(p, hash)))
   handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name, prompt, browserId, ownCopy) =>
     ownCopy !== undefined && typeof ownCopy !== 'boolean' ? err('INVALID_ARGUMENT', 'Invalid own copy') : startChat(root, repo, name, prompt, browserId, undefined, { copy: ownCopy || undefined }))
   handle('copies:list', [], (root, repo) => copies?.list(root, repo) ?? [])
@@ -1056,6 +1109,7 @@ function registerIpc() {
   handle('chats:handOff', false, (id) => handOff(id))
   handle('chats:end', undefined, (id) => { if (isUuid(id)) endWithUndo(id) })
   handle('chats:pause', false, (id) => pauseChat(id))
+  handle('chats:pauseIdle', 0, () => pauseIdle())
   handle('chats:dismiss', undefined, (id) => { if (isUuid(id)) chats.dismiss(id) })
   handle('chats:list', [], () => chats.list())
   handle('chats:answerPermission', false, (id, askId, allow) => isUuid(id) && isUuid(askId) && typeof allow === 'boolean' && chats.answer(id, askId, allow))
@@ -1074,13 +1128,14 @@ function registerIpc() {
   })
   handle('chats:commands', [], (id) => (isUuid(id) ? chats.commands(id) : []))
   handle('chats:subagents', [], (id) => (isUuid(id) ? chats.subagents(id) : []))
+  handle('chats:files', [], (id) => (isUuid(id) ? chats.files(id) : []))
   handle('chats:agents', [], (id) => { // the user's agents plus the chat's repo's own (.claude/agents)
     const c = isUuid(id) ? chats.get(id) : undefined
     if (!c) return []
     const r = resolveIn(c.root, c.repo)
     return agentNames([join(CLAUDE_DIR, 'agents'), ...(r.ok ? [join(r.path, c.copy?.dir ?? '', '.claude', 'agents')] : [])])
   })
-  listen('chats:setViewed', (id) => { viewedChat = isUuid(id) ? id : null })
+  listen('chats:setViewed', (id) => { viewedChat = isUuid(id) ? id : null; if (viewedChat) chats.seen(viewedChat) })
   handle('terminal:open', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, copy) => openTerminal(root, repo, copy))
   handle('terminal:new', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, splitOf, copy) => spawnShell(root, repo, splitOf, copy))
   handle('terminal:list', [], (root, repo, copy) => listTerminals(root, repo, copy))
@@ -1198,7 +1253,8 @@ function registerIpc() {
 app.whenReady().then(async () => {
   store = new RootStore(join(app.getPath('userData'), 'roots.json'), real(REPOS_ROOT))
   openChats = new OpenChats(join(app.getPath('userData'), 'open-chats.json'), () => win?.webContents.send('chats:resumableChanged'))
-  limits = createLimits(join(app.getPath('userData'), 'usage.json'), () => win?.webContents.send('usage:changed'))
+  limits = createLimits(join(app.getPath('userData'), 'usage.json'), () => win?.webContents.send('usage:changed'),
+    (key, l) => { if (store.settings.limitNotice) notify(`limit:${key}`, 'Claude plan limit', limitNotice(key, l, Date.now())) }) // Settings, Alerts; the sound follows Notification sound in notify
   copies = createCopies({
     file: join(app.getPath('userData'), 'worktrees.json'), git, chats: () => chats.list(),
     repo: (root, repo) => { const r = isEntry(root) ? undefined : resolveIn(root, repo); return r?.ok ? r.path : null },
@@ -1214,6 +1270,7 @@ app.whenReady().then(async () => {
   web.setPermissionRequestHandler((_wc, perm, cb, details) => cb(perm === 'fileSystem' && isLocalDev(details.requestingUrl)))
   web.setPermissionCheckHandler((_wc, perm, origin) => perm === 'fileSystem' && isLocalDev(origin))
   web.on('will-download', (_e, item) => item.cancel())
+  watchNetwork(web) // browser_network (round five E2): nothing else in the app listens on this session's webRequest
   web.protocol.handle('agent-file', async (req) => {
     const u = new URL(req.url)
     const h = fileHosts.get(u.host)

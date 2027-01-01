@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { ABORTED, loadReason } from '../shared/loadError'
 import { DEVICES, type BrowserEnsure, type Chat, type DeviceId } from '../shared/types'
 
-interface BTab { id: number; src: string | null; url: string; title: string; dev: Dev }  // dev: this tab's own device (§9 Devices)
+interface BTab { id: number; src: string | null; url: string; title: string; dev: Dev; fail?: Fail | null }  // dev: this tab's own device (§9 Devices); fail: its page didn't load (round five E1)
+interface Fail { url: string; reason: string }
 
 interface WebviewEl extends HTMLElement { getWebContentsId(): number; loadURL(u: string): Promise<void>; goBack(): void; goForward(): void; reload(): void }
 export interface OpenUrl { url: string; n: number }   // n makes a repeat of the same url a new request
@@ -24,7 +26,7 @@ const host = (u: string) => { try { return new URL(u).host } catch { return '' }
 const tabName = (t: BTab) => t.title || host(t.url) || 'New tab'
 
 /** One tab's page. Stays mounted (hidden) while another tab is active, so its page keeps running. */
-function Page({ browserId, root, repo, tab, active, style, reg, onNav, onTitle }: { browserId: string; root: string; repo: string; tab: BTab; active: boolean; style?: React.CSSProperties; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onTitle(id: number, title: string): void }) {
+function Page({ browserId, root, repo, tab, active, style, reg, onNav, onFail, onTitle }: { browserId: string; root: string; repo: string; tab: BTab; active: boolean; style?: React.CSSProperties; reg(id: number, el: WebviewEl | null): void; onNav(id: number, url: string): void; onFail(id: number, f: Fail): void; onTitle(id: number, title: string): void }) {
   const el = useRef<WebviewEl>(null)
   const activeRef = useRef(active)
   activeRef.current = active
@@ -51,10 +53,18 @@ function Page({ browserId, root, repo, tab, active, style, reg, onNav, onTitle }
     w.addEventListener('dom-ready', ready)
     const nav = (e: Event) => onNav(tab.id, (e as Event & { url: string }).url)
     const title = (e: Event) => onTitle(tab.id, (e as Event & { title: string }).title)
+    // Round five E1: a main-frame load that failed (a cancelled one is not a failure). The error page never fires did-navigate, so the next good load clears it there.
+    const failed = (e: Event) => {
+      const f = e as Event & { errorCode: number; errorDescription: string; validatedURL: string; isMainFrame: boolean }
+      if (!f.isMainFrame || f.errorCode === ABORTED) return
+      ready() // a first load that fails must still register, so browser_open can answer
+      onFail(tab.id, { url: String(f.validatedURL), reason: loadReason(f.errorCode, f.errorDescription) })
+    }
+    w.addEventListener('did-fail-load', failed)
     w.addEventListener('did-navigate', nav)
     w.addEventListener('did-navigate-in-page', nav)
     w.addEventListener('page-title-updated', title)
-    return () => { reg(tab.id, null); w.removeEventListener('dom-ready', ready); window.agentControl.browserUnregister({ browserId, tabId: tab.id }); w.removeEventListener('did-navigate', nav); w.removeEventListener('did-navigate-in-page', nav); w.removeEventListener('page-title-updated', title) }
+    return () => { reg(tab.id, null); w.removeEventListener('dom-ready', ready); window.agentControl.browserUnregister({ browserId, tabId: tab.id }); w.removeEventListener('did-fail-load', failed); w.removeEventListener('did-navigate', nav); w.removeEventListener('did-navigate-in-page', nav); w.removeEventListener('page-title-updated', title) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // §9 Devices: this tab's device changed (picker, Rotate or browser_open); a not-yet-attached tab gets it from ready()
   useEffect(() => { if (attached.current) emulateNow() }, [tab.dev?.id, tab.dev?.landscape]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -236,9 +246,16 @@ export function Browser({ id: browserId, root, repo, chat, shown, open, ensure }
       <div ref={stage} className={dev ? 'bstage dev' : 'bstage'}>
       {tabs.map((t) => t.src && (
         <Page key={t.id} browserId={browserId} root={root} repo={repo} tab={t} active={t.id === active.id} style={frame} reg={(id, el) => { el ? views.current.set(id, el) : views.current.delete(id) }}
-          onNav={(id, url) => { patch(id, { url }); if (id === activeRef.current) setText(url) }} onTitle={(id, title) => patch(id, { title })} />
+          onNav={(id, url) => { patch(id, { url, fail: null }); if (id === activeRef.current) setText(url) }} onFail={(id, fail) => patch(id, { fail })} onTitle={(id, title) => patch(id, { title })} />
       ))}
       {!active.src && <p className="muted note">Enter a URL</p>}
+      {active.src && active.fail && (
+        <div className="bfail" role="alert">
+          <p className="bfail-title">Couldn't reach {host(active.fail.url) || 'the page'}</p>
+          <p className="muted small">{active.fail.reason}</p>
+          <button type="button" className="btn ghost solid" onClick={() => { const u = active.fail!.url; if (/^(https?|agent-file):/i.test(u)) wv()?.loadURL(u).catch(() => {}) }}>Retry</button>
+        </div>
+      )}
       </div>
     </div>
   )

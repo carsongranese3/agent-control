@@ -285,18 +285,35 @@ describe('merge', () => {
     expect(snapshot(s.repo)).toEqual(was)
     expect(sh(c.dir, 'log', '-1', '--format=%s').trim()).toBe('work')
   })
-  it('git refuses up front when the repo’s own uncommitted, staged or untracked files are in the way: nothing is undone', async () => {
+  it('the repo’s own uncommitted or staged file in the way is named (repo_dirty), an untracked one keeps its message: nothing is undone', async () => {
     const s = setup()
     const c = await copy(s)
     put(c.dir, 'a.txt', 'theirs\n'); put(c.dir, 'n.txt', 'n\n'); sh(c.dir, 'add', '-A'); sh(c.dir, 'commit', '-qm', 'work')
     put(s.repo, 'z.txt', 'z'); sh(s.repo, 'add', '-A'); sh(s.repo, 'commit', '-qm', 'meanwhile')
     sh(s.repo, 'config', 'merge.autoStash', 'true')
-    for (const change of [() => put(s.repo, 'a.txt', 'mine\n'), () => sh(s.repo, 'add', 'a.txt'), () => { sh(s.repo, 'checkout', '-q', 'HEAD', '--', 'a.txt'); put(s.repo, 'n.txt', 'mine') }]) {
+    const dirty = { reason: 'repo_dirty', message: 'Merge would overwrite uncommitted changes in alpha:', files: ['a.txt'] }
+    for (const [change, want] of [[() => put(s.repo, 'a.txt', 'mine\n'), dirty], [() => sh(s.repo, 'add', 'a.txt'), dirty], [() => { sh(s.repo, 'checkout', '-q', 'HEAD', '--', 'a.txt'); put(s.repo, 'n.txt', 'mine') }, { reason: 'failed' }]] as const) {
       change()
       const was = snapshot(s.repo)
-      expect(await s.copies.merge(c.id, undefined)).toMatchObject({ ok: false, reason: 'failed', message: expect.stringMatching(/overwrit/) })
+      expect(await s.copies.merge(c.id, undefined)).toMatchObject({ ok: false, ...want, message: expect.stringMatching(/overwrit/) })
       expect(snapshot(s.repo)).toEqual(was)
     }
+  })
+  it('repo_dirty comes before anything is committed in the copy, and only for files the copy changed', async () => {
+    const s = setup()
+    const c = await copy(s)
+    put(c.dir, 'a.txt', 'theirs\n') // uncommitted in the copy
+    put(s.repo, 'a.txt', 'mine\n'); put(s.repo, 'b.txt', 'mine too\n')
+    const was = snapshot(s.repo), tip = sh(c.dir, 'rev-parse', 'HEAD')
+    expect(await s.copies.merge(c.id, 'a message')).toEqual({ ok: false, reason: 'repo_dirty', message: 'Merge would overwrite uncommitted changes in alpha:', files: ['a.txt'] })
+    expect(snapshot(s.repo)).toEqual(was)
+    expect(sh(c.dir, 'rev-parse', 'HEAD')).toBe(tip)
+    expect(sh(c.dir, 'status', '--porcelain')).toBe(' M a.txt\n')
+    // the repo's change to a file the copy did not touch: the merge goes ahead and the change stays
+    sh(s.repo, 'checkout', '-q', 'HEAD', '--', 'a.txt')
+    expect(await s.copies.merge(c.id, 'a message')).toEqual({ ok: true })
+    expect(readFileSync(join(s.repo, 'a.txt'), 'utf8')).toBe('theirs\n')
+    expect(sh(s.repo, 'status', '--porcelain')).toBe(' M b.txt\n')
   })
   it('never writes over an ignored file of the repo, which git would replace without a word', async () => {
     const s = setup({ '.gitignore': 'local.cfg\nout\n', 'a.txt': '1' })

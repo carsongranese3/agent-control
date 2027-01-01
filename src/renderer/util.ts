@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import type { Chat, Decision, Settings } from '../shared/types'
+import type { Chat, Decision, EndedChat, Settings } from '../shared/types'
 import { laneOf, type Lane } from '../shared/status'
 
 /** Your move: Claude asked something, crashed, or finished. */
@@ -15,13 +15,25 @@ export function nextChat(chats: Chat[], ended: Chat): Chat | undefined {
     .sort((a, b) => rank(a) - rank(b) || a.statusSince - b.statusSince)[0]
 }
 
-/** ⌘J: the chat that has waited longest for you, in any project: Needs an answer, then Finished; pressed again, the next one. */
+/** ⌘J: the chat that has waited longest for you, in any project: Needs an answer, then the Finished chats not read yet (Chat.unseen); pressed again, the next one. */
 export function nextNeedsYou(chats: Chat[], onScreen?: string): Chat | undefined {
   const rank = (c: Chat) => (laneOf(c) === 'answer' ? 0 : 1)
-  const list = chats.filter(isNeeds).sort((a, b) => rank(a) - rank(b) || a.statusSince - b.statusSince)
-  const next = list[(list.findIndex((c) => c.id === onScreen) + 1) % list.length] // from a waiting chat: the one after it, so every one gets its turn
+  const list = chats.filter((c) => laneOf(c) === 'answer' || (laneOf(c) === 'finished' && c.unseen)).sort((a, b) => rank(a) - rank(b) || a.statusSince - b.statusSince)
+  const at = list.findIndex((c) => c.id === onScreen)
+  // Opening a Finished chat reads it, so it has left the list: carry on from where it stood, not from the top.
+  const read = at < 0 ? chats.find((c) => c.id === onScreen && laneOf(c) === 'finished') : undefined
+  const next = read ? list.find((c) => rank(c) === 1 && c.statusSince > read.statusSince) ?? list[0]
+    : list[(at + 1) % list.length] // from a waiting chat: the one after it, so every one gets its turn
   return next?.id === onScreen ? undefined : next
 }
+
+/** The Undo bar's words for the chats it holds (specs/round-five.md F1). */
+export const endedText = (chats: Pick<EndedChat, 'wasWorking'>[]) => chats.length > 1 ? `Ended ${chats.length} chats` : chats[0]?.wasWorking ? 'Chat ended while working' : 'Chat ended'
+/** What it says after Undo brought back only `back` of `all` chats. */
+export const partText = (back: number, all: number, why: string) => all === 1 ? why : back ? `Brought back ${back} of ${all} chats. ${why}` : `Couldn't bring the ${all} chats back. ${why}`
+
+/** Run in… (specs/round-five.md F2): the prompt that runs a skill, only for a name that is safe to hand to claude as one. */
+export const skillPrompt = (name: string) => (/^[A-Za-z0-9_:-]+$/.test(name) ? `/${name}` : null)
 
 /** Backslash-escape a path for a shell prompt, like iTerm: anything but plain path characters, incl. unicode spaces (U+202F in screenshot names). */
 export const escapeShellPath = (p: string) => p.replace(/\p{Cc}/gu, '').replace(/[^\p{L}\p{M}\p{N}_\-.,:/@%+=~]|\p{Zs}/gu, '\\$&')

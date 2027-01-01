@@ -1,17 +1,21 @@
 import { useEffect, useState } from 'react'
-import type { EntryItem, Project } from '../shared/types'
+import type { EntryItem, Project, Root } from '../shared/types'
 import { BackButton } from './ChatView'
+import { RunIn } from './Search'
+import { skillPrompt } from './util'
 
 const api = window.agentControl
 
 // The HQ / Skills / Agents / Plugins page: one card per item, like the Projects tab (docs/api.md §2 listEntryItems).
 // Agents with team subfolders get a teams page first; `team` (kept in App so Back from an opened agent returns to it) picks one team's list.
 // HQ: an "All of HQ" card first, then one card per area; Run checkup starts an HQ chat running /checkup.
-export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, onOpen, onCheckup }: {
+export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, onOpen, onCheckup, roots, noClaude, onRun }: {
   id: string; name: string; display: string; projects: Project[] | null; team: string | null; onTeam(t: string | null): void
   onAllFiles(): void; onOpen(file: string | null, name: string): void; onCheckup?(): void
+  roots: Root[]; noClaude: boolean; onRun(root: string, repo: string, prompt: string): void
 }) {
   const [items, setItems] = useState<EntryItem[] | null>(null)
+  const [run, setRun] = useState<string | null>(null) // the skill whose Run in… list is open
   // Refetch on open and whenever the project list refreshes (window focus, folder change).
   useEffect(() => {
     let live = true
@@ -78,15 +82,25 @@ export function Entry({ id, name, display, projects, team, onTeam, onAllFiles, o
                   <span className="desc">{plural(inTeam(t).length)}</span>
                 </button>
               ))}
-              {items.filter((it) => !it.group).map((it, i) => (
-                <button className="proj" key={`${i}:${it.name}`} aria-label={`Open ${it.name}`} onClick={() => onOpen(it.file, it.name)}>
-                  <span className="pname">{it.name}</span>
-                  {it.description && <span className="desc clamp">{it.description}</span>}
-                </button>
-              ))}
+              {items.filter((it) => !it.group).map((it, i) => {
+                const card = (
+                  <button className="proj" key={`${i}:${it.name}`} aria-label={`Open ${it.name}`} onClick={() => onOpen(it.file, it.name)}>
+                    <span className="pname">{it.name}</span>
+                    {it.description && <span className="desc clamp">{it.description}</span>}
+                  </button>
+                )
+                // Run in… (round five F2): skills only, never agents; a button can't sit inside the card's own button
+                return id !== 'skills' || noClaude || !skillPrompt(it.name) ? card : (
+                  <div className="runcard" key={`${i}:${it.name}`}>
+                    {card}
+                    <button className="btn ghost" aria-label={`Run ${it.name} in…`} aria-haspopup="dialog" title={`Start a chat that runs /${it.name}`} onClick={() => setRun(it.name)}>Run in…</button>
+                  </div>
+                )
+              })}
             </div>
           )}
       </section>
+      {run && <RunIn skill={run} projects={projects ?? []} roots={roots} onClose={() => setRun(null)} onPick={(root, repo) => onRun(root, repo, skillPrompt(run)!)} />}
     </>
   )
 }

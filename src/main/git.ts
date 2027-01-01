@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { GitChange, GitCommit, GitCount, GitDiff, GitDiffLine, GitFileStatus, GitResult, GitState } from '../shared/types'
 import { visible } from './asks'
 import { isHidden } from './repos'
@@ -11,6 +11,9 @@ const strip = (s: string) => s.replace(/:\/\/[^\s/@]*@/g, '://').replace(/[\u000
 const STATUS = ['status', '--porcelain=v1', '-z', '-b', '-uall']
 const DIFF = ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/']
 const CUT = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904' // git's empty tree: what a repo's first commit is compared with
+const MAX_FILES = 20_000 // listFiles (api.md §13 D)
+const LOG = ['log', '-n', '50'] // the commits gitStatus lists
 const LETTER: Record<string, GitFileStatus> = { M: 'M', T: 'M', A: 'A', D: 'D', R: 'R', C: 'R' }
 
 /** `git status --porcelain=v1 -z -b` output -> branch info + changes (hidden paths dropped); `from` = a renamed file's old path, by its new one. Pure, for unit tests. */
@@ -115,7 +118,7 @@ export function createGit(d: GitDeps) {
     const [st, rem, log] = await Promise.all([
       run(path, STATUS),
       run(path, ['remote']),
-      run(path, ['log', '-n', '50', '--decorate=short', '--format=%H%x1f%an%x1f%aI%x1f%D%x1f%s%x1e'])
+      run(path, [...LOG, '--decorate=short', '--format=%H%x1f%an%x1f%aI%x1f%D%x1f%s%x1e'])
     ])
     if (st.code !== 0) return { state: 'unavailable' }
     const commits: GitCommit[] = log.code !== 0 ? [] : log.stdout.split('\x1e').map((r) => r.replace(/^\n/, '')).filter(Boolean).map((r) => {
@@ -176,15 +179,16 @@ export function createGit(d: GitDeps) {
     return { state: 'ok', lines: parseDiff(r.stdout).slice(1), truncated }
   }
 
-  /** Everything in the working tree at `path` that commit `from` lacks: commits, uncommitted and untracked. Hidden files are left out. */
-  async function diffFrom(path: string, from: string): Promise<GitDiff> {
+  /** Everything in the working tree at `path` that commit `from` lacks: commits, uncommitted and untracked. With `to`: only what commit `to` changed since `from`. Hidden files are left out. */
+  async function diffFrom(path: string, from: string, to?: string): Promise<GitDiff> {
     const secret = (f: string) => f !== '' && f.split('/').some(isHidden)
+    const revs = to ? [from, to] : [from]
     const [names, fresh] = await Promise.all([
-      run(path, ['diff', '--name-only', '--no-renames', '--no-relative', '-z', from, '--']),
-      run(path, ['ls-files', '--others', '--exclude-standard', '-z'])
+      run(path, ['diff', '--name-only', '--no-renames', '--no-relative', '-z', ...revs, '--']),
+      to ? { code: 0, stdout: '' } : run(path, ['ls-files', '--others', '--exclude-standard', '-z'])
     ])
     if (names.code !== 0 || fresh.code !== 0) return { state: 'unavailable' }
-    const r = await run(path, [...DIFF, '-M', from, '--', '.', ...names.stdout.split('\0').filter(secret).map((f) => `:(top,literal,exclude)${f}`)], 30_000, MAX_DIFF)
+    const r = await run(path, [...DIFF, '-M', ...revs, '--', '.', ...names.stdout.split('\0').filter(secret).map((f) => `:(top,literal,exclude)${f}`)], 30_000, MAX_DIFF)
     let truncated = r.code === CUT
     if (!truncated && r.code !== 0) return { state: 'unavailable' }
     const lines = parseDiff(r.stdout)
@@ -203,7 +207,7 @@ export function createGit(d: GitDeps) {
   async function diffAll(path: string): Promise<GitDiff> {
     if (await notRepo(path)) return { state: 'unavailable' }
     const head = await run(path, ['rev-parse', '--verify', '-q', 'HEAD'])
-    return diffFrom(path, head.code === 0 ? 'HEAD' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904') // no commit yet: against git's empty tree
+    return diffFrom(path, head.code === 0 ? 'HEAD' : EMPTY_TREE) // no commit yet
   }
 
   /** One row of the Changes list as a unified diff (api.md §10). Only a path `git status` lists now. */
@@ -230,6 +234,79 @@ export function createGit(d: GitDeps) {
     return { state: 'ok', lines: lines.filter((l) => l.kind !== '@' || l.text !== visible(rel)), truncated } // the view already names the file
   }
 
+  /** Pull (round five A2): fast-forward only, so never a merge commit and never a rebase. Failure: git's last stderr line.
+   *  A fetch, then a merge, not `git pull`: only `merge` takes --no-overwrite-ignore, which stops a remote that starts tracking a file you ignore (.env) from replacing yours. */
+  async function pull(path: string): Promise<GitResult> {
+    await d.ready
+    const last = (r: Run): GitResult => ({ ok: false, message: strip(r.stderr).split('\n').filter(Boolean).pop() || fail(r).message })
+    const f = await run(path, ['fetch'], 120_000)
+    if (f.code !== 0) return last(f)
+    const r = await run(path, ['merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '@{u}'], 120_000)
+    return r.code === 0 ? { ok: true } : last(r)
+  }
+
+  /** True when a folder on the way to `rel` is a link: git and the Trash would then act outside the repo. */
+  function throughLink(path: string, rel: string): boolean {
+    for (let at = dirname(rel); at !== '.'; at = dirname(at)) {
+      try { if (lstatSync(join(path, at)).isSymbolicLink()) return true } catch { /* gone: nothing to follow */ }
+    }
+    return false
+  }
+
+  /** Discard changes (round five A3): one path `git status` lists now. Tracked: back to its committed state, staged or not. Untracked or newly added: unstaged and handed to `trash` (the Files tree's). */
+  async function discard(path: string, rel: unknown, trash: (rel: string) => Promise<GitResult>): Promise<GitResult> {
+    const no = (message: string): GitResult => ({ ok: false, message })
+    if (typeof rel !== 'string' || !rel || rel.length > 4096 || rel.includes('\0') || rel.split('/').some(isHidden)) return no("Can't discard that.")
+    if (await notRepo(path)) return no("Git isn't available here.")
+    const st = await run(path, STATUS)
+    if (st.code !== 0) return fail(st)
+    const { changes, from } = parseStatus(st.stdout)
+    const rows = changes.filter((c) => c.path === rel)
+    if (!rows.length) return no('That file has no changes any more.')
+    const old = from.get(rel) // a rename: the old name comes back too
+    if (old?.split('/').some(isHidden)) return no('It was renamed from a hidden file. Discard it in a terminal.')
+    if (throughLink(path, rel) || (old && throughLink(path, old))) return no("Can't discard a file behind a link.")
+    // A conflict's file may exist on neither side's HEAD: restoring it would delete it for good.
+    if ((await run(path, ['--literal-pathspecs', 'ls-files', '-u', '-z', '--', rel])).stdout) return no('Resolve the merge conflict first.')
+    // Everything below is checked before anything changes. `git restore` deletes whatever stands where a HEAD file belongs,
+    // and removes a file that HEAD doesn't have, so (security review, round five H1):
+    const kind = (p: string): 'dir' | 'other' | null => { try { return lstatSync(join(path, p)).isDirectory() ? 'dir' : 'other' } catch { return null } }
+    const blocked = (p: string) => { for (let at = dirname(p); at !== '.'; at = dirname(at)) if (kind(at) === 'other') return true; return false }
+    const onDisk = kind(rel)
+    // a folder where the file was (its contents would go), or a file where one of its folders was
+    if (onDisk === 'dir' || blocked(rel) || (old && blocked(old))) return no("A folder or file is in its place. Discard it in a terminal.")
+    // a rename's old name comes back: never over something that has taken that name since
+    if (old && old.toLowerCase() !== rel.toLowerCase() && kind(old)) return no('Another file has taken its old name. Move that first.')
+    // a file or a submodule in HEAD, not a folder: a file standing where a HEAD folder was has no committed version
+    const inHead = async (p: string) => /^\d+ (blob|commit) /.test((await run(path, ['--literal-pathspecs', 'ls-tree', 'HEAD', '--', p])).stdout)
+    // HEAD doesn't have it (untracked, added, add -N, a copy, a rename's new name): the file on disk is the only one, so it goes to the Trash, never deleted.
+    if (!(await inHead(rel))) {
+      if (rows.some((c) => c.status !== 'U')) {
+        const r = await run(path, ['--literal-pathspecs', 'rm', '--cached', '--force', '--quiet', '--', rel])
+        if (r.code !== 0) return fail(r)
+      }
+      if (onDisk) { const t = await trash(rel); if (!t.ok) return t }
+      if (!old || !(await inHead(old))) return { ok: true }
+      const r = await run(path, ['--literal-pathspecs', 'restore', '--staged', '--worktree', '--source=HEAD', '--no-recurse-submodules', '--', old])
+      return r.code === 0 ? { ok: true } : fail(r)
+    }
+    // HEAD has it but the index doesn't (`git rm --cached`, or removed and written anew): restore would overwrite the only copy of what is on disk
+    if (onDisk && !(await run(path, ['--literal-pathspecs', 'ls-files', '-z', '--', rel])).stdout) { const t = await trash(rel); if (!t.ok) return t }
+    const r = await run(path, ['--literal-pathspecs', 'restore', '--staged', '--worktree', '--source=HEAD', '--no-recurse-submodules', '--', rel])
+    return r.code === 0 ? { ok: true } : fail(r)
+  }
+
+  /** One commit's diff (round five A4): only a commit `status` lists now. A merge is shown against its first parent. */
+  async function show(path: string, hash: unknown): Promise<GitDiff> {
+    if (typeof hash !== 'string' || !/^[0-9a-f]{7,40}$/i.test(hash)) return { state: 'invalid' }
+    if (await notRepo(path)) return { state: 'unavailable' }
+    const log = await run(path, [...LOG, '--format=%H'])
+    const hits = log.code !== 0 ? [] : log.stdout.split('\n').filter((h) => h && h.startsWith(hash.toLowerCase()))
+    if (hits.length !== 1) return { state: 'invalid' }
+    const parent = await run(path, ['rev-parse', '--verify', '-q', `${hits[0]}^`])
+    return diffFrom(path, parent.code === 0 ? parent.stdout.trim() : EMPTY_TREE, hits[0])
+  }
+
   let counting: Promise<GitCount[]> | null = null
   /** Changed files and unpushed commits per repo; one git can't read is left out. A call made while another runs shares its answer. */
   function counts(repos: { root: string; name: string; path: string }[]): Promise<GitCount[]> {
@@ -243,11 +320,27 @@ export function createGit(d: GitDeps) {
         const st = await run(r.path, ['-c', 'core.fsmonitor=false', ...STATUS, '--ignore-submodules=dirty'], 10_000)
         if (st.code !== 0) continue
         const s = parseStatus(st.stdout)
-        out.push({ root: r.root, name: r.name, changed: new Set(s.changes.map((c) => c.path)).size, ahead: s.ahead })
+        out.push({ root: r.root, name: r.name, changed: new Set(s.changes.map((c) => c.path)).size, ahead: s.ahead, behind: s.behind })
       }
     }
     return counting ??= Promise.all(Array.from({ length: 4 }, worker)).then(() => out).finally(() => { counting = null })
   }
 
-  return { status, commit, push, diff, diffAll, counts, run, fail, notRepo, diffFrom }
+  /** Go to file (api.md §13 D): tracked files plus untracked ones that aren't ignored, hidden names left out, at most 20,000. [] when git can't list. */
+  async function listFiles(path: string): Promise<string[]> {
+    if (await notRepo(path)) return []
+    // shortcut: a tracked file deleted from disk is still listed (the preview then says it is gone); drop the `ls-files --deleted` names if that gets in the way.
+    const r = await run(path, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], 30_000, 8 * 1024 * 1024)
+    if (r.code !== 0 && r.code !== CUT) return []
+    const names = r.stdout.split('\0')
+    names.pop() // what follows the last NUL: nothing, or a name cut short by the buffer limit
+    const out = new Set<string>() // a file with a merge conflict is listed once per stage
+    for (const f of names) {
+      if (out.size >= MAX_FILES) break
+      if (f && !f.endsWith('/') && !f.split('/').some(isHidden)) out.add(f) // `sub/`: a repo inside the repo, not a file
+    }
+    return [...out]
+  }
+
+  return { status, commit, push, pull, discard, show, diff, diffAll, counts, run, fail, notRepo, diffFrom, listFiles }
 }

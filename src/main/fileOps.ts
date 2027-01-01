@@ -1,6 +1,7 @@
-import { closeSync, constants, cpSync, lstatSync, mkdirSync, openSync, renameSync, type Stats } from 'node:fs'
+import { closeSync, constants, cpSync, lstatSync, mkdirSync, openSync, renameSync, statSync, type Stats } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import type { FileOpResult } from '../shared/types'
+import { openable } from '../shared/openable'
 import { confine, isHidden } from './repos'
 
 // The Files tree's operations (specs/file-explorer.md pass 2, api.md §2 Files, §5). `repoPath` is a real path from
@@ -149,4 +150,12 @@ export function entryPath(repoPath: string, path: unknown): string | null {
   if (path === '') return repoPath
   const e = entryAt(repoPath, path)
   return e.ok ? e.abs : null
+}
+
+/** Open in default app (api.md §13 D): the real path of a confined regular file whose own extension is on the allow-list, else null.
+ *  A link is followed, so it is the target that must be inside the folder, not hidden, a file and of an allowed kind. */
+export function openablePath(repoPath: string, path: unknown): string | null {
+  const c = confine(repoPath, path, false)
+  if (!c.ok || !openable(basename(c.real))) return null
+  try { return statSync(c.real).isFile() ? c.real : null } catch { return null }
 }

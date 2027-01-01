@@ -1,9 +1,10 @@
 import * as pty from 'node-pty'
-import type { Chat, ChatCommand, ChatSubagent } from '../shared/types'
-import { applyPrompts, applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState, type Task } from './status'
+import type { Chat, ChatCommand, ChatFile, ChatSubagent } from '../shared/types'
+import { applyPrompts, applyStatus, applySubagent, applyTool, INTERRUPT_QUIET_MS, mapHook, markUnseen, turnOver, runningOf, RECHECK_MS, settleStep, stopSubagents, subagentsOf, type Hook, type SubState, type Task } from './status'
 import { backgroundShells, heavyOf, treeMem, type MemRow } from './procs'
 import { answersPrompt, validPicks, type Held } from './asks'
 import { applyFails, canGoQuiet, quietSince, repeating, STUCK_MS, type Fails } from './stuck'
+import { applyDoing, applyFile } from './toolUse'
 
 // shortcut: scrollback capped by characters, not lines (trimmed from the front); switch to a line ring if memory matters
 const MAX_SCROLLBACK = 2_000_000
@@ -12,6 +13,7 @@ const MAX_HELD = 20 // permission asks on one card; past it the terminal asks
 const HEAVY_AGAIN_MS = 10 * 60_000 // a chat that turns heavy again this soon after it last was heavy doesn't notify again (hovering at the threshold)
 
 interface Entry { autoTitle?: boolean; chat: Chat; proc: pty.IPty; buf: string; end: number; lastOutput: number; exited: boolean
+  dir: string; files: ChatFile[] // the folder it runs in (a real path), and the files its edits changed there (toolUse.ts)
   cmds: ChatCommand[]; subs: SubState; prompts: string[]; held: Held[]; baseline?: Set<number>; timer?: NodeJS.Timeout; seq: number; lastHook: number; waitStart?: number; tasks?: Task[]
   turnOver?: boolean // the main turn ended (Stop); only background work may still send hooks
   asked?: boolean // ...and its last message ended in a question
@@ -25,7 +27,9 @@ interface Handlers {
   onChange(): void
   onCommandsChanged?(chatId: string): void
   onSubagentsChanged?(chatId: string): void
+  onFilesChanged?(chatId: string): void
   onData(chatId: string, data: string, end: number): void
+  isViewed?(chatId: string): boolean  // the user is looking at this chat right now (Chat.unseen)
   onNeedsYou(chat: Chat): void  // a transition into the Needs you lane (hook or non-zero exit)
   onStuck?(chat: Chat): void    // Chat.stuck appeared: once per episode
   onHeavy?(chat: Chat): void    // Chat.heavy appeared, and it wasn't heavy in the last HEAVY_AGAIN_MS
@@ -48,13 +52,14 @@ export class ChatManager {
       return { ...a, ...(r && { running: r }) }
     })
   }
+  files(id: string): ChatFile[] { return (this.entries.get(id)?.files ?? []).map((f) => ({ ...f })) }
   get(id: string): Chat | undefined { return this.entries.get(id)?.chat }
   openCount(): number { return this.entries.size }
   pids(): Record<string, number> { return Object.fromEntries([...this.entries].map(([id, e]) => [id, e.proc.pid])) }
 
   start(o: StartOpts): Chat {
     const proc = pty.spawn(o.file, o.args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: o.cwd, env: o.env })
-    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], fails: new Map(), seq: 0, lastHook: 0 }
+    const e: Entry = { autoTitle: o.autoTitle, chat: o.chat, proc, buf: '', end: 0, lastOutput: 0, exited: false, dir: o.cwd, files: [], cmds: [], subs: { list: [], pending: [] }, prompts: [], held: [], fails: new Map(), seq: 0, lastHook: 0 }
     if (o.chat.status !== 'unknown') o.chat.noTyping = true // until its first hook: before that it may be asking whether to trust the folder
     this.entries.set(o.chat.id, e)
     this.running.add(e)
@@ -84,6 +89,8 @@ export class ChatManager {
       delete e.chat.noTyping
       delete e.chat.mem
       delete e.chat.heavy
+      delete e.chat.compacting
+      delete e.chat.unseen
       this.watch(e)
       this.h.onChange()
       this.h.onNeedsYou({ ...e.chat })
@@ -108,10 +115,15 @@ export class ChatManager {
     if (ev === 'PostToolUse' || ev === 'PostToolUseFailure') this.dropAsks(e, (h) => h.call === hook.call)
     else if (ev === 'UserPromptSubmit' || ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') this.dropAsks(e)
     this.syncAsks(e)
+    // Compacting (round five C2): the chat's own compaction, until any hook that says it is over. A subagent's carries an agent_id.
+    if (ev === 'PreCompact') { if (!hook.agentId) this.compacting(e, true) }
+    else if (ev === 'PostCompact' || ev === 'SessionStart' || ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt' || ev === 'UserPromptSubmit') { if (!hook.agentId) this.compacting(e, false) }
     if (ev === 'SessionStart') { this.typing(e); return true } // only says claude is up (also after /clear and a compact)
     if (hook.notificationType === 'idle_prompt' && e.waitStart !== undefined) return true // sent 60s after every Stop, background commands or not
     e.lastHook = Date.now()
     if (applySubagent(e.subs, hook, Date.now())) this.subsChanged(e)
+    if (applyDoing(e.subs.list, hook, e.dir, Date.now())) this.h.onSubagentsChanged?.(id)
+    if (applyFile(e.files, hook, e.dir, Date.now())) this.h.onFilesChanged?.(id)
     this.tools(e, hook)
     // an interrupt kills the turn's own subagents, not the background ones
     if (ev === 'Interrupt') this.stopSubs(e, (a) => !a.background)
@@ -244,7 +256,9 @@ export class ChatManager {
   }
 
   private apply(e: Entry, next: ReturnType<typeof mapHook>, quiet = false) {
+    const was = turnOver(e.chat)
     const { changed, entered } = applyStatus(e.chat, next, Date.now())
+    if (changed) markUnseen(e.chat, was, !!this.h.isViewed?.(e.chat.id))
     if (changed) { this.watch(e); this.h.onChange() }
     if (entered && !quiet) this.h.onNeedsYou({ ...e.chat })
   }
@@ -348,6 +362,20 @@ export class ChatManager {
     const c = this.entries.get(id)?.chat
     if (!c || c[key] === v) return
     if (v === undefined) delete c[key]; else c[key] = v
+    this.h.onChange()
+  }
+
+  private compacting(e: Entry, on: boolean) {
+    if (on === !!e.chat.compacting) return
+    if (on) e.chat.compacting = true; else delete e.chat.compacting
+    this.h.onChange()
+  }
+
+  /** The user opened this chat, or came back to the window it is on: Chat.unseen goes (round five F3). */
+  seen(id: string) {
+    const c = this.entries.get(id)?.chat
+    if (!c?.unseen) return
+    delete c.unseen
     this.h.onChange()
   }
 

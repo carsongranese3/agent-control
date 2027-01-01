@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { DirListing, FileOpResult, GitFileStatus } from '../shared/types'
+import { openable } from '../shared/openable'
 import { fileIcon } from './fileIcon'
 import { ask, isUnsaved } from './Unsaved'
 import { pollFocused } from './util'
@@ -471,6 +472,7 @@ export function FileTree({ root, repo, copy, selected, onOpenFile, gitStatus = {
   const items: ([label: string, run: () => void, key?: string, off?: boolean] | null)[] = !menu ? [] : [
     ...(inFolder ? [['New File…', () => startNew('file', m)], ['New Folder…', () => startNew('dir', m)]] as [string, () => void][] : []),
     ['Reveal in Finder', () => void api.revealEntry(root, repo, m?.path ?? '', copy)],
+    ...(m && m.kind === 'file' && openable(m.path) ? [['Open in default app', () => void api.openEntry(root, repo, m.path, copy)]] as [string, () => void][] : []),
     null,
     ...(m ? [['Cut', () => setClip({ paths: picked(m).map((x) => x.path), cut: true }), '⌘X'], ['Copy', () => setClip({ paths: picked(m).map((x) => x.path), cut: false }), '⌘C']] as [string, () => void, string][] : []),
     ...(inFolder ? [['Paste', () => void paste(m), '⌘V', !clip]] as [string, () => void, string, boolean][] : []),

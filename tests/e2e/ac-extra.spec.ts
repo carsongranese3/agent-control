@@ -8,7 +8,7 @@ let h: Harness
 test.afterEach(async () => { await closeApp(h) })
 const mode = (p: string) => statSync(p).mode & 0o777
 
-test('SEC data dir is 0700, socket and settings file are 0600; settings hold only hooks (11 events) and the terminal_read allow rule, timeout 5, no matcher', async () => {
+test('SEC data dir is 0700, socket and settings file are 0600; settings hold only hooks (13 events) and the terminal_read allow rule, timeout 5, no matcher', async () => {
   h = await launchWith({})
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   expect(mode(h.userData)).toBe(0o700)
@@ -18,7 +18,7 @@ test('SEC data dir is 0700, socket and settings file are 0600; settings hold onl
   const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
   expect(Object.keys(s)).toEqual(['statusLine', 'hooks', 'permissions'])
   expect(s.permissions).toEqual({ allow: ['mcp__agent-control__terminal_read', 'mcp__agent-control__suggest_chat', 'mcp__agent-control__hand_off'] }) // the app's own box asks; a suggestion only adds a card; hand_off needs the user's click
-  expect(Object.keys(s.hooks).sort()).toEqual(['Interrupt', 'Notification', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'SessionStart', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
+  expect(Object.keys(s.hooks).sort()).toEqual(['Interrupt', 'Notification', 'PermissionRequest', 'PostCompact', 'PostToolUse', 'PostToolUseFailure', 'PreCompact', 'PreToolUse', 'SessionStart', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
   // PermissionRequest has a second, long-running entry: the board's Allow / Deny (ask.sh)
   const ask = s.hooks.PermissionRequest.pop()
   expect(ask.matcher).toBeUndefined()
@@ -36,7 +36,7 @@ test('a Claude Code older than 2.1.335 gets no Interrupt hook (it would warn abo
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   await api.start(h, 'alpha') // waits for the claude version check
   const s = JSON.parse(readFileSync(join(h.userData, 'hooks-settings.json'), 'utf8'))
-  expect(Object.keys(s.hooks)).toHaveLength(11)
+  expect(Object.keys(s.hooks)).toHaveLength(13) // the 11 every claude knows, plus PreCompact (1.0.48) and PostCompact (2.1.76)
   expect(s.hooks.Interrupt).toBeUndefined()
 })
 

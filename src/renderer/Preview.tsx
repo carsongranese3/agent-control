@@ -5,7 +5,9 @@ import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
 import hljs from 'highlight.js/lib/common'
 import type { FileContent } from '../shared/types'
+import { openable } from '../shared/openable'
 import { ask, setUnsaved } from './Unsaved'
+import { findRanges, revealRange, splitLines } from './findText'
 import { pollFocused, repoPath, splitFrontmatter } from './util'
 
 const api = window.agentControl
@@ -114,6 +116,54 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
     } catch { setErr("Can't save this file."); return false } finally { saving.current = false }
   }
   useLayoutEffect(() => setUnsaved(dirty ? { path, save, discard: () => setDraft(null) } : null))
+
+  // Find (⌘F, specs/round-five.md D2): matches are painted with the CSS Custom Highlight API, so the page's own elements stay as they are.
+  const [find, setFind] = useState({ open: false, q: '' })
+  const [hit, setHit] = useState({ at: 0, count: 0 })
+  const box = useRef<HTMLDivElement>(null)
+  const findInput = useRef<HTMLInputElement>(null)
+  const ranges = useRef<Range[]>([])
+  const canFind = file?.state === 'text' && !(editing && canEdit)
+  const finding = find.open && canFind
+  const live = useRef({ canFind, finding })
+  live.current = { canFind, finding }
+  const show = (at: number) => {
+    const r = ranges.current[at]
+    setHit({ at, count: ranges.current.length })
+    if (!r) return void CSS.highlights.delete('find-at')
+    const h = new Highlight(r)
+    h.priority = 1 // over the other matches
+    CSS.highlights.set('find-at', h)
+    revealRange(r)
+  }
+  const step = (by: 1 | -1) => { const n = ranges.current.length; if (n) show((hit.at + by + n) % n) }
+  const closeFind = () => setFind((f) => ({ ...f, open: false }))
+  useEffect(() => {
+    const el = finding ? box.current?.querySelector('pre.code, .md') : null
+    ranges.current = el ? findRanges(el, find.q) : []
+    if (ranges.current.length) CSS.highlights.set('find', new Highlight(...ranges.current)); else CSS.highlights.delete('find')
+    show(0)
+    return () => { CSS.highlights.delete('find'); CSS.highlights.delete('find-at') }
+  }, [finding, find.q, file]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // Capture phase, so Esc closes the find bar before the preview. A terminal on screen keeps its own ⌘F and Esc; so do a menu and a dialog.
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as Element).closest?.('.xterm')?.checkVisibility() || document.querySelector('dialog:modal, [role="menu"]')) return
+      if (e.key === 'f' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        if (!live.current.canFind) return
+        e.preventDefault()
+        e.stopPropagation()
+        setFind((f) => ({ ...f, open: true }))
+        requestAnimationFrame(() => findInput.current?.select())
+      } else if (e.key === 'Escape' && live.current.finding) {
+        e.preventDefault()
+        e.stopPropagation()
+        closeFind()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
   useLayoutEffect(() => () => setUnsaved(null), [])
   useEffect(() => {
     let live = true
@@ -134,7 +184,7 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
   }, [root, repo, path])
 
   return (
-    <div className="preview" data-preview data-unsaved={dirty || undefined}>
+    <div className="preview" data-preview data-unsaved={dirty || undefined} ref={box}>
       <div className="toprow">
         <span className="pactions">{back}<span className="mono ppath" style={{ alignSelf: 'center' }}>{path}</span></span>
         <span className="pactions">
@@ -152,9 +202,22 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
         </span>
       </div>
       {err && <p className="gerr" role="alert">{err}</p>}
+      {finding && (
+        <search className="findbar pfind" aria-label="Find in file">
+          <input ref={findInput} className="field" aria-label="Find" placeholder="Find…" autoFocus value={find.q} spellCheck={false}
+            onChange={(e) => setFind({ open: true, q: e.target.value })}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1) } }} />
+          <span className="fcount small" role="status">{!find.q ? '' : hit.count === 0 ? 'No results' : `${hit.at + 1} of ${hit.count}`}</span>
+          <button type="button" className="fbtn" aria-label="Previous match" title="Previous match (⇧Enter)" onClick={() => step(-1)}>↑</button>
+          <button type="button" className="fbtn" aria-label="Next match" title="Next match (Enter)" onClick={() => step(1)}>↓</button>
+          <button type="button" className="fbtn" aria-label="Close find" title="Close (Esc)" onClick={closeFind}>×</button>
+        </search>
+      )}
       {!file ? <p className="muted note">Loading…</p>
         : file.state === 'image' ? <div className="pimgwrap"><img className="pimg" alt={path} src={`data:${file.mime};base64,${file.data}`} /></div>
-        : file.state !== 'text' ? <p className="muted note">{MSG[file.state]}</p>
+        : file.state !== 'text' ? (
+          <p className="muted note">{MSG[file.state]}{file.state === 'binary' && openable(path) && <> <OpenButton root={root} repo={repo} path={path} /></>}</p>
+        )
         : (
           editing && canEdit ? (
             <textarea className="code editor" data-send={path} aria-label="File contents" spellCheck={false} value={text} autoFocus
@@ -175,8 +238,27 @@ export function Preview({ root, repo, path, line, back, onClose, onOpenInBrowser
   )
 }
 
+/** Open in default app (specs/round-five.md D3): main opens only documents and media, whatever is asked. */
+function OpenButton({ root, repo, path }: { root: string; repo: string; path: string }) {
+  const [failed, setFailed] = useState(false)
+  return <>
+    <button className="btn ghost" onClick={() => api.openEntry(root, repo, path).then((ok) => setFailed(!ok), () => setFailed(true))}>Open in default app</button>
+    {failed && <span role="alert"> Couldn't open this file.</span>}
+  </>
+}
+
 function CodeBlock({ path, text, line }: { path: string; text: string; line?: number }) {
   const html = useMemo(() => highlighted(path, text), [path, text])
+  // One element per line, numbered by a CSS counter: the numbers are not text, so they are never selected or copied.
+  // Each keeps its line break, so the text under <pre> is the file's text as before.
+  const lines = useMemo(() => {
+    const parts = html === null ? text.split('\n') : splitLines(html)
+    const last = parts.length - 1
+    return (parts[last] === '' && last > 0 ? parts.slice(0, last) : parts).map((l, i) => {
+      const s = i < last ? l + '\n' : l
+      return html === null ? <span className="ln" key={i}>{s}</span> : <span className="ln" key={i} dangerouslySetInnerHTML={{ __html: s }} />
+    })
+  }, [html, text])
   const pre = useRef<HTMLPreElement>(null)
   const [mark, setMark] = useState<{ top: number; height: number } | null>(null)
   // A terminal file link's :line (api.md §2 Terminal): find that line's text with a Range (lines wrap), mark it and scroll to it.
@@ -207,9 +289,9 @@ function CodeBlock({ path, text, line }: { path: string; text: string; line?: nu
   const markEl = useRef<HTMLSpanElement>(null)
   useEffect(() => { markEl.current?.scrollIntoView({ block: 'center' }) }, [mark])
   return (
-    <pre className="code" data-send={path} ref={pre} style={{ position: 'relative' }}>
+    <pre className="code lined" data-send={path} ref={pre} style={{ position: 'relative' }}>
       {mark && <span ref={markEl} className="codeline" aria-hidden="true" style={{ top: mark.top, height: mark.height }} />}
-      {html === null ? text : <code dangerouslySetInnerHTML={{ __html: html }} />}
+      <code>{lines}</code>
     </pre>
   )
 }

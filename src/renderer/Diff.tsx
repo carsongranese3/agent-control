@@ -71,6 +71,25 @@ export function AllDiff({ root, repo, copy, git, onClose }: { root: string; repo
   )
 }
 
+/** Centre view of one commit from the Graph (round five A4). */
+export function CommitDiff({ root, repo, copy, hash, title, onClose }: { root: string; repo: string; copy?: string; hash: string; title: string; onClose(): void }) {
+  const [diff, setDiff] = useState<GitDiff | null>(null)
+  useEffect(() => {
+    let live = true
+    api.gitShow(root, repo, hash, copy).catch(() => ({ state: 'unavailable' as const })).then((d) => { if (live) setDiff(d) })
+    return () => { live = false }
+  }, [root, repo, copy, hash])
+  return (
+    <div className="preview" data-preview role="region" aria-label={`Commit ${title}`}>
+      <div className="toprow">
+        <span className="pactions ppath" style={{ alignSelf: 'center' }}>{title}</span>
+        <span className="pactions"><button className="btn ghost" onClick={onClose}>Close <span className="kbd">esc</span></button></span>
+      </div>
+      {diff?.state === 'none' ? <p className="muted note">This commit changed no files.</p> : diff?.state === 'invalid' ? <p className="muted note">This commit is no longer in the Graph.</p> : <Rows diff={diff} />}
+    </div>
+  )
+}
+
 /** Centre view of one Changes row. `git` is the panel's state: each new one refetches the diff. */
 export function Diff({ root, repo, copy, path, staged, git, back, onClose, onOpenFile }: {
   root: string; repo: string; copy?: string; path: string; staged: boolean; git: GitState | null; back: ReactNode; onClose(): void; onOpenFile(path: string): void

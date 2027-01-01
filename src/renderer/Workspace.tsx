@@ -7,11 +7,12 @@ import { SubagentPane, SubagentReport, useSubagents } from './Subagents'
 import { Terminal, type TermHandle } from './Terminal'
 import type { OpenUrl } from './Browser'
 import { FileTree, type TreeHandle } from './FileTree'
-import { AllDiff, CopyDiff, Diff } from './Diff'
+import { AllDiff, CommitDiff, CopyDiff, Diff } from './Diff'
 import { KeptCopies, OwnCopy } from './Copies'
-import { changeId, Chevron, GitPanel, useGit } from './GitPanel'
+import { changeId, Chevron, GitPanel, revealGit, useGit } from './GitPanel'
 import { GhMarkdown, Preview } from './Preview'
 import { guard } from './Unsaved'
+import { GoToFile } from './Search'
 import { Suggested } from './Suggested'
 import { SendToChat, type SendFrom } from './SendToChat'
 import { chatFocusId, clock, go, guardKeys, inCopy, isNeeds, LANE_COLOR, runCommand, sameProject, useNow, useSettings, vtName } from './util'
@@ -22,6 +23,7 @@ type CentreTab = 'project' | 'chats' | 'terminal' | 'browser'
 const TABS: Array<[CentreTab, string]> = [['project', 'Project'], ['chats', 'Chats'], ['terminal', 'Terminal'], ['browser', 'Browser']]
 const ALL = 'all' // a `report` that is the All changes diff
 const COPY = 'copy:' // a `report` of this form is that copy's diff: both cover the centre and close alike
+const COMMIT = 'commit:' // ... and of this form, that commit's diff (its full hash)
 const NO_CLAUDE = "claude isn't on your PATH. Install Claude Code, then come back to this window."
 
 interface Props {
@@ -49,13 +51,14 @@ interface Props {
   onEnd(): void
   onPause(): void
   onOpenChat(id: string): void
+  onOpenProject(root: string, repo: string): void   // the project view, leaving the chat
   onNewChat(root: string, repo: string, name?: string, prompt?: string, ownCopy?: boolean): Promise<boolean>
   sendTarget?: Chat              // Send to chat: the open chat, else the one last opened here
   onSend(chatId: string, text: string, from: SendFrom | undefined, sent: () => void): void
 }
 
-function Sessions({ root, repo, chat, chats, pages, blockedReason, canCopy, subs, report, onOpenChat, onNewChat, onNew, onOpenReport, onSubStarted }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'pages' | 'onOpenChat' | 'onNewChat'> & {
-  blockedReason: string | null; canCopy: boolean; subs: ReturnType<typeof useSubagents>; report: string | null; onNew(): void; onOpenReport(id: string): void; onSubStarted(): void }) {
+function Sessions({ root, repo, chat, chats, pages, blockedReason, canCopy, subs, report, onOpenChat, onNewChat, onNew, onOpenReport, onSubStarted, onCommitFirst }: Pick<Props, 'root' | 'repo' | 'chat' | 'chats' | 'pages' | 'onOpenChat' | 'onNewChat'> & {
+  blockedReason: string | null; canCopy: boolean; subs: ReturnType<typeof useSubagents>; report: string | null; onNew(): void; onOpenReport(id: string): void; onSubStarted(): void; onCommitFirst(): void }) {
   const now = useNow()
   const [text, setText] = useState('')
   const [picked, setCopy] = useState<boolean | null>(null) // null = not touched: Settings: Start in its own copy
@@ -103,7 +106,7 @@ function Sessions({ root, repo, chat, chats, pages, blockedReason, canCopy, subs
         <OwnCopy on={copy} onChange={setCopy} disabled={!!blockedReason || !canCopy} />
         <button className="btn ghost solid" type="submit" aria-label={`New chat in ${repo}`} disabled={!!blockedReason} title={blockedReason ?? undefined}>New chat</button>
       </form>
-      <KeptCopies root={root} repo={repo} onChanges={(id) => onOpenReport(COPY + id)} />
+      <KeptCopies root={root} repo={repo} onChanges={(id) => onOpenReport(COPY + id)} onCommitFirst={onCommitFirst} />
       <Suggested project={{ root, repo }} onOpen={(id) => guard(() => { onNew(); onOpenChat(id) })} />
       </section>
       <SubagentPane chat={chat} list={subs} now={now} selected={report} blockedReason={blockedReason} onOpen={onOpenReport} onStarted={onSubStarted} />
@@ -220,6 +223,14 @@ export function Workspace(p: Props) {
     byKey.current = fromKey
     go(() => { setReport(null); setPreview(f); setDiffOf(staged ? 'staged' : 'unstaged') }, null)
   })
+  // Files edited (round five C4): a path in the chat's folder -> its diff when Source control lists it, else the file.
+  const openEdited = (f: string) => {
+    const changes = git?.state === 'ok' ? git.changes.filter((c) => c.path === f) : []
+    const c = changes.find((x) => !x.staged) ?? changes[0]
+    return c ? openDiff(f, c.staged, false) : openFile(inOwn(f))
+  }
+  // Commit them first (round five A1): the project view, not the copy, with its Source control open.
+  const commitFirst = () => guard(() => { setPreview(null); setReport(null); revealGit(root, repo); p.onOpenProject(root, repo) })
   const [run, setRun] = useState<string | null | undefined>(undefined) // undefined = loading, null = no start command found
   const runRepo = () => guard(async () => {
     if (!run) return
@@ -236,6 +247,7 @@ export function Workspace(p: Props) {
   const [report, setReport] = useState<string | null>(null)
   const [reportOf, setReportOf] = useState(chat?.id)
   if (reportOf !== chat?.id) { setReportOf(chat?.id); setReport(null) }
+  const shownCommit = report?.startsWith(COMMIT) && git?.state === 'ok' ? git.commits.find((c) => c.hash === report.slice(COMMIT.length)) : undefined
   // Opening the chat that is already here (notification, Sessions row) brings it out from behind another tab or a preview.
   const [opened, setOpened] = useState(p.opened)
   if (opened !== p.opened) { setOpened(p.opened); if (chat) { setTab('chats'); setPreview(null); setReport(null) } }
@@ -299,7 +311,7 @@ export function Workspace(p: Props) {
               : <FileTree key={`${root}/${repo}/${copy ?? ''}`} ref={tree} root={root} repo={repo} copy={copy} selected={treePath} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(inOwn(f), undefined, key)} />}
           </div>
         </div></div>
-        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel key={copy ?? ''} root={root} repo={repo} copy={copy} git={git} refresh={refresh} onOpenDiff={openDiff} onOpenAll={() => guard(() => { setPreview(null); setReport(ALL) })} />}
+        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel key={copy ?? ''} root={root} repo={repo} copy={copy} git={git} refresh={refresh} onOpenDiff={openDiff} onOpenAll={() => guard(() => { setPreview(null); setReport(ALL) })} onOpenCommit={(c) => guard(() => { setPreview(null); setReport(COMMIT + c.hash) })} />}
       </div>
 
       <div className="pane centre">
@@ -312,9 +324,11 @@ export function Workspace(p: Props) {
         </div>
         {report?.startsWith(COPY) && !preview && <CopyDiff key={report} id={report.slice(COPY.length)} onClose={closeReport} />}
         {report === ALL && !preview && <AllDiff root={root} repo={repo} copy={copy} git={git} onClose={closeReport} />}
-        {report && report !== ALL && !report.startsWith(COPY) && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
+        {report?.startsWith(COMMIT) && !preview && <CommitDiff key={report} root={root} repo={repo} copy={copy} hash={report.slice(COMMIT.length)} title={`${shownCommit ? `${shownCommit.subject} · ` : ''}${report.slice(COMMIT.length, COMMIT.length + 7)}`} onClose={closeReport} />}
+        {report && report !== ALL && !report.startsWith(COPY) && !report.startsWith(COMMIT) && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
           onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />}
         {preview && diffOf && <Diff key={`${diffOf}:${preview}`} root={root} repo={repo} copy={copy} path={preview} staged={diffOf === 'staged'} git={git} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenFile={(f) => openFile(inOwn(f))} />}
+        <GoToFile root={root} repo={repo} copy={copy} onOpen={(f) => openFile(inOwn(f))} />
         {preview && !diffOf && <Preview root={root} repo={repo} path={preview} line={previewLine} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenInBrowser={openInBrowser} onOpenFile={openFile} />}
         <div ref={p.browserSlot} hidden={!browserOn} className="centre-body" />
         <div hidden={tab !== 'terminal' || !!preview || !!report} className="centre-body">
@@ -375,8 +389,8 @@ export function Workspace(p: Props) {
         </div>
         <div hidden={tab !== 'chats' || !!preview || !!report} className="centre-body">
           {chat && (
-            <ChatView key={chat.id} chat={chat} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} onPause={p.onPause} actions={<>{copyPill}{runBtn}</>} onOpenFile={openFile} onCopyChanges={() => chat.copy && setReport(COPY + chat.copy.id)}
-              onSetUp={() => guard(() => { setPreview(null); setReport(null); setTab('terminal'); if (terms) void loadTerms() })}
+            <ChatView key={chat.id} chat={chat} vt={p.vt} backLabel={p.backLabel} onBack={p.onBack} onEnd={p.onEnd} onPause={p.onPause} actions={<>{copyPill}{runBtn}</>} onOpenFile={openFile} onOpenEdited={openEdited} onCopyChanges={() => chat.copy && setReport(COPY + chat.copy.id)}
+              onSetUp={() => guard(() => { setPreview(null); setReport(null); setTab('terminal'); if (terms) void loadTerms() })} onCommitFirst={commitFirst}
               onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />
           )}
         </div>
@@ -403,7 +417,7 @@ export function Workspace(p: Props) {
       </div>
 
       <Sessions root={root} repo={repo} chat={chat} chats={p.chats} pages={p.pages} blockedReason={blockedReason} canCopy={!['hq', 'claude', 'skills', 'agents', 'plugins'].includes(root) && git?.state === 'ok' && git.commits.length > 0}
-        subs={subs} report={report} onOpenReport={(id) => guard(() => { setPreview(null); setReport(id) })} onSubStarted={() => guard(() => { setPreview(null); setReport(null); setTab('chats') })}
+        subs={subs} report={report} onOpenReport={(id) => guard(() => { setPreview(null); setReport(id) })} onSubStarted={() => guard(() => { setPreview(null); setReport(null); setTab('chats') })} onCommitFirst={commitFirst}
         onOpenChat={p.onOpenChat} onNewChat={p.onNewChat} onNew={() => { setPreview(null); setReport(null) }} />
     </div>
   )

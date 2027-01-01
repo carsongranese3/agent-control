@@ -6,7 +6,7 @@ import { OwnCopy } from './Copies'
 import { countText, useGitCounts } from './gitCounts'
 import { Resumable } from './Resumable'
 import { Suggested } from './Suggested'
-import { canPause, laneOf, memText, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
+import { canPause, endable, idleChats, laneOf, memText, statusLabel, stuckText, waitingText, type Lane } from '../shared/status'
 import { ContextMeter } from './Context'
 import { ago, clock, elapsed, isNeeds, LANE_COLOR, sameProject, useNow, useSettings, vtName } from './util'
 
@@ -40,7 +40,7 @@ function Row({ chat, now, page, step, onOpen, onEnd, onDismiss }: RowProps) {
   return (
     <article className={`card crow ${lane === 'answer' ? 'needs' : ''}`} style={{ viewTransitionName: vtName('card', chat.id) }}>
       <button className="open who" aria-label={asking ? `Open ${chat.title}` : undefined} onClick={onOpen}>
-        <span className="title">{chat.title}</span>
+        <span className="title">{chat.title}{chat.unseen && <span className="unseen" role="img" aria-label="not read yet" title="Not read yet" />}</span>
         <span className="mono repo">{chat.repo}</span>
         {page && <span className="mono small" style={{ color: 'var(--needs)' }} title={page}>Page waiting</span>}
         {step && <span className="muted small runstep" title={step}>{step}</span>}
@@ -49,6 +49,7 @@ function Row({ chat, now, page, step, onOpen, onEnd, onDismiss }: RowProps) {
         <>
           <div className="what">
             {(lane === 'answer' || chat.status === 'unknown') && <span className="status" style={{ color: exited ? 'var(--git-del)' : lane === 'answer' ? 'var(--needs)' : 'var(--muted)' }}>{statusLabel(chat)}</span>}
+            {chat.status === 'working' && chat.compacting && <span className="status" style={{ color: 'var(--muted)' }}>{statusLabel(chat)}</span>}
             {exited && <span className="muted">Exit code {chat.exitCode ?? '?'}</span>}
             {lane === 'answer' && chat.message && <span className="said">{chat.message}</span>}
             {chat.needsReason === 'asked' && chat.lastMessage && <span className="said">{chat.lastMessage}</span>}
@@ -97,6 +98,10 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
   // a project's run stage belongs on a chat row only when that chat is the project's one open chat
   const stepOf = (c: Chat) => chats.filter((x) => sameProject(x, c.root, c.repo)).length === 1 ? list.find((p) => p.root === c.root && p.name === c.repo)?.docs.run?.step : undefined
   const noClaude = appState ? !appState.claudeFound : false
+  // the memory line (round five B2, B3): the chats with a sample; no chat is on screen while the board is
+  const held = chats.filter((c) => c.mem !== undefined), heldText = memText(held.reduce((n, c) => n + c.mem!, 0))
+  const low = !!appState?.lowMemory, idle = low ? idleChats(chats, now, null).length : 0
+  const toEnd = endable(chats) // End all (round five F1)
   const blocked = noClaude || list.length === 0
   const rootInfo = roots.find((r) => r.id === selRoot)
   const root = rootInfo?.display ?? '~/dev/GitHub'
@@ -193,9 +198,18 @@ export function Board({ tab, projects, roots, selRoot, loadError, appState, chat
       </header>
 
       {chats.length === 0 && <p className="muted note">No chats open.</p>}
+      {held.length > 0 && (
+        <div className={`memline ${low ? 'low' : ''}`}>
+          <span className="mono small" role="status">{low ? `macOS is short of memory · ${held.length} ${held.length === 1 ? 'chat holds' : 'chats hold'} ${heldText}` : `${held.length} ${held.length === 1 ? 'chat' : 'chats'} · ${heldText}`}</span>
+          {idle > 0 && <button className="btn ghost" title="Stop the process of each chat that has been Finished or waiting on a question for 10 minutes, and keep them under Pick back up" onClick={(e) => { if (e.detail < 2) void window.agentControl.pauseIdle() }}>Pause {idle} idle {idle === 1 ? 'chat' : 'chats'}</button>}
+        </div>
+      )}
       {lanes.filter((l) => l.list.length > 0).map(({ lane, label, list }) => (
         <section className="lane" key={lane}>
-          <h2><span className="dot" style={{ background: LANE_COLOR[lane] }} />{label}<span className="mono count">{list.length}</span></h2>
+          <h2><span className="dot" style={{ background: LANE_COLOR[lane] }} />{label}<span className="mono count">{list.length}</span>
+            {/* pressed on the board, so the board stays; each chat joins the Undo bar */}
+            {lane === 'finished' && toEnd.length > 1 && <button className="btn ghost endall" title={`End the ${toEnd.length} Finished chats. Undo brings them back.`} onClick={(e) => { if (e.detail < 2) toEnd.forEach((c) => onEnd(c.id)) }}>End all</button>}
+          </h2>
           <div className={`rows ${lane === 'answer' ? 'needs' : ''}`}>
             {list.map((c) => <Row key={c.id} chat={c} now={now} page={pages[c.id]} step={stepOf(c)} onOpen={() => onOpen(c.id)} onEnd={onEnd} onDismiss={onDismiss} />)}
           </div>

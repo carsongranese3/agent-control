@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { Chat, ChatCommand } from '../shared/types'
+import type { Chat, ChatCommand, ChatFile } from '../shared/types'
 import { CopyBar } from './Copies'
 import { Terminal } from './Terminal'
 import { Chevron } from './GitPanel'
@@ -17,8 +17,10 @@ interface Props {
   onPause(): void       // Pause: like End chat, but it goes to the board's resume list
   onOpenUrl(url: string): void
   onOpenFile?(path: string, line?: number): void  // a file path the terminal printed (api.md §2 Terminal)
+  onOpenEdited(path: string): void  // a row of Files edited: a path in the chat's folder
   onCopyChanges(): void // its own copy's diff
   onSetUp(): void       // Set up typed the install command: show the copy's Terminal
+  onCommitFirst(): void // Merge was blocked by the repo's own uncommitted files: show the repo's Source control
   actions?: ReactNode   // shown just left of End chat (Run this repo)
 }
 
@@ -74,6 +76,40 @@ function Commands({ chatId }: { chatId: string }) {
   )
 }
 
+/** Files edited (specs/round-five.md C4): the files this chat's edits changed, newest first. A row opens its diff, or the file when git lists no change. */
+function FilesEdited({ chatId, onOpen }: { chatId: string; onOpen(path: string): void }) {
+  const [list, setList] = useState<ChatFile[]>([])
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    let live = true
+    const load = () => api.chatFiles(chatId).then((l) => live && setList(l)).catch(() => {})
+    setList([])
+    load()
+    const off = api.onChatFilesChanged((id) => { if (id === chatId) load() })
+    return () => { live = false; off() }
+  }, [chatId])
+  return (
+    <section className="cmds" aria-label="Files edited">
+      <h2 className="ghead"><button aria-expanded={open} onClick={() => setOpen(!open)}><Chevron open={open} />Files edited<span className="gcount">{list.length}</span></button></h2>
+      {open && (list.length === 0
+        ? <p className="muted small gpad">No files edited yet.</p>
+        : <ul className="gchanges cmdlist">{list.map((f) => {
+          const at = f.path.lastIndexOf('/'), edits = f.count === 1 ? '1 edit' : `${f.count} edits`
+          return (
+            <li key={f.path}>
+              <button className="gchange cmd" aria-label={`${f.path}, ${edits}${f.agent ? `, by ${f.agent}` : ''}`} title={f.path} onClick={() => onOpen(f.path)}>
+                <span className="gname">{f.path.slice(at + 1)}</span>
+                <span className="gdir mono">{f.path.slice(0, Math.max(at, 0))}</span>
+                {f.agent && <span className="pill tag">{f.agent}</span>}
+                <span className="tstat">{edits}</span>
+              </button>
+            </li>
+          )
+        })}</ul>)}
+    </section>
+  )
+}
+
 const StuckPill = ({ stuck }: { stuck: NonNullable<Chat['stuck']> }) => <span className="pill stuck">{stuckText(stuck, useNow())}</span>
 
 /** Hand off (specs/top-ten.md 10): Claude writes a summary, main starts a fresh chat from it and ends this one. */
@@ -86,7 +122,7 @@ function HandOff({ chat }: { chat: Chat }) {
   )
 }
 
-export function ChatView({ chat, vt, backLabel, onBack, onEnd, onPause, onOpenUrl, onOpenFile, onCopyChanges, onSetUp, actions }: Props) {
+export function ChatView({ chat, vt, backLabel, onBack, onEnd, onPause, onOpenUrl, onOpenFile, onOpenEdited, onCopyChanges, onSetUp, onCommitFirst, actions }: Props) {
   const exited = chat.status === 'exited'
   const [from, setFrom] = useState(vt) // the card (or handed-off chat) it opened out of; then its own name, so Back finds its row
   useEffect(() => { const t = setTimeout(() => setFrom(undefined), 600); return () => clearTimeout(t) }, [])
@@ -100,10 +136,11 @@ export function ChatView({ chat, vt, backLabel, onBack, onEnd, onPause, onOpenUr
       <div className={`card headcard ${laneOf(chat) === 'answer' ? 'needs' : ''}`} style={{ viewTransitionName: from ?? vtName('card', chat.id) }}>
         <h1 id="chat-h1" tabIndex={-1}>{chat.title}</h1>
         <span className="pills"><span className="pill">{chat.repo}</span><span className="pill">{chat.status === 'working' && chat.waitingOn ? waitingText(chat.waitingOn) : statusLabel(chat)}</span>{chat.stuck && <StuckPill stuck={chat.stuck} />}{chat.context !== undefined && <ContextMeter value={chat.context} />}</span>
-        {chat.copy && <CopyBar chat={chat} onChanges={onCopyChanges} onSetUp={onSetUp} />}
+        {chat.copy && <CopyBar chat={chat} onChanges={onCopyChanges} onSetUp={onSetUp} onCommitFirst={onCommitFirst} />}
       </div>
       {exited && <p className="banner" role="status">This chat exited (code {chat.exitCode ?? '?'}).</p>}
       <Commands chatId={chat.id} />
+      <FilesEdited chatId={chat.id} onOpen={onOpenEdited} />
       <div className="chatbody">
         <Terminal chatId={chat.id} readOnly={exited} autoFocus inputId="chat-term" onOpenUrl={onOpenUrl} onOpenFile={onOpenFile} project={project} />
       </div>

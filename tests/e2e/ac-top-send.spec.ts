@@ -27,16 +27,17 @@ const openFile = async (name: string) => {
 const openChat = async (name: string) => { await sessions(h).getByRole('button', { name: `Open ${name}` }).click(); await expect(term()).toBeFocused() }
 /** Selects from `a` to the end of `b` in an element's text, as a drag would leave it. */
 const select = (sel: string, a: string, b = a) => h.page.locator(sel).first().evaluate((el, [x, y]) => {
-  const at = (n: number): [Node, number] => {
+  // end: the point after that character; a start at a node's end moves to the next node's start (each line of a file is its own element)
+  const at = (n: number, end = false): [Node, number] => {
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    for (let t = w.nextNode(); t; t = w.nextNode()) { if (n <= t.textContent!.length) return [t, n]; n -= t.textContent!.length }
+    for (let t = w.nextNode(); t; t = w.nextNode()) { const len = t.textContent!.length; if (end ? n <= len : n < len) return [t, n]; n -= len }
     throw new Error('not found')
   }
-  const text = el.textContent!, s = at(text.indexOf(x)), e = at(text.indexOf(y) + y.length)
+  const text = el.textContent!, s = at(text.indexOf(x)), e = at(text.indexOf(y) + y.length, true)
   getSelection()!.setBaseAndExtent(...s, ...e)
 }, [a, b])
 
-test('⌘J: needs an answer first, then the longest finished; skips the chat on screen; nothing reaches a terminal; says when nothing is left', async () => {
+test('⌘J: needs an answer first, then the longest finished not read yet; skips the chat on screen; nothing reaches a terminal; says when nothing is left', async () => {
   h = await start()
   const p = h.page
   const fin1 = await api.start(h, 'gamma', 'fin1'), fin2 = await api.start(h, 'alpha', 'fin2'), perm = await api.start(h, 'Beta', 'perm')
@@ -53,21 +54,21 @@ test('⌘J: needs an answer first, then the longest finished; skips the chat on 
   await p.keyboard.press('Enter') // still guarded, like any chat just opened
   expect(await Promise.all([fin1, fin2, perm].map((c) => screen(c.id)))).toEqual(before)
 
-  for (const t of ['fin2', 'perm', 'fin1']) { await p.keyboard.press('Meta+j'); await title(t) } // every waiting chat in turn, and round again
+  for (const t of ['fin2', 'perm']) { await p.keyboard.press('Meta+j'); await title(t) } // every waiting chat in turn; the finished ones are read now (round five F3), so round again is perm alone
 
   await p.keyboard.press('Meta+k') // not over the search box
   await expect(p.getByRole('dialog', { name: 'Search' })).toBeVisible()
   await p.keyboard.press('Meta+j')
   await expect(p.getByRole('dialog', { name: 'Search' })).toBeVisible()
   await p.keyboard.press('Escape')
-  await title('fin1')
+  await title('perm')
 
-  await p.evaluate((ids) => ids.forEach((i) => window.agentControl.endChat(i)), [perm.id, fin2.id])
+  await p.evaluate((ids) => ids.forEach((i) => window.agentControl.endChat(i)), [fin1.id, fin2.id])
   await expect.poll(async () => (await api.chats(h)).length).toBe(1)
   await sleep(300) // main's list; the page hears of it a moment later
   await p.keyboard.press('Meta+j')
   await expect(p.getByRole('status').filter({ hasText: 'Nothing else needs you' })).toBeVisible()
-  await title('fin1')
+  await title('perm')
   await expect(p.getByText('Nothing else needs you')).toHaveCount(0, { timeout: 5000 })
 })
 
@@ -75,7 +76,7 @@ test('⌘J asks about unsaved edits first', async () => {
   h = await start()
   const p = h.page
   const a = await api.start(h, 'alpha', 'here'), b = await api.start(h, 'Beta', 'there')
-  await put(b.id, ':stop', 'finished')
+  await put(b.id, ':perm', 'permission') // it must still be waiting after it was opened once: a Finished chat is read by then (round five F3)
   await p.keyboard.press('Meta+j')
   await title('there')
   await tab(h, 'Projects')
@@ -117,9 +118,10 @@ test('Send to chat from a file: lines, the chat last opened, keyboard, Esc, a pr
   // a real drag, from line 2 into line 3
   const box = (await p.locator('pre.code').boundingBox())!
   const y = (line: number) => box.y + 15 + 18 * (line - 0.5)
-  await p.mouse.move(box.x + 17, y(2))
+  const pad = await p.locator('pre.code .ln').first().evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft)) // the line-number gutter (round five D2)
+  await p.mouse.move(box.x + pad + 1, y(2))
   await p.mouse.down()
-  await p.mouse.move(box.x + 200, y(3), { steps: 4 })
+  await p.mouse.move(box.x + pad + 200, y(3), { steps: 4 })
   await expect(send()).toHaveCount(0) // not under a moving mouse
   await p.mouse.up()
   await expect(send()).toBeVisible()

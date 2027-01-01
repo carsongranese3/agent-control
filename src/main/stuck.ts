@@ -24,10 +24,10 @@ export function applyFails(fails: Fails, h: Hook) {
 }
 export const repeating = (fails: Fails) => [...fails.values()].some((f) => f.n >= REPEATS)
 
-/** Whether silence means anything: Working, not waiting on listed background work, and a turn or a subagent is going.
- *  A Bash command under 10 minutes old needs no rule: its own PreToolUse hook restarted the clock. */
-export const canGoQuiet = (c: Pick<Chat, 'status' | 'waitingOn' | 'subagents'>, turnOver: boolean) =>
-  c.status === 'working' && !c.waitingOn && (!turnOver || !!c.subagents)
+/** Whether silence means anything: Working, not waiting on listed background work, not compacting (no hook comes until it ends),
+ *  and a turn or a subagent is going. A Bash command under 10 minutes old needs no rule: its own PreToolUse hook restarted the clock. */
+export const canGoQuiet = (c: Pick<Chat, 'status' | 'waitingOn' | 'subagents' | 'compacting'>, turnOver: boolean) =>
+  c.status === 'working' && !c.waitingOn && !c.compacting && (!turnOver || !!c.subagents)
 
 /** When the timer set at `at` fires: silent since `at`, or undefined = it fired far too late, so the Mac slept and the clock starts again.
  *  shortcut: a sleep that ends before the timer is due counts as quiet time, use powerMonitor 'resume' if that gives false alarms. */

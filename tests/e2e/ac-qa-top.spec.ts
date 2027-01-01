@@ -316,6 +316,11 @@ test('a chat in an HQ area: ⌘J, End and Undo, a suggestion and Hand off all st
   await sessions(h).getByRole('button', { name: 'Start chat: Later' }).click()
   await expect(h.page.locator('#chat-h1')).toHaveText('Later')
   expect(await find('Later')).toMatchObject({ root: 'hq', repo: 'writing' })
+  const back = (await find('draft'))!.id // Undo gave it a new id
+  await api.write(h, back, ':work\n') // ⌘J visits only Finished chats not read yet (round five F3): it finishes again off screen
+  await expect.poll(async () => (await find('draft'))?.status).toBe('working')
+  await api.write(h, back, ':stop\n')
+  await expect.poll(async () => (await find('draft'))?.unseen).toBe(true)
   await h.page.keyboard.press('Meta+j')
   await expect(h.page.locator('#chat-h1')).toHaveText('draft')
   const d = (await find('draft'))!
