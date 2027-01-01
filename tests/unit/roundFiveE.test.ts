@@ -102,8 +102,8 @@ describe('E4 run_status', () => {
     const idle = caller(null, () => ({ running: false, url: null }))
     expect(said(await idle.c('c1', 'run_status', {}))).toBe('{"running":false,"url":null}')
     expect(idle.ensured()).toBe(0)
-    const up = caller(null, ((id: string) => { asked.push(id); return { running: true, url: 'http://localhost:5173', command: 'npm run dev' } }) as never)
-    expect(said(await up.c('c9', 'run_status', {}))).toBe('{"running":true,"url":"http://localhost:5173"}')
+    const up = caller(null, ((id: string) => { asked.push(id); return { running: true, url: 'http://localhost:5173/lab?token=SECRET', command: 'npm run dev' } }) as never)
+    expect(said(await up.c('c9', 'run_status', {}))).toBe('{"running":true,"url":"http://localhost:5173/lab?token=…"}') // a sign-in token in the address never reaches the chat
     expect(asked).toEqual(['c9'])
     expect(validateArgs('run_status', { root: 'x' })).toBe('Unknown argument root')
   })

@@ -462,7 +462,7 @@ export function createCaller(d: ToolDeps) {
 
     if (name === 'run_status') {
       const s = d.runState(chatId)
-      return text(JSON.stringify({ running: s.running === true, url: typeof s.url === 'string' ? s.url : null }))
+      return text(JSON.stringify({ running: s.running === true, url: typeof s.url === 'string' ? redactUrl(s.url) : null }))
     }
 
     if (name === 'terminal_read') {
