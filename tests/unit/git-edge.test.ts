@@ -17,25 +17,25 @@ describe('git edge states', () => {
     expect(await ok(d)).toMatchObject({ branch: 'main', commits: [], upstream: null, hasRemote: false, changes: [{ path: 'a', status: 'U' }] })
   })
   it('detached HEAD: null branch, push refused', async () => {
-    const d = repo(); writeFileSync(join(d, 'a'), '1'); await git.commit(d, 'c1')
+    const d = repo(); writeFileSync(join(d, 'a'), '1'); await git.commit(d, 'c1', { all: true })
     sh(d, 'checkout', '-q', '--detach')
     const s = await ok(d)
     expect(s.branch).toBeNull()
     expect(await git.push(d)).toEqual({ ok: false, message: 'Not on a branch.' })
   })
-  it('merge conflict: file listed once as M (unstaged); Commit surfaces git\'s error (KNOWN GAP: add -A is skipped because unmerged paths count as staged)', async () => {
-    const d = repo(); writeFileSync(join(d, 'a'), '1\n'); await git.commit(d, 'base')
-    sh(d, 'checkout', '-q', '-b', 'other'); writeFileSync(join(d, 'a'), 'other\n'); await git.commit(d, 'o')
-    sh(d, 'checkout', '-q', 'main'); writeFileSync(join(d, 'a'), 'main\n'); await git.commit(d, 'm')
+  it('merge conflict: file listed once as ! (unstaged); Commit refuses until it is resolved', async () => {
+    const d = repo(); writeFileSync(join(d, 'a'), '1\n'); await git.commit(d, 'base', { all: true })
+    sh(d, 'checkout', '-q', '-b', 'other'); writeFileSync(join(d, 'a'), 'other\n'); await git.commit(d, 'o', { all: true })
+    sh(d, 'checkout', '-q', 'main'); writeFileSync(join(d, 'a'), 'main\n'); await git.commit(d, 'm', { all: true })
     try { sh(d, 'merge', 'other') } catch { /* conflict expected */ }
     const s = await ok(d)
-    expect(s.changes.filter((c) => c.path === 'a')).toEqual([{ path: 'a', status: 'M', staged: false }])
+    expect(s.changes.filter((c) => c.path === 'a')).toEqual([{ path: 'a', status: '!', staged: false }])
     const r = await git.commit(d, 'merged')
     expect(r.ok).toBe(false)
     expect(r.ok === false && r.message).toMatch(/conflict/i)
   })
   it('staged + modified file appears twice with the same path (UI keys must not use path alone)', async () => {
-    const d = repo(); writeFileSync(join(d, 'a'), '1'); await git.commit(d, 'c1')
+    const d = repo(); writeFileSync(join(d, 'a'), '1'); await git.commit(d, 'c1', { all: true })
     writeFileSync(join(d, 'a'), '2'); sh(d, 'add', 'a'); writeFileSync(join(d, 'a'), '3')
     const s = await ok(d)
     expect(s.changes.filter((c) => c.path === 'a')).toHaveLength(2)

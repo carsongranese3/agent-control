@@ -3,7 +3,7 @@
   --bg: #16171B; --rail: #121317; --sidebar: #18191D; --surface: #1E2026;
   --border: #2C2F37; --text: #E8E6E1; --strong: #F0EEE9; --muted: #A3A3AD; --faint: #8E8E98;
   --needs: #F2B84B; --needs-hi: #FFD27A; --working: #5CC8B8; --term: #101114;
-  --git-mod: #E2C08D; --git-add: #73C991; --done: #73C991; --git-del: #E57373;
+  --git-mod: #E5BA7D; --git-add: #73C991; --done: #73C991; --git-del: #F48771; /* VS Code's Dark 2026 git colours */ --g-ref: #59A4F9; --g-remote: #B180D7; /* the Graph: the branch's lane, its upstream's */
   --ease: cubic-bezier(.2, .8, .2, 1);
   --mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
 }
@@ -295,9 +295,6 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .gchange:hover:not(:disabled) { background: #202228; }
 .gcrow { display: flex; align-items: center; }
 .gcrow .gchange { flex: 1 1 auto; width: auto; min-width: 0; }
-.gdisc { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-right: 6px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); opacity: 0; }
-.gcrow:hover .gdisc, .gdisc:focus-visible { opacity: 1; }
-.gdisc:hover:not(:disabled) { background: #2C2F37; color: var(--strong); }
 .gchange.git-del .gname { text-decoration: line-through; }
 .gname { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
 .gdir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
@@ -316,24 +313,57 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .sreport { margin: 2px 10px 6px 28px; padding: 10px 12px; background: #14151A; border: 1px solid #24262D; border-radius: 6px; }
 .sreport .md { font-size: 13px; line-height: 1.5; }
 .cout { margin: 2px 10px 6px 28px; max-height: 200px; overflow: auto; white-space: pre-wrap; color: var(--muted); background: #14151A; border-color: #24262D; }
-.gcommit { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
-.gcommit .field { min-height: 0; padding: 6px 8px; resize: vertical; font-size: 12px; border-radius: 6px; }
-.gall { margin: 0 10px 6px; align-self: flex-start; }
-.gbtn { background: #2F6FEB; color: #fff; border: 0; width: 100%; }
+/* Source control like VS Code's Source Control view (specs/source-control-vscode.md): 22px rows, a 26px message box and button, 11px graph lanes, 4px corners. Colours stay the app's. */
+.gitpanel { --lane-bg: var(--sidebar); }
+.gitpanel .gsec { min-height: 28px; }
+.gacts { display: none; flex: none; align-items: center; gap: 2px; }
+:is(.gsec, .ghd, .gcrow, .grow):is(:hover, :focus-within) > .gacts { display: flex; }
+.gact { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); }
+.gsec .gact { padding: 0; } /* not the heading toggle's padding */
+.gact:hover:not(:disabled) { background: #5A5D5E50; color: var(--strong); }
+.gact:disabled { opacity: .4; }
+.gcommit { display: flex; flex-direction: column; gap: 9px; padding: 4px 10px 5px; }
+.gcommit .gmsg { field-sizing: content; width: 100%; height: auto; min-height: 26px; max-height: 206px; /* 1 to 10 lines of 20px */ padding: 2px 6px; border-radius: 4px; resize: none; overflow-y: auto; color: inherit; font: inherit; font-size: 13px; line-height: 20px; }
+.gcommit .gmsg::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line, as in VS Code: a wrapped placeholder would make the empty box two lines tall */
+.gcommit .gmsg:focus-visible { outline: 1px solid #2F6FEB; outline-offset: -1px; }
+.gsplit { display: flex; }
+.gbtn { flex: 1 1 auto; min-width: 0; height: 26px; min-height: 0; padding: 0 8px; gap: 4px; border: 0; border-radius: 4px; background: #2F6FEB; color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; }
 .gbtn:hover:not(:disabled) { background: #3C7BFF; }
+.gbtn:disabled { opacity: .4; }
+.gsplit .gbtn:not(:only-child):first-child { border-radius: 4px 0 0 4px; }
+.gbtn.gmore { flex: none; width: 24px; padding: 0; border-left: 1px solid #fff6; border-radius: 0 4px 4px 0; }
 .gerr { margin: 0; color: var(--git-del); font-size: 12px; overflow-wrap: anywhere; }
-.graph { list-style: none; margin: 0; padding: 0 10px 0 14px; position: relative; }
-.gc { display: flex; align-items: center; gap: 6px; min-height: 26px; position: relative; padding-left: 16px; overflow: hidden; white-space: nowrap; }
-.gc::before { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 1px; background: #3A3D46; }
-.gc:first-child::before { top: 50%; } .gc:last-child::before { bottom: 50%; } .gc:only-child::before { display: none; }
-.gdot { position: absolute; left: 0; width: 9px; height: 9px; border-radius: 50%; background: #5B6BB5; box-shadow: 0 0 0 2px var(--sidebar); }
-.gc.head .gdot { background: var(--sidebar); border: 2px solid #5B8DEF; }
-.gc.head .gsubj { font-weight: 600; color: var(--strong); }
-.gc > button { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 26px; padding: 0 4px 0 0; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; white-space: nowrap; }
-.gc > button:hover { background: #202228; }
-.gsubj { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.gpill { flex: none; font: 10px var(--mono); padding: 1px 6px; border-radius: 9px; border: 1px solid #3A3D46; color: var(--muted); }
-.gpill.local { background: #2F6FEB; border-color: #2F6FEB; color: #fff; }
+.ghd { display: flex; align-items: center; height: 22px; padding-right: 10px; }
+.ghd > button { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; height: 22px; padding: 0 0 0 6px; border: 0; background: none; color: inherit; font-size: 13px; text-align: left; white-space: nowrap; }
+.gitpanel .gcount { flex: none; box-sizing: border-box; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; font: 11px/18px var(--mono); text-align: center; }
+.gitpanel .gcrow { height: 22px; padding-right: 10px; border-radius: 4px; }
+.gitpanel .gcrow:hover { background: #202228; --lane-bg: #202228; }
+.gitpanel .gcrow.sel { background: #2C2F37; }
+.gitpanel .gchange { gap: 0; height: 22px; min-height: 0; padding: 0; border-radius: 4px; font-size: 13px; color: inherit; }
+.gitpanel .gchange:hover:not(:disabled) { background: none; }
+.gitpanel .gchange > svg { flex: none; }
+.gitpanel .gname { flex: 0 1 auto; max-width: none; }
+.gname.gone { text-decoration: line-through; }
+.gitpanel .gdir { flex: 1 1 0; margin-left: .5em; color: inherit; font-size: .9em; opacity: .7; }
+.gitpanel .tstat { min-width: 16px; margin-left: 4px; text-align: center; }
+.gfolder .tcaret { margin-right: 2px; }
+.graph, .gfiles { list-style: none; margin: 0; padding: 0; }
+.grow { display: flex; align-items: center; height: 22px; padding-right: 10px; border-radius: 4px; }
+.grow:hover { background: #202228; --lane-bg: #202228; }
+.gcb { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; height: 22px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; }
+.gcb > svg, .gnote > svg { flex: none; }
+.gsubj { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gauth { flex: 1 1 0; min-width: 0; margin-left: .5em; overflow: hidden; text-overflow: ellipsis; font-size: .9em; opacity: .7; }
+.gc.head .gsubj, .gc.head .gauth { font-weight: 600; }
+.gpill { flex: none; display: inline-flex; align-items: center; gap: 2px; max-width: 120px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 10px; color: var(--sidebar); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.gpill > span:not(.sr) { overflow: hidden; text-overflow: ellipsis; }
+.gpill.ref { background: var(--g-ref); } .gpill.remote { background: var(--g-remote); }
+.gnote { display: flex; align-items: center; height: 22px; color: var(--muted); font-size: 12px; }
+.gnote:not(:has(svg)) { padding-left: 22px; }
+.ghover { position: fixed; z-index: 3000; width: 320px; padding: 8px 10px; background: var(--surface); border: 1px solid #3A3D46; border-radius: 6px; box-shadow: 0 8px 24px #0008; font-size: 12px; pointer-events: none; }
+.ghover p { margin: 0 0 6px; overflow-wrap: anywhere; } .ghover p:last-child { margin: 0; display: flex; align-items: center; gap: 6px; }
+.ghwho span { margin-left: 6px; color: var(--muted); }
+.ghover .gpill { margin-left: 0; }
 
 .ctabs { display: flex; gap: 2px; border-bottom: 1px solid #24262D; flex: none; }
 .ctab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 12px; color: var(--muted); font-size: 13px; margin-bottom: -1px; }
@@ -506,7 +536,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .codeline { position: absolute; left: 0; right: 0; background: #F2B84B1F; border-left: 2px solid var(--needs); pointer-events: none; }
 .ask { width: 380px; max-width: calc(100vw - 32px); padding: 18px; color: inherit; background: var(--surface); border: 1px solid #3A3D46; border-radius: 12px; box-shadow: 0 8px 24px #0008; }
 .ask::backdrop { background: #0008; }
-.ask h2 { margin: 0 0 16px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ask h2 { margin: 0 0 16px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; white-space: pre-line; }
 .ctab .dot { margin-left: 6px; vertical-align: 1px; }
 
 /* ⌘K search: sits high, so the list grows downward without the input moving. */

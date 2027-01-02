@@ -21,9 +21,11 @@ import { laneOf, statusLabel } from '../shared/status'
 const api = window.agentControl
 type CentreTab = 'project' | 'chats' | 'terminal' | 'browser'
 const TABS: Array<[CentreTab, string]> = [['project', 'Project'], ['chats', 'Chats'], ['terminal', 'Terminal'], ['browser', 'Browser']]
-const ALL = 'all' // a `report` that is the All changes diff
+const ALL = 'all' // a `report` that is the All changes diff; 'all:s' / 'all:w' = only what is staged / what is not
+const isAll = (r: string | null) => r === ALL || r === ALL + ':s' || r === ALL + ':w'
 const COPY = 'copy:' // a `report` of this form is that copy's diff: both cover the centre and close alike
-const COMMIT = 'commit:' // ... and of this form, that commit's diff (its full hash)
+const COMMIT = 'commit:' // ... and of this form, that commit's diff (its full hash), or one file's: `commit:<hash>:<path>`
+const commitOf = (r: string) => ({ hash: r.slice(COMMIT.length, COMMIT.length + 40), path: r.slice(COMMIT.length + 41) || undefined })
 const NO_CLAUDE = "claude isn't on your PATH. Install Claude Code, then come back to this window."
 
 interface Props {
@@ -247,7 +249,7 @@ export function Workspace(p: Props) {
   const [report, setReport] = useState<string | null>(null)
   const [reportOf, setReportOf] = useState(chat?.id)
   if (reportOf !== chat?.id) { setReportOf(chat?.id); setReport(null) }
-  const shownCommit = report?.startsWith(COMMIT) && git?.state === 'ok' ? git.commits.find((c) => c.hash === report.slice(COMMIT.length)) : undefined
+  const shownCommit = report?.startsWith(COMMIT) && git?.state === 'ok' ? git.commits.find((c) => c.hash === commitOf(report).hash) : undefined
   // Opening the chat that is already here (notification, Sessions row) brings it out from behind another tab or a preview.
   const [opened, setOpened] = useState(p.opened)
   if (opened !== p.opened) { setOpened(p.opened); if (chat) { setTab('chats'); setPreview(null); setReport(null) } }
@@ -311,7 +313,7 @@ export function Workspace(p: Props) {
               : <FileTree key={`${root}/${repo}/${copy ?? ''}`} ref={tree} root={root} repo={repo} copy={copy} selected={treePath} gitStatus={gitStatus} onOpenFile={(f, key) => openFile(inOwn(f), undefined, key)} />}
           </div>
         </div></div>
-        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel key={copy ?? ''} root={root} repo={repo} copy={copy} git={git} refresh={refresh} onOpenDiff={openDiff} onOpenAll={() => guard(() => { setPreview(null); setReport(ALL) })} onOpenCommit={(c) => guard(() => { setPreview(null); setReport(COMMIT + c.hash) })} />}
+        {p.rootInfo && !(root === 'hq' && repo !== 'HQ') /* an area is a folder of HQ's repo */ && <GitPanel key={copy ?? ''} root={root} repo={repo} copy={copy} git={git} refresh={refresh} onOpenDiff={openDiff} onOpenFile={(f) => openFile(inOwn(f))} onOpenAll={(staged) => guard(() => { setPreview(null); setReport(staged === undefined ? ALL : ALL + (staged ? ':s' : ':w')) })} onOpenCommit={(c, path) => guard(() => { setPreview(null); setReport(COMMIT + c.hash + (path ? ':' + path : '')) })} />}
       </div>
 
       <div className="pane centre">
@@ -323,9 +325,9 @@ export function Workspace(p: Props) {
           ))}
         </div>
         {report?.startsWith(COPY) && !preview && <CopyDiff key={report} id={report.slice(COPY.length)} onClose={closeReport} />}
-        {report === ALL && !preview && <AllDiff root={root} repo={repo} copy={copy} git={git} onClose={closeReport} />}
-        {report?.startsWith(COMMIT) && !preview && <CommitDiff key={report} root={root} repo={repo} copy={copy} hash={report.slice(COMMIT.length)} title={`${shownCommit ? `${shownCommit.subject} · ` : ''}${report.slice(COMMIT.length, COMMIT.length + 7)}`} onClose={closeReport} />}
-        {report && report !== ALL && !report.startsWith(COPY) && !report.startsWith(COMMIT) && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
+        {isAll(report) && !preview && <AllDiff root={root} repo={repo} copy={copy} git={git} staged={report === ALL ? undefined : report === ALL + ':s'} onClose={closeReport} />}
+        {report?.startsWith(COMMIT) && !preview && <CommitDiff key={report} root={root} repo={repo} copy={copy} {...commitOf(report)} title={`${commitOf(report).path ?? shownCommit?.subject ?? ''}${commitOf(report).path || shownCommit ? ' · ' : ''}${commitOf(report).hash.slice(0, 7)}`} onClose={closeReport} />}
+        {report && !isAll(report) && !report.startsWith(COPY) && !report.startsWith(COMMIT) && chat && !preview && <SubagentReport chat={chat} a={subs.find((x) => x.id === report)} onClose={closeReport} onOpenFile={showFile}
           onOpenUrl={(u) => { if (/^https?:\/\//i.test(u)) openInBrowser(u) }} />}
         {preview && diffOf && <Diff key={`${diffOf}:${preview}`} root={root} repo={repo} copy={copy} path={preview} staged={diffOf === 'staged'} git={git} back={<BackButton label={p.backLabel} onClick={p.onBack} esc={false} />} onClose={closePreview} onOpenFile={(f) => openFile(inOwn(f))} />}
         <GoToFile root={root} repo={repo} copy={copy} onOpen={(f) => openFile(inOwn(f))} />

@@ -190,13 +190,21 @@ export type FileContent =
   | { state: 'image'; mime: string; data: string }              // base64; png/jpg/jpeg/gif/webp/svg by extension, up to 10 MB (svg: image/svg+xml)
   | { state: 'binary' | 'gone' | 'unreadable' | 'outside' | 'invalid' }
 // docs/api.md §2 Git
-export type GitFileStatus = 'M' | 'A' | 'D' | 'R' | 'U'   // U = untracked
+export type GitFileStatus = 'M' | 'A' | 'D' | 'R' | 'U' | '!'   // U = untracked, ! = merge conflict (never staged)
 export interface GitChange { path: string; status: GitFileStatus; staged: boolean }   // repo-relative, '/' separators; renames give the new path
-export interface GitCommit { hash: string; subject: string; author: string; date: string; refs: string[] }   // date ISO 8601
+export interface GitCommit { hash: string; parents: string[]; subject: string; body?: string; author: string; date: string; refs: string[] }   // date ISO 8601; parents = full hashes, first parent first
 export type GitState =
-  | { state: 'ok'; branch: string | null; upstream: string | null; ahead: number; behind: number; hasRemote: boolean; changes: GitChange[]; commits: GitCommit[] }
+  | { state: 'ok'; branch: string | null; upstream: string | null; ahead: number; behind: number; hasRemote: boolean; changes: GitChange[]; commits: GitCommit[]
+      head: string | null; upstreamHead: string | null; mergeBase: string | null
+      merging: boolean }   // a merge is under way (MERGE_HEAD): Commit concludes it even with nothing staged   // api.md §14: full hashes of HEAD, of the upstream branch, and of the commit both share; null = none
   | { state: 'not-git' | 'gone' | 'invalid' | 'unavailable' }
 export type GitResult = { ok: true } | { ok: false; message: string }
+/** api.md §14. `all`: stage every listed unstaged change first. `amend`: replace the last commit; an empty message then keeps its message. */
+export interface GitCommitOptions { all?: boolean; amend?: boolean }
+/** api.md §14: what one commit changed against its first parent. `files`: hidden ones left out, a rename under its new path. */
+export type GitCommitFiles =
+  | { state: 'ok'; files: { path: string; status: GitFileStatus }[]; added: number; removed: number }
+  | { state: 'gone' | 'invalid' | 'unavailable' }
 export type WriteResult = { ok: true } | { ok: false; message: string; conflict?: true }   // conflict: the file no longer holds `base`; nothing was written
 /** A Files tree operation (api.md §2 Files). `paths`: the repo-relative paths made or moved; with a failure, the ones done before it. */
 export type FileOpResult = { ok: true; paths: string[] } | { ok: false; message: string; paths?: string[] }
@@ -309,13 +317,20 @@ export interface AgentControlApi {
   openEntry(root: string, repo: string, relPath: string, copy?: string): Promise<boolean>   // round five D3: open a document or media file in its default app; false = refused (kind not allowed, hidden, a link out) or it failed
   listFiles(root: string, repo: string, copy?: string): Promise<string[]>                   // round five D1: git's tracked and untracked-not-ignored files, hidden names left out, max 20,000; [] when git can't list
   gitStatus(root: string, repo: string, copy?: string): Promise<GitState>
-  gitCommit(root: string, repo: string, message: string, copy?: string): Promise<GitResult>
+  gitCommit(root: string, repo: string, message: string, copy?: string, opts?: GitCommitOptions): Promise<GitResult>   // api.md §14: commits what is staged; nothing staged and no `all` -> 'There are no staged changes to commit.'
+  gitStage(root: string, repo: string, paths: string[], copy?: string): Promise<GitResult>     // api.md §14: each path must be an unstaged row gitStatus lists now
+  gitUnstage(root: string, repo: string, paths: string[], copy?: string): Promise<GitResult>   // ... a staged row
+  gitIgnore(root: string, repo: string, paths: string[], copy?: string): Promise<GitResult>    // Add to .gitignore: appends the paths (unstaged rows) to <repo>/.gitignore
+  gitSync(root: string, repo: string): Promise<GitResult>                                      // gitPull, then gitPush; in the repo only
+  gitFetch(root: string, repo: string): Promise<GitResult>                                     // git fetch --all; in the repo only
+  gitLog(root: string, repo: string, skip: number, copy?: string): Promise<GitCommit[]>        // the Graph's next 50 commits after the first `skip`; [] when there are none or git fails
+  gitCommitFiles(root: string, repo: string, hash: string, copy?: string): Promise<GitCommitFiles>   // hash as for gitShow
   gitPush(root: string, repo: string): Promise<GitResult>
   gitPull(root: string, repo: string): Promise<GitResult>                                 // round five A2: git pull --ff-only, in the repo only
   gitDiscard(root: string, repo: string, path: string, copy?: string): Promise<GitResult>  // round five A3: path must be one gitStatus lists now; tracked -> restored, untracked or added -> the Trash. The renderer asks first
-  gitShow(root: string, repo: string, hash: string, copy?: string): Promise<GitDiff>      // round five A4: that commit's diff, a '@' file header before each file; hash = 7-40 hex chars of a commit gitStatus lists now
+  gitShow(root: string, repo: string, hash: string, copy?: string, path?: string): Promise<GitDiff>   // round five A4: that commit's diff, a '@' file header before each file; hash = the full hash of a commit HEAD or its upstream reaches; path (api.md §14) = only that file
   gitDiff(root: string, repo: string, path: string, staged: boolean, copy?: string): Promise<GitDiff>   // path must be one gitStatus lists now
-  gitDiffAll(root: string, repo: string, copy?: string): Promise<GitDiff>                 // everything uncommitted, a '@' file header before each file; hidden files left out
+  gitDiffAll(root: string, repo: string, copy?: string, staged?: boolean): Promise<GitDiff>   // everything uncommitted, a '@' file header before each file; hidden files left out; staged (api.md §14): true = only what is staged, false = only what is not
   gitCounts(): Promise<GitCount[]>                                                        // listed projects git could read; never fetches
   startChat(root: string, repo: string, name?: string, prompt?: string, browserId?: string, ownCopy?: boolean): Promise<Result<Chat>>  // browserId: the project Browser this chat takes over (§9)
   endChat(chatId: string): Promise<void>

@@ -1,7 +1,7 @@
 // QA gate for specs/top-ten.md: the features used together, keyboard use and focus.
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -63,7 +63,7 @@ test('⌘J over a diff shows the chat; over unsaved edits it asks, and Cancel ke
   await expect(h.page.locator('#chat-term')).toBeFocused()
 
   await h.page.getByRole('button', { name: 'a.txt, M' }).click()
-  await h.page.getByRole('button', { name: 'Open file' }).click()
+  await h.page.getByRole('button', { name: 'Open file', exact: true }).click()
   await h.page.getByRole('button', { name: /^Edit/ }).click()
   await h.page.getByRole('textbox', { name: 'File contents' }).fill('mine\n')
   await h.page.keyboard.press('Meta+j') // the chat on screen is behind the preview, but it is the only one waiting

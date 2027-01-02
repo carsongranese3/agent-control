@@ -1,6 +1,6 @@
 // Round five A2-A4 (specs/round-five.md): Pull, Discard changes and a commit's diff, against real git repos in the temp folder.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -28,13 +28,13 @@ function bin(d: string) {
 const status = (d: string) => sh(d, 'status', '--porcelain', '-uall')
 
 describe('discard', () => {
-  it('a modified file goes back to its committed state, staged or not, and nothing reaches the Trash', async () => {
+  it('a modified file goes back to its committed state; one staged and edited again goes back to its staged state (api.md §14); nothing reaches the Trash', async () => {
     const d = repo(), b = bin(d)
     put(d, 'a.txt', 'edited\n')
     expect(await git.discard(d, 'a.txt', b.trash)).toEqual({ ok: true })
     put(d, 'b.txt', 'staged\n'); sh(d, 'add', 'b.txt'); put(d, 'b.txt', 'staged and edited\n')
     expect(await git.discard(d, 'b.txt', b.trash)).toEqual({ ok: true })
-    expect([read(d, 'a.txt'), read(d, 'b.txt'), status(d), b.trashed]).toEqual(['one\n', 'b\n', '', []])
+    expect([read(d, 'a.txt'), read(d, 'b.txt'), status(d), b.trashed]).toEqual(['one\n', 'staged\n', 'M  b.txt\n', []])
   })
   it('a deleted file comes back, and a rename is undone under both names', async () => {
     const d = repo(), b = bin(d)
@@ -43,13 +43,17 @@ describe('discard', () => {
     expect(await git.discard(d, 'c.txt', b.trash)).toEqual({ ok: true })
     expect([read(d, 'a.txt'), read(d, 'b.txt'), existsSync(join(d, 'c.txt')), status(d)]).toEqual(['one\n', 'b\n', false, ''])
   })
-  it('an untracked file and a newly added one go to the Trash, not deleted; the added one is unstaged', async () => {
+  it('an untracked file and a newly added one go to the Trash, not deleted; the added one is unstaged; one added and edited again keeps its staged version', async () => {
     const d = repo(), b = bin(d)
-    mkdirSync(join(d, 'sub')); put(d, 'sub/new.txt', 'new\n'); put(d, 'added.txt', 'added\n'); sh(d, 'add', 'added.txt'); put(d, 'added.txt', 'added, edited\n')
+    mkdirSync(join(d, 'sub')); put(d, 'sub/new.txt', 'new\n'); put(d, 'added.txt', 'added\n'); sh(d, 'add', 'added.txt')
+    put(d, 'twice.txt', 'staged\n'); sh(d, 'add', 'twice.txt'); put(d, 'twice.txt', 'staged, edited\n')
+    expect(await git.discard(d, 'twice.txt', b.trash)).toEqual({ ok: true })
+    expect([read(d, 'twice.txt'), status(d)]).toEqual(['staged\n', 'A  added.txt\nA  twice.txt\n?? sub/new.txt\n'])
+    sh(d, 'rm', '-qf', '--cached', 'twice.txt'); rmSync(join(d, 'twice.txt'))
     expect(await git.discard(d, 'sub/new.txt', b.trash)).toEqual({ ok: true })
     expect(await git.discard(d, 'added.txt', b.trash)).toEqual({ ok: true })
     expect([status(d), b.trashed]).toEqual(['', ['sub/new.txt', 'added.txt']])
-    expect([read(b.to, 'sub_new.txt'), read(b.to, 'added.txt')]).toEqual(['new\n', 'added, edited\n'])
+    expect([read(b.to, 'sub_new.txt'), read(b.to, 'added.txt')]).toEqual(['new\n', 'added\n'])
   })
   it('works in a repo with no commit yet, and keeps the file staged when the Trash fails', async () => {
     const d = tmp(), b = bin(d)

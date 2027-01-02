@@ -307,11 +307,12 @@ test('in a copy’s chat the file tree, Source control, the Terminal tab and Run
 
   // Commit commits on the copy's branch; Push is never offered there
   await h.page.locator('#git-msg').fill('in the copy')
-  await h.page.getByRole('button', { name: 'Commit all 1' }).click()
+  await h.page.getByRole('button', { name: 'Commit', exact: true }).click()
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Yes' }).click() // nothing staged: stage everything and commit
   await expect.poll(() => git(c.dir, 'log', '-1', '--format=%s %D').trim()).toBe(`in the copy HEAD -> ${c.copy!.branch}`)
   expect(git(repo, 'log', '-1', '--format=%s').trim()).toBe('brief')
-  await expect(h.page.locator('.gcommit .gbtn')).toHaveText('Commit')
-  await expect(h.page.locator('.gcommit .gbtn')).toBeDisabled()
+  await expect(h.page.locator('.gcommit .gbtn:not(.gmore)')).toHaveText('Commit')
+  await expect(h.page.locator('.gcommit .gbtn:not(.gmore)')).toBeDisabled()
 
   // the Terminal tab opens a shell in the copy, listed apart from the repo's
   await h.page.getByRole('tab', { name: 'Terminal' }).click()

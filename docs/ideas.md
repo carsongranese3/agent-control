@@ -142,6 +142,8 @@ Fine ideas that Claude would leave until one starts to hurt. No order.
 - **Effort and permission-mode defaults** · S · *new* — in Settings beside Claude model. (Claude Code: `--effort`, `--permission-mode`)
 
 ### Reviewing and source control
+- **Discard after `rm --cached` then `add -N`** · S · *bug, found by QA 2027-01-01* — in that hand-made state Discard overwrites the file from the last commit without moving it to the Trash. Fix: also trash when the row is an unstaged `A`.
+- **The "…" git commands** · L — stash, branches, tags, remotes, undo last commit, checkout, cherry-pick: the part of VS Code's Source Control left out on 2027-01-01.
 - **Commit only this chat's files** · M — tick just the files one chat edited. Own copy with Merge already keeps chats apart.
 - **Changed since the gate** · M — "QA GO at 14:02 · 3 files changed since" beside Commit.
 - **Started before the setup changed** · S — an "old setup" mark on a chat started before you edited an agent or `CLAUDE.md`.

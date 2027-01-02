@@ -14,6 +14,7 @@ const KEYS: [string, string, string][] = [
   ['⌘F', 'Find in the file (Enter and ⇧Enter move between matches)', 'In the file preview'],
   ['⌘↑ ⌘↓', 'Jump between prompts', 'In a project terminal'],
   ['⌘Enter', 'Commit', 'In Source control'],
+  ['↑ ↓', 'Move between rows', 'In Source control'],
   ['⌘S', 'Save the file', 'While editing a file'],
   ['⌘↓', 'Open the file or folder', 'In the file tree'],
   ['Enter', 'Rename', 'In the file tree'],

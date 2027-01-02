@@ -45,7 +45,7 @@ test('git: Publish Branch then Push after a new commit (local bare remote); deta
   // detached HEAD
   await p.getByRole('button', { name: 'Open Beta', exact: true }).click()
   await expandPanel(h, 'Source control')
-  await expect(p.getByRole('textbox', { name: 'Commit message' })).toHaveAttribute('placeholder', /detached HEAD/)
+  await expect(p.getByRole('textbox', { name: 'Commit message' })).toHaveAttribute('placeholder', 'Message (⌘Enter to commit)') // detached HEAD: no branch to name
   await expect(p.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled()
   await p.keyboard.press('Escape')
 
@@ -61,11 +61,13 @@ test('git: Publish Branch then Push after a new commit (local bare remote); deta
   const msg = p.getByRole('textbox', { name: 'Commit message' })
   await expect(p.getByRole('button', { name: 'a.txt, M' })).toBeVisible({ timeout: 10000 })
   await msg.fill('c2'); await msg.press('Meta+Enter')
-  const push = p.getByRole('button', { name: 'Push ↑1' })
+  await p.getByRole('dialog').getByRole('button', { name: 'Yes' }).click() // nothing staged: stage everything and commit
+  const push = p.getByRole('button', { name: 'Sync Changes 1↑' })
   await expect(push).toBeEnabled()
   await push.click()
+  await p.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click()
   await expect(p.getByRole('button', { name: 'Working…' })).toHaveCount(0)
-  await expect(p.getByRole('button', { name: /^Push/ })).toHaveCount(0)
+  await expect(p.getByRole('button', { name: /^Sync Changes/ })).toHaveCount(0)
   expect(git(bare, 'log', '--format=%s', 'main').trim().split('\n')).toEqual(['c2', 'c1'])
 })
 
@@ -89,8 +91,9 @@ test('git UI: staged+modified duplicate path and folder colours', async () => {
   await h.page.getByRole('button', { name: 'Open alpha', exact: true }).click()
   await expandPanel(h, 'Files'); await expandPanel(h, 'Source control')
   await expect(h.page.getByRole('button', { name: 'a.txt, M' })).toHaveCount(2)
-  await expect(h.page.getByRole('button', { name: 'a.txt, M, staged', exact: true })).toContainText('staged')
-  await expect(h.page.getByRole('button', { name: 'Commit 1 staged' })).toBeVisible()
+  await expect(h.page.getByRole('group', { name: 'Staged Changes' }).getByRole('button', { name: 'a.txt, M, staged', exact: true })).toBeVisible()
+  await expect(h.page.getByRole('group', { name: 'Changes', exact: true }).getByRole('button', { name: 'a.txt, M', exact: true })).toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Commit', exact: true })).toBeVisible()
   const tree = h.page.getByRole('tree')
   await expect(tree.getByRole('treeitem', { name: 'd', exact: true })).toHaveClass(/git-mod/)
   await expect(tree.getByRole('treeitem', { name: 'only', exact: true })).toHaveClass(/git-add/) // untracked beats deleted

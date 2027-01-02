@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdirSync, realpathSync, renameSync, rmSync, s
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DEVICES, type AppState, type Chat, type ErrorCode, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
+import { DEVICES, type AppState, type Chat, type ErrorCode, type GitCommit, type GitResult, type NewChatSettings, type Result, type Root, type TerminalInfo } from '../shared/types'
 import { canPause, idleChats, laneOf, memText, statusLabel, stuckText } from '../shared/status'
 import { ChatManager, KILL_MS } from './chats'
 import { MEMORY_MS, sampleMemory, type MemRow } from './procs'
@@ -1076,15 +1076,35 @@ function registerIpc() {
   }))
   handle('git:status', { state: 'invalid' }, (root, repo, copy) => fileCall(root, repo, copy, (p) => git.status(p)))
   handle('git:diff', { state: 'invalid' }, (root, repo, rel, staged, copy) => fileCall(root, repo, copy, (p) => git.diff(p, rel, staged)))
-  handle('git:diffAll', { state: 'invalid' }, (root, repo, copy) => fileCall(root, repo, copy, (p) => git.diffAll(p)))
+  handle('git:diffAll', { state: 'invalid' }, (root, repo, copy, staged) => fileCall(root, repo, copy, (p) => git.diffAll(p, staged)))
   handle('git:counts', [], () => git.counts(store.list().flatMap((x) => discoverProjects(x.id, x.path)).flatMap(({ root, name }) => {
     const r = resolveIn(root, name)
     return r.ok ? [{ root, name, path: r.path }] : []
   })))
-  handle('git:commit', { ok: false, message: 'Invalid sender' }, async (root, repo, message, copy) => {
+  const GONE: GitResult = { ok: false, message: 'That project is gone.' }
+  /** A git write in the project folder or in a chat's own copy (api.md §14). */
+  const gitWrite = async (root: unknown, repo: unknown, copy: unknown, fn: (path: string) => Promise<GitResult>): Promise<GitResult> => {
     const r = await resolveAt(root, repo, copy, true)
-    return r.ok ? git.commit(r.path, message) : { ok: false, message: 'That project is gone.' }
+    return r.ok ? fn(r.path) : GONE
+  }
+  handle('git:commit', { ok: false, message: 'Invalid sender' }, (root, repo, message, copy, opts) => gitWrite(root, repo, copy, (p) => {
+    const o = opts as { all?: unknown; amend?: unknown } | undefined
+    if (o !== undefined && (typeof o !== 'object' || o === null)) return Promise.resolve({ ok: false, message: 'Enter a commit message.' })
+    return git.commit(p, message, { all: o?.all === true, amend: o?.amend === true })
+  }))
+  handle('git:stage', { ok: false, message: 'Invalid sender' }, (root, repo, paths, copy) => gitWrite(root, repo, copy, (p) => git.stage(p, paths)))
+  handle('git:unstage', { ok: false, message: 'Invalid sender' }, (root, repo, paths, copy) => gitWrite(root, repo, copy, (p) => git.unstage(p, paths)))
+  handle('git:ignore', { ok: false, message: 'Invalid sender' }, (root, repo, paths, copy) => gitWrite(root, repo, copy, (p) => git.ignore(p, paths)))
+  handle('git:sync', { ok: false, message: 'Invalid sender' }, (root, repo) => { // in the repo only, like Push
+    const r = resolveIn(root, repo)
+    return r.ok ? git.sync(r.path) : GONE
   })
+  handle('git:fetch', { ok: false, message: 'Invalid sender' }, (root, repo) => { // in the repo only
+    const r = resolveIn(root, repo)
+    return r.ok ? git.fetch(r.path) : GONE
+  })
+  handle('git:log', [], (root, repo, skip, copy) => fileOp(root, repo, copy, [] as GitCommit[], (p) => git.log(p, skip)))
+  handle('git:commitFiles', { state: 'invalid' }, (root, repo, hash, copy) => fileCall(root, repo, copy, (p) => git.commitFiles(p, hash)))
   handle('git:push', { ok: false, message: 'Invalid sender' }, (root, repo) => { // never from a copy: Merge is its way out
     const r = resolveIn(root, repo)
     return r.ok ? git.push(r.path) : { ok: false, message: 'That project is gone.' }
@@ -1097,7 +1117,7 @@ function registerIpc() {
     const r = await resolveAt(root, repo, copy, true)
     return r.ok ? git.discard(r.path, rel, (f) => trashEntries(r.path, [f], trash)) : { ok: false, message: 'That project is gone.' }
   })
-  handle('git:show', { state: 'invalid' }, (root, repo, hash, copy) => fileCall(root, repo, copy, (p) => git.show(p, hash)))
+  handle('git:show', { state: 'invalid' }, (root, repo, hash, copy, path) => fileCall(root, repo, copy, (p) => git.show(p, hash, path)))
   handle('chats:start', err('INVALID_ARGUMENT', 'Invalid sender'), (root, repo, name, prompt, browserId, ownCopy) =>
     ownCopy !== undefined && typeof ownCopy !== 'boolean' ? err('INVALID_ARGUMENT', 'Invalid own copy') : startChat(root, repo, name, prompt, browserId, undefined, { copy: ownCopy || undefined }))
   handle('copies:list', [], (root, repo) => copies?.list(root, repo) ?? [])

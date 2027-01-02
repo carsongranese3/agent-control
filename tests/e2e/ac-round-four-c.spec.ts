@@ -25,7 +25,12 @@ test.afterEach(async () => { if (h) await closeApp(h) })
 
 const openAlpha = async () => { await tab(h, 'Projects'); await h.page.getByRole('button', { name: 'Open alpha', exact: true }).click() }
 const all = () => h.page.getByRole('region', { name: 'All changes', exact: true })
-const allBtn = () => h.page.getByRole('button', { name: 'All changes', exact: true })
+/** Open All Changes, in the Changes header's Views and More Actions menu (its buttons show on hover). */
+const openAll = async () => {
+  await h.page.getByRole('heading', { name: /^Changes/ }).hover()
+  await h.page.getByRole('button', { name: 'Views and More Actions...' }).click()
+  await h.page.getByRole('menuitem', { name: 'Open All Changes' }).click()
+}
 const run = () => h.page.locator('.centre').getByRole('button', { name: 'Run alpha' })
 const menu = () => h.page.getByRole('menu', { name: 'Run this repo' })
 const term = () => h.page.getByRole('group', { name: 'Terminal in alpha' })
@@ -46,7 +51,6 @@ test('All changes: staged, unstaged and untracked files in one diff with headers
   await expect.poll(async () => (await h.page.evaluate(() => window.agentControl.getAppState())).status.on).toBe(true)
   await openAlpha()
   await expandPanel(h, 'Source control')
-  await expect(allBtn()).toHaveCount(0) // nothing changed
   expect(await h.page.evaluate(() => window.agentControl.gitDiffAll('default', 'alpha'))).toEqual({ state: 'none' })
 
   writeFileSync(join(a, 'a.txt'), 'two\n'); git(a, 'add', 'a.txt')
@@ -54,7 +58,7 @@ test('All changes: staged, unstaged and untracked files in one diff with headers
   writeFileSync(join(a, 'new.txt'), 'fresh\n')
   writeFileSync(join(a, '.env'), 'KEY=SECRET\n')
   await refocus(h)
-  await allBtn().click()
+  await openAll()
   await expect(all().locator('.dl.hunk').filter({ hasNotText: '@@' })).toHaveText(['a.txt', 'b.txt', 'new.txt'])
   await expect(all().locator('.dl.add .dt')).toHaveText(['two', 'wasp', 'fresh'])
   await expect(all().locator('.dl.del .dt')).toHaveText(['one', 'bee'])
@@ -76,7 +80,7 @@ test('All changes: staged, unstaged and untracked files in one diff with headers
   writeFileSync(join(a, c.copy!.dir, 'only.txt'), 'mine\n')
   await refocus(h)
   await expandPanel(h, 'Source control')
-  await allBtn().click()
+  await openAll()
   await expect(all().locator('.dl.hunk').filter({ hasNotText: '@@' })).toHaveText(['only.txt'])
   await expect(all().locator('.dl.add .dt')).toHaveText(['mine'])
   expect(await h.page.evaluate(() => window.agentControl.gitDiffAll('default', 'alpha', '00000000-0000-4000-8000-000000000000'))).toEqual({ state: 'invalid' })

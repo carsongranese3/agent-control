@@ -52,7 +52,8 @@ export function AskDialog() {
         <h2 id="ask-title">{q.title}</h2>
         <div className="actions">
           <button className="btn ghost" onClick={() => answer(null)}>Cancel</button>
-          {q.actions.map((a) => <button key={a} className="btn ghost solid" onClick={() => answer(a)}>{a}</button>)}
+          {/* three answers (Source control's Never / Always / Yes): only the last, the usual one, is filled, as in VS Code */}
+          {q.actions.map((a, i) => <button key={a} className={q.actions.length > 2 && i < q.actions.length - 1 ? 'btn ghost' : 'btn ghost solid'} onClick={() => answer(a)}>{a}</button>)}
         </div>
       </>}
     </dialog>

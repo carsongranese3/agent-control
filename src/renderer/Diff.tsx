@@ -52,18 +52,19 @@ export function CopyDiff({ id, onClose }: { id: string; onClose(): void }) {
 }
 
 /** Centre view of everything uncommitted (All changes). `git` is the panel's state: each new one refetches. */
-export function AllDiff({ root, repo, copy, git, onClose }: { root: string; repo: string; copy?: string; git: GitState | null; onClose(): void }) {
+export function AllDiff({ root, repo, copy, git, staged, onClose }: { root: string; repo: string; copy?: string; git: GitState | null; staged?: boolean /* only that group (specs/source-control-vscode.md A4) */; onClose(): void }) {
   const [diff, setDiff] = useState<GitDiff | null>(null)
   useEffect(() => {
     let live = true
-    api.gitDiffAll(root, repo, copy).catch(() => ({ state: 'unavailable' as const }))
+    api.gitDiffAll(root, repo, copy, staged).catch(() => ({ state: 'unavailable' as const }))
       .then((d) => { if (live) setDiff((o) => (JSON.stringify(o) === JSON.stringify(d) ? o : d)) })
     return () => { live = false }
-  }, [root, repo, copy, git])
+  }, [root, repo, copy, git, staged])
+  const title = staged === undefined ? 'All changes' : staged ? 'Staged changes' : 'Changes'
   return (
-    <div className="preview" data-preview role="region" aria-label="All changes">
+    <div className="preview" data-preview role="region" aria-label={title}>
       <div className="toprow">
-        <span className="pactions" style={{ alignSelf: 'center' }}>All changes</span>
+        <span className="pactions" style={{ alignSelf: 'center' }}>{title}</span>
         <span className="pactions"><button className="btn ghost" onClick={onClose}>Close <span className="kbd">esc</span></button></span>
       </div>
       {diff?.state === 'none' ? <p className="muted note">No changes.</p> : <Rows diff={diff} />}
@@ -72,13 +73,13 @@ export function AllDiff({ root, repo, copy, git, onClose }: { root: string; repo
 }
 
 /** Centre view of one commit from the Graph (round five A4). */
-export function CommitDiff({ root, repo, copy, hash, title, onClose }: { root: string; repo: string; copy?: string; hash: string; title: string; onClose(): void }) {
+export function CommitDiff({ root, repo, copy, hash, path, title, onClose }: { root: string; repo: string; copy?: string; hash: string; path?: string /* only this file of the commit */; title: string; onClose(): void }) {
   const [diff, setDiff] = useState<GitDiff | null>(null)
   useEffect(() => {
     let live = true
-    api.gitShow(root, repo, hash, copy).catch(() => ({ state: 'unavailable' as const })).then((d) => { if (live) setDiff(d) })
+    api.gitShow(root, repo, hash, copy, path).catch(() => ({ state: 'unavailable' as const })).then((d) => { if (live) setDiff(d) })
     return () => { live = false }
-  }, [root, repo, copy, hash])
+  }, [root, repo, copy, hash, path])
   return (
     <div className="preview" data-preview role="region" aria-label={`Commit ${title}`}>
       <div className="toprow">

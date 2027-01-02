@@ -21,7 +21,7 @@ const NOTE: Record<string, string> = {
   gone: 'This folder is gone.', unreadable: "Can't read this folder", outside: "Can't show this: it points outside the repo.", invalid: "Can't read this folder"
 }
 
-const GIT_CLASS: Record<GitFileStatus, string> = { M: 'git-mod', R: 'git-mod', A: 'git-add', U: 'git-add', D: 'git-del' }
+const GIT_CLASS: Record<GitFileStatus, string> = { M: 'git-mod', R: 'git-mod', A: 'git-add', U: 'git-add', D: 'git-del', '!': 'git-del' }
 export const gitClass = (s: GitFileStatus) => GIT_CLASS[s]
 
 // A folder takes the colour of its changed descendants: modified wins over added/untracked, then deleted.

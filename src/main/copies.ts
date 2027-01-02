@@ -391,7 +391,7 @@ export function createCopies(d: CopyDeps) {
         if (hidden) return no(`${hidden} is a hidden file, so it isn't committed from here. Commit or remove it in the copy first.`)
         if (!message?.trim()) return no(`Message for ${s.changed.length} uncommitted file${s.changed.length === 1 ? '' : 's'}`, 'needs_message')
         if (busy()) return no(busy()!)
-        const c = await git.commit(p.dir, message, true)
+        const c = await git.commit(p.dir, message, { all: true })
         if (!c.ok) return no(c.message)
       }
       // From here on one commit id: what is checked is what is merged, even if the branch moves or a tag has its name.

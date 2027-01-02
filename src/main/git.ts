@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, statSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { GitChange, GitCommit, GitCount, GitDiff, GitDiffLine, GitFileStatus, GitResult, GitState } from '../shared/types'
+import type { GitChange, GitCommit, GitCommitFiles, GitCommitOptions, GitCount, GitDiff, GitDiffLine, GitFileStatus, GitResult, GitState } from '../shared/types'
 import { visible } from './asks'
 import { isHidden } from './repos'
 
@@ -13,7 +13,8 @@ const DIFF = ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textc
 const CUT = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904' // git's empty tree: what a repo's first commit is compared with
 const MAX_FILES = 20_000 // listFiles (api.md §13 D)
-const LOG = ['log', '-n', '50'] // the commits gitStatus lists
+const PAGE = 50 // commits per page of the Graph
+const MAX_PATHS = 5000 // paths one stage / unstage / ignore call takes
 const LETTER: Record<string, GitFileStatus> = { M: 'M', T: 'M', A: 'A', D: 'D', R: 'R', C: 'R' }
 
 /** `git status --porcelain=v1 -z -b` output -> branch info + changes (hidden paths dropped); `from` = a renamed file's old path, by its new one. Pure, for unit tests. */
@@ -41,7 +42,7 @@ export function parseStatus(out: string): { branch: string | null; upstream: str
     if (x === '!' || path.split('/').some(isHidden)) continue
     if (x === '?') { changes.push({ path, status: 'U', staged: false }); continue }
     const conflict = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')
-    if (conflict) { changes.push({ path, status: 'M', staged: false }); continue }
+    if (conflict) { changes.push({ path, status: '!', staged: false }); continue }
     if (LETTER[x]) changes.push({ path, status: LETTER[x], staged: true })
     if (LETTER[y]) changes.push({ path, status: LETTER[y], staged: false })
   }
@@ -97,9 +98,11 @@ export function createGit(d: GitDeps) {
     return '/usr/bin/git'
   }
   const run = (cwd: string, args: string[], timeout = 30_000, maxBuffer = 10 * 1024 * 1024): Promise<Run> => new Promise((resolve) => {
-    const c = execFile(findGit(), ['--no-optional-locks', ...args], { cwd, env: { ...d.env(), GIT_TERMINAL_PROMPT: '0' }, timeout, maxBuffer },
-      (e, stdout, stderr) => resolve({ code: e ? ((e as { code?: number | string }).code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) }))
-    c.stdin?.end()
+    try {
+      const c = execFile(findGit(), ['--no-optional-locks', ...args], { cwd, env: { ...d.env(), GIT_TERMINAL_PROMPT: '0' }, timeout, maxBuffer },
+        (e, stdout, stderr) => resolve({ code: e ? ((e as { code?: number | string }).code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) }))
+      c.stdin?.end()
+    } catch { resolve({ code: 1, stdout: '', stderr: 'Too many files for one git command.' }) } // past the OS argument limit execFile throws at once
   })
   const fail = (r: Run): { ok: false; message: string } => ({ ok: false, message: strip(r.stderr || r.stdout) || `git exited with code ${r.code}` })
 
@@ -115,45 +118,141 @@ export function createGit(d: GitDeps) {
   async function status(path: string): Promise<GitState> {
     const no = await notRepo(path)
     if (no) return { state: no }
-    const [st, rem, log] = await Promise.all([
-      run(path, STATUS),
-      run(path, ['remote']),
-      run(path, [...LOG, '--decorate=short', '--format=%H%x1f%an%x1f%aI%x1f%D%x1f%s%x1e'])
-    ])
+    const rev = async (name: string) => (await run(path, ['rev-parse', '--verify', '-q', name])).stdout.trim() || null
+    const [st, rem, commits, head, upstreamHead, merge] = await Promise.all([run(path, STATUS), run(path, ['remote']), log(path, 0), rev('HEAD'), rev('@{u}'), rev('MERGE_HEAD')])
     if (st.code !== 0) return { state: 'unavailable' }
-    const commits: GitCommit[] = log.code !== 0 ? [] : log.stdout.split('\x1e').map((r) => r.replace(/^\n/, '')).filter(Boolean).map((r) => {
-      const [hash, author, date, refs, subject] = r.split('\x1f')
-      return { hash, author, date, subject: subject ?? '', refs: refs ? refs.split(', ') : [] }
-    })
+    const mergeBase = head && upstreamHead ? (await run(path, ['merge-base', head, upstreamHead])).stdout.trim() || null : null
     const { from: _from, ...parsed } = parseStatus(st.stdout)
-    return { state: 'ok', ...parsed, hasRemote: rem.stdout.trim() !== '', commits }
+    return { state: 'ok', ...parsed, hasRemote: rem.stdout.trim() !== '', commits, head, upstreamHead, mergeBase, merging: !!merge }
   }
 
-  /** `all`: every listed change, not only the staged ones. */
-  async function commit(path: string, message: unknown, all = false): Promise<GitResult> {
-    if (typeof message !== 'string' || !message.trim() || message.length > MAX_MSG || message.includes('\0')) return { ok: false, message: 'Enter a commit message.' }
-    await d.ready
+  /** One page of the Graph (api.md §14): the branch's commits and its upstream's, every commit before its parents (`--topo-order`), after the first `skip`. [] on a repo with no commits. */
+  async function log(path: string, skip: unknown): Promise<GitCommit[]> {
+    if (typeof skip !== 'number' || !Number.isInteger(skip) || skip < 0 || skip > 1_000_000) return []
+    if (await notRepo(path)) return [] // git would answer for a parent folder's repo
+    const up = (await run(path, ['rev-parse', '--verify', '-q', '@{u}'])).code === 0
+    const r = await run(path, ['log', '-n', String(PAGE), `--skip=${skip}`, '--topo-order', '--decorate=short', '--format=%H%x1f%P%x1f%an%x1f%aI%x1f%D%x1f%s%x1f%b%x1e', 'HEAD', ...(up ? ['@{u}'] : []), '--'])
+    if (r.code !== 0) return []
+    return r.stdout.split('\x1e').map((x) => x.replace(/^\n/, '')).filter(Boolean).map((x) => {
+      const [hash, parents, author, date, refs, subject, body] = x.split('\x1f')
+      return { hash, parents: parents ? parents.split(' ') : [], author, date, subject: subject ?? '', ...(body?.trim() ? { body: body.trim().slice(0, 4000) } : {}), refs: refs ? refs.split(', ') : [] }
+    })
+  }
+
+  /** The full hash, when `hash` names a commit that HEAD or its upstream reaches: the ones the Graph can list. */
+  async function reachable(path: string, hash: unknown): Promise<string | null> {
+    if (typeof hash !== 'string' || !/^[0-9a-f]{7,40}$/i.test(hash)) return null
+    const full = (await run(path, ['rev-parse', '--verify', '-q', `${hash}^{commit}`])).stdout.trim()
+    if (!full) return null
+    for (const tip of ['HEAD', '@{u}']) if ((await run(path, ['merge-base', '--is-ancestor', full, tip])).code === 0) return full
+    return null
+  }
+
+  /** The paths of `paths` (stage / unstage / ignore), if every one is a row `git status` lists now on that side. Hidden files are never listed, so never pass. */
+  async function listed(path: string, paths: unknown, staged: boolean): Promise<{ paths: string[]; from: Map<string, string> } | null> {
+    if (!Array.isArray(paths) || paths.length > MAX_PATHS) return null
+    paths = Array.from(paths) // a hole in the array becomes undefined, which `some` and `every` would skip
+    if (!Array.isArray(paths) || !paths.length || paths.length > MAX_PATHS || paths.some((p) => typeof p !== 'string')) return null
+    if (await notRepo(path)) return null
+    const st = await run(path, STATUS)
+    if (st.code !== 0) return null
+    const s = parseStatus(st.stdout)
+    const rows = new Set(s.changes.filter((c) => c.staged === staged).map((c) => c.path))
+    return paths.every((p) => rows.has(p)) ? { paths: [...new Set(paths as string[])], from: s.from } : null
+  }
+  const MANY: GitResult = { ok: false, message: `That is more than ${MAX_PATHS.toLocaleString('en-US')} files at once. Do it a folder at a time (tree view), or in a terminal.` }
+  const many = (paths: unknown) => Array.isArray(paths) && paths.length > MAX_PATHS
+  const STALE: GitResult = { ok: false, message: 'Those changes are no longer listed. Refresh and try again.' }
+
+  /** `git add -A` of exactly these rows. A file replaced by a folder: its name also matches what is in the folder (maybe a hidden file), so that is left out; the folder's own rows, being under an excluded name, go in a second call. null = done. */
+  async function add(path: string, paths: string[]): Promise<Run | null> {
+    const all = new Set(paths)
+    const under = (p: string) => { for (let i = p.indexOf('/'); i > 0 && i < p.length - 1; i = p.indexOf('/', i + 1)) if (all.has(p.slice(0, i))) return true; return false }
+    // shortcut: one add call per set, upgrade to chunking if a change set exceeds the OS arg limit
+    // a folder replaced by a file: the first call has already staged the deletions under it, and git refuses a name it can no longer match
+    const there = (p: string) => { try { lstatSync(join(path, p)); return true } catch { return false } }
+    // a submodule or a repo inside this one is staged as one entry, and an exclude of `p/` would leave it out too
+    const whole = (p: string) => p.endsWith('/') || there(join(p, '.git'))
+    for (const set of [paths.filter((p) => !under(p)), paths.filter((p) => under(p) && there(p))]) {
+      if (!set.length) continue
+      const r = await run(path, ['add', '-A', '--', ...set.flatMap((p) => whole(p) ? [`:(top,literal)${p}`] : [`:(top,literal)${p}`, `:(top,literal,exclude)${p}/`])])
+      if (r.code !== 0) return r
+    }
+    return null
+  }
+
+  /** Stage Changes (api.md §14): `git add -A` of unstaged rows only. */
+  async function stage(path: string, paths: unknown): Promise<GitResult> {
+    if (many(paths)) return MANY
+    const l = await listed(path, paths, false)
+    if (!l) return STALE
+    const r = await add(path, l.paths)
+    return r ? fail(r) : { ok: true }
+  }
+
+  /** Unstage Changes (api.md §14): the index goes back to HEAD for staged rows only; the files on disk are not touched. */
+  async function unstage(path: string, paths: unknown): Promise<GitResult> {
+    if (many(paths)) return MANY
+    const l = await listed(path, paths, true)
+    if (!l) return STALE
+    if ((await run(path, ['rev-parse', '--verify', '-q', 'HEAD'])).code !== 0) { // no commit yet: nothing to go back to
+      const r = await run(path, ['--literal-pathspecs', 'rm', '--cached', '-q', '--', ...l.paths])
+      return r.code === 0 ? { ok: true } : fail(r)
+    }
+    // a staged rename's old name comes back into the index too (a hidden one stays as it is: the commit check then refuses it)
+    const olds = l.paths.map((p) => l.from.get(p)).filter((o): o is string => !!o && !o.split('/').some(isHidden))
+    const r = await run(path, ['--literal-pathspecs', 'restore', '--staged', '--', ...l.paths, ...olds])
+    return r.code === 0 ? { ok: true } : fail(r)
+  }
+
+  /** Add to .gitignore (api.md §14): appends unstaged rows to `<path>/.gitignore`, a plain file or a new one, never through a link. */
+  async function ignore(path: string, paths: unknown): Promise<GitResult> {
+    if (many(paths)) return MANY
+    const l = await listed(path, paths, false)
+    if (!l) return STALE
+    if (l.paths.some((p) => /[\n\r]/.test(p))) return { ok: false, message: "Can't ignore a name with a line break in it." }
+    // a leading / and the pattern's special characters written out, so each line names that one path and no same-named file deeper down
+    const lines = l.paths.map((p) => '/' + p.replace(/[\\[*?]/g, '\\$&').replace(/ $/, '\\ '))
+    let fd: number
+    try { fd = openSync(join(path, '.gitignore'), constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o644) } catch { return { ok: false, message: "Can't write .gitignore here." } }
+    try {
+      const s = fstatSync(fd)
+      if (!s.isFile()) return { ok: false, message: ".gitignore isn't a plain file." }
+      const last = Buffer.alloc(1)
+      const open = s.size > 0 && readSync(fd, last, 0, 1, s.size - 1) === 1 && last[0] !== 10 // the last line has no line break yet
+      writeSync(fd, `${open ? '\n' : ''}${lines.join('\n')}\n`)
+      return { ok: true }
+    } catch { return { ok: false, message: "Can't write .gitignore here." } } finally { closeSync(fd) }
+  }
+
+  /** Commits what is staged (api.md §14). `all`: every listed unstaged change is staged first. `amend`: the last commit is replaced, keeping its message when `message` is empty. */
+  async function commit(path: string, message: unknown, opts: GitCommitOptions = {}): Promise<GitResult> {
+    const amend = opts.amend === true
+    if (typeof message !== 'string' || (!message.trim() && !amend) || message.length > MAX_MSG || message.includes('\0')) return { ok: false, message: 'Enter a commit message.' }
+    if (await notRepo(path)) return { ok: false, message: 'Not a git repository.' } // git would commit in, or amend, a parent folder's repo
     if ((await run(path, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout) return { ok: false, message: 'Resolve the merge conflicts first.' }
-    const staged = async () => (await run(path, ['diff', '--cached', '--name-only', '-z'])).stdout.split('\0').filter(Boolean)
+    // --no-renames: a hidden file renamed to a plain name is listed under both names
+    const staged = async () => (await run(path, ['diff', '--cached', '--name-only', '--no-renames', '-z'])).stdout.split('\0').filter(Boolean)
     let names = await staged()
-    if (all || !names.length) {
+    if (opts.all === true) {
       // stage only what the panel shows (hidden paths are dropped by parseStatus)
-      // shortcut: one add call, upgrade to chunking if a change set exceeds the OS arg limit
       const st = await run(path, STATUS)
       const paths = [...new Set(parseStatus(st.stdout).changes.filter((c) => !c.staged).map((c) => c.path))]
-      if (!paths.length && !names.length) return { ok: false, message: 'Nothing to commit.' }
-      const a = paths.length ? await run(path, ['--literal-pathspecs', 'add', '-A', '--', ...paths]) : null
-      if (a && a.code !== 0) return fail(a)
+      const a = paths.length ? await add(path, paths) : null
+      if (a) return fail(a)
       names = await staged()
-      if (!names.length) return { ok: false, message: 'Nothing to commit.' }
+      if (!names.length && !amend) return { ok: false, message: 'Nothing to commit.' }
     }
+    // a merge under way whose result equals our side has nothing staged, and still needs its commit
+    const merging = (await run(path, ['rev-parse', '--verify', '-q', 'MERGE_HEAD'])).code === 0
+    if (!names.length && !amend && !merging) return { ok: false, message: 'There are no staged changes to commit.' }
     if (names.some((n) => n.split('/').some(isHidden))) return { ok: false, message: 'A hidden file (like .env) is staged. Unstage it in a terminal first.' }
-    const r = await run(path, ['commit', '-m', message], 60_000)
+    const r = await run(path, ['commit', ...(amend ? ['--amend'] : []), ...(message.trim() ? ['-m', message] : ['--no-edit'])], 60_000)
     return r.code === 0 ? { ok: true } : fail(r)
   }
 
   async function push(path: string): Promise<GitResult> {
-    await d.ready
+    if (await notRepo(path)) return { ok: false, message: 'Not a git repository.' } // git would act on a parent folder's repo
     const br = await run(path, ['symbolic-ref', '--short', '-q', 'HEAD'])
     const branch = br.stdout.trim()
     if (!branch) return { ok: false, message: 'Not on a branch.' }
@@ -180,15 +279,21 @@ export function createGit(d: GitDeps) {
   }
 
   /** Everything in the working tree at `path` that commit `from` lacks: commits, uncommitted and untracked. With `to`: only what commit `to` changed since `from`. Hidden files are left out. */
-  async function diffFrom(path: string, from: string, to?: string): Promise<GitDiff> {
+  function diffFrom(path: string, from: string, to?: string, only?: string): Promise<GitDiff> {
+    return diffRevs(path, to ? [from, to] : [from], !to, only)
+  }
+
+  /** `git diff <revs>` as one diff, hidden files left out. `untracked`: untracked files follow, as all added. `only`: just that file. */
+  async function diffRevs(path: string, revs: string[], untracked: boolean, only?: string): Promise<GitDiff> {
     const secret = (f: string) => f !== '' && f.split('/').some(isHidden)
-    const revs = to ? [from, to] : [from]
     const [names, fresh] = await Promise.all([
       run(path, ['diff', '--name-only', '--no-renames', '--no-relative', '-z', ...revs, '--']),
-      to ? { code: 0, stdout: '' } : run(path, ['ls-files', '--others', '--exclude-standard', '-z'])
+      untracked ? run(path, ['ls-files', '--others', '--exclude-standard', '-z']) : { code: 0, stdout: '' }
     ])
     if (names.code !== 0 || fresh.code !== 0) return { state: 'unavailable' }
-    const r = await run(path, [...DIFF, '-M', ...revs, '--', '.', ...names.stdout.split('\0').filter(secret).map((f) => `:(top,literal,exclude)${f}`)], 30_000, MAX_DIFF)
+    // `only` also matches what is inside a folder of that name, maybe a hidden file: a file's diff never shows a folder's contents
+    const specs = only ? [`:(top,literal)${only}`, `:(top,literal,exclude)${only.replace(/\/+$/, '')}/`] : ['.', ...names.stdout.split('\0').filter(secret).map((f) => `:(top,literal,exclude)${f}`)]
+    const r = await run(path, [...DIFF, '-M', ...revs, '--', ...specs], 30_000, MAX_DIFF)
     let truncated = r.code === CUT
     if (!truncated && r.code !== 0) return { state: 'unavailable' }
     const lines = parseDiff(r.stdout)
@@ -204,10 +309,14 @@ export function createGit(d: GitDeps) {
   }
 
   /** All changes (api.md §11): everything uncommitted, staged or not, and untracked files, as one diff. */
-  async function diffAll(path: string): Promise<GitDiff> {
+  async function diffAll(path: string, staged?: unknown): Promise<GitDiff> {
+    if (staged !== undefined && typeof staged !== 'boolean') return { state: 'invalid' }
     if (await notRepo(path)) return { state: 'unavailable' }
     const head = await run(path, ['rev-parse', '--verify', '-q', 'HEAD'])
-    return diffFrom(path, head.code === 0 ? 'HEAD' : EMPTY_TREE) // no commit yet
+    const base = head.code === 0 ? 'HEAD' : EMPTY_TREE // no commit yet
+    if (staged === true) return diffRevs(path, ['--cached', base], false) // Open Staged Changes (api.md §14)
+    if (staged === false) return diffRevs(path, [], true) // Open Changes: the working tree against the index, and untracked files
+    return diffFrom(path, base)
   }
 
   /** One row of the Changes list as a unified diff (api.md §10). Only a path `git status` lists now. */
@@ -237,12 +346,26 @@ export function createGit(d: GitDeps) {
   /** Pull (round five A2): fast-forward only, so never a merge commit and never a rebase. Failure: git's last stderr line.
    *  A fetch, then a merge, not `git pull`: only `merge` takes --no-overwrite-ignore, which stops a remote that starts tracking a file you ignore (.env) from replacing yours. */
   async function pull(path: string): Promise<GitResult> {
+    if (await notRepo(path)) return { ok: false, message: 'Not a git repository.' } // git would act on a parent folder's repo
     await d.ready
     const last = (r: Run): GitResult => ({ ok: false, message: strip(r.stderr).split('\n').filter(Boolean).pop() || fail(r).message })
     const f = await run(path, ['fetch'], 120_000)
     if (f.code !== 0) return last(f)
     const r = await run(path, ['merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '@{u}'], 120_000)
     return r.code === 0 ? { ok: true } : last(r)
+  }
+
+  /** Sync Changes (api.md §14): Pull, then Push. Nothing is pushed when the pull fails. */
+  async function sync(path: string): Promise<GitResult> {
+    const p = await pull(path)
+    return p.ok ? push(path) : p
+  }
+
+  /** Fetch From All Remotes (api.md §14): nothing in the working tree changes. */
+  async function fetch(path: string): Promise<GitResult> {
+    if (await notRepo(path)) return { ok: false, message: 'Not a git repository.' } // git would act on a parent folder's repo
+    const r = await run(path, ['fetch', '--all'], 120_000)
+    return r.code === 0 ? { ok: true } : { ok: false, message: strip(r.stderr).split('\n').filter(Boolean).pop() || fail(r).message }
   }
 
   /** True when a folder on the way to `rel` is a link: git and the Trash would then act outside the repo. */
@@ -277,6 +400,13 @@ export function createGit(d: GitDeps) {
     if (onDisk === 'dir' || blocked(rel) || (old && blocked(old))) return no("A folder or file is in its place. Discard it in a terminal.")
     // a rename's old name comes back: never over something that has taken that name since
     if (old && old.toLowerCase() !== rel.toLowerCase() && kind(old)) return no('Another file has taken its old name. Move that first.')
+    // Staged and changed again: only the unstaged edit goes; the staged version comes back from the index and stays staged (VS Code's Discard).
+    // Only when the index really holds a staged version: not after `rm --cached` (the disk copy is the only one; its rows are a staged D and an untracked U). An `add -N` entry has no staged row.
+    const entry = (await run(path, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', rel])).stdout
+    if (rows.some((c) => c.staged) && rows.some((c) => !c.staged && (c.status === 'M' || c.status === 'D')) && /^\d+ [0-9a-f]+ 0\t/.test(entry)) {
+      const r = await run(path, ['--literal-pathspecs', 'restore', '--worktree', '--no-recurse-submodules', '--', rel])
+      return r.code === 0 ? { ok: true } : fail(r)
+    }
     // a file or a submodule in HEAD, not a folder: a file standing where a HEAD folder was has no committed version
     const inHead = async (p: string) => /^\d+ (blob|commit) /.test((await run(path, ['--literal-pathspecs', 'ls-tree', 'HEAD', '--', p])).stdout)
     // HEAD doesn't have it (untracked, added, add -N, a copy, a rename's new name): the file on disk is the only one, so it goes to the Trash, never deleted.
@@ -296,15 +426,37 @@ export function createGit(d: GitDeps) {
     return r.code === 0 ? { ok: true } : fail(r)
   }
 
-  /** One commit's diff (round five A4): only a commit `status` lists now. A merge is shown against its first parent. */
-  async function show(path: string, hash: unknown): Promise<GitDiff> {
-    if (typeof hash !== 'string' || !/^[0-9a-f]{7,40}$/i.test(hash)) return { state: 'invalid' }
+  /** What a commit is compared with: its first parent, or the empty tree for a first commit. */
+  const parentOf = async (path: string, full: string) => (await run(path, ['rev-parse', '--verify', '-q', `${full}^`])).stdout.trim() || EMPTY_TREE
+
+  /** One commit's diff (round five A4): only a commit the Graph can list (`reachable`). A merge is shown against its first parent. `only` (api.md §14): just that file. */
+  async function show(path: string, hash: unknown, only?: unknown): Promise<GitDiff> {
+    if (only !== undefined && (typeof only !== 'string' || !only || only.length > 4096 || only.includes('\0') || only.split('/').some(isHidden))) return { state: 'invalid' }
     if (await notRepo(path)) return { state: 'unavailable' }
-    const log = await run(path, [...LOG, '--format=%H'])
-    const hits = log.code !== 0 ? [] : log.stdout.split('\n').filter((h) => h && h.startsWith(hash.toLowerCase()))
-    if (hits.length !== 1) return { state: 'invalid' }
-    const parent = await run(path, ['rev-parse', '--verify', '-q', `${hits[0]}^`])
-    return diffFrom(path, parent.code === 0 ? parent.stdout.trim() : EMPTY_TREE, hits[0])
+    const full = await reachable(path, hash)
+    if (!full) return { state: 'invalid' }
+    return diffFrom(path, await parentOf(path, full), full, only)
+  }
+
+  /** The files one commit changed (api.md §14), with its added and removed line counts. Hidden files are left out of both. */
+  async function commitFiles(path: string, hash: unknown): Promise<GitCommitFiles> {
+    if (await notRepo(path)) return { state: 'unavailable' }
+    const full = await reachable(path, hash)
+    if (!full) return { state: 'invalid' }
+    const from = await parentOf(path, full)
+    const names = await run(path, ['diff', '--name-status', '-M', '--no-relative', '-z', from, full, '--'])
+    if (names.code !== 0) return { state: 'unavailable' }
+    const files: { path: string; status: GitFileStatus }[] = [], secret: string[] = []
+    const t = names.stdout.split('\0')
+    for (let i = 0; i + 1 < t.length; i += 2) {
+      const paired = t[i][0] === 'R' || t[i][0] === 'C' // then two names follow: old, new
+      const old = paired ? t[++i] : null, name = t[i + 1]
+      for (const n of [old, name]) if (n && n.split('/').some(isHidden)) secret.push(n)
+      if (name && !name.split('/').some(isHidden)) files.push({ path: name, status: LETTER[t[paired ? i - 1 : i][0]] ?? 'M' })
+    }
+    const stat = await run(path, ['diff', '--shortstat', '--no-relative', from, full, '--', '.', ...secret.map((f) => `:(top,literal,exclude)${f}`)])
+    const n = (re: RegExp) => Number(re.exec(stat.stdout)?.[1] ?? 0)
+    return { state: 'ok', files, added: n(/(\d+) insertion/), removed: n(/(\d+) deletion/) }
   }
 
   let counting: Promise<GitCount[]> | null = null
@@ -342,5 +494,5 @@ export function createGit(d: GitDeps) {
     return [...out]
   }
 
-  return { status, commit, push, pull, discard, show, diff, diffAll, counts, run, fail, notRepo, diffFrom, listFiles }
+  return { status, commit, push, pull, sync, fetch, stage, unstage, ignore, log, commitFiles, discard, show, diff, diffAll, counts, run, fail, notRepo, diffFrom, listFiles }
 }
