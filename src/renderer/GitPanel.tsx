@@ -513,7 +513,7 @@ export function GitPanel({ root, repo, copy, git, refresh, onOpenDiff, onOpenFil
             </>
           )}
           <h3 className="gsec"><button aria-expanded={graphOpen} onClick={() => setGraphOpen(!graphOpen)}><Chevron open={graphOpen} />Graph</button>
-            {graphOpen && <span className="gacts">
+            {graphOpen && <span className="gacts on">
               <Act icon="target" title="Go to Current History Item" disabled={!git.head} onClick={() => { const el = git.head && document.getElementById(commitId(git.head)); if (el) { el.scrollIntoView({ block: 'center' }); el.focus() } }} />
               {!copy && <>
                 <Act icon="fetch" title="Fetch From All Remotes" disabled={busy || !git.hasRemote} onClick={() => void act(() => api.gitFetch(root, repo))} />

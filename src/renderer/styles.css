@@ -318,6 +318,7 @@ main.wide { padding: 0; gap: 0; overflow: hidden; }
 .gitpanel .gsec { min-height: 28px; }
 .gacts { display: none; flex: none; align-items: center; gap: 2px; }
 :is(.gsec, .ghd, .gcrow, .grow):is(:hover, :focus-within) > .gacts { display: flex; }
+.gacts.on { display: flex; } /* the Graph header: always shown, at the user's request */
 .gact { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); }
 .gsec .gact { padding: 0; } /* not the heading toggle's padding */
 .gact:hover:not(:disabled) { background: #5A5D5E50; color: var(--strong); }
