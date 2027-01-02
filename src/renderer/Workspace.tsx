@@ -211,7 +211,7 @@ export function Workspace(p: Props) {
     setCopyNote(ok ? 'Copied' : 'Nothing to copy')
     setTimeout(() => setCopyNote(''), 1500)
   }
-  const [filesOpen, setFilesOpen] = useState(false)
+  const [filesOpen, setFilesOpen] = useState(true) // open each time a project opens (Workspace is keyed by project)
   const tree = useRef<TreeHandle>(null)
   const { git, refresh } = useGit(root, repo, copy)
   const gitStatus = useMemo(() => git?.state === 'ok' ? Object.fromEntries(git.changes.map((c) => [c.path, c.status])) : {}, [git])

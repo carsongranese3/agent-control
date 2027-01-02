@@ -36,8 +36,8 @@ test('editor: caret, highlight, image, git panel, commit, browser tab', async ()
   await h.page.keyboard.press('Escape')
 
   await h.page.getByRole('button', { name: 'Open alpha', exact: true }).click()
-  // Files and Source control start collapsed, as independent sections
-  await expect(h.page.getByRole('button', { name: 'Files', exact: true })).toHaveAttribute('aria-expanded', 'false')
+  // Files starts open, Source control collapsed, as independent sections
+  await expect(h.page.getByRole('button', { name: 'Files', exact: true })).toHaveAttribute('aria-expanded', 'true')
   await expect(h.page.getByRole('button', { name: 'Source control', exact: true })).toHaveAttribute('aria-expanded', 'false')
   await expandPanel(h, 'Files'); await expandPanel(h, 'Source control')
   const tree = h.page.getByRole('tree')

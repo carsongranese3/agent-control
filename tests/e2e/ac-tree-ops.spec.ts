@@ -249,6 +249,7 @@ test('probe: the menu never drops focus to body', async () => {
 test('probe: right-click on the empty pane under the rows opens the folder menu', async () => {
   await open()
   const p = h.page
+  await p.waitForTimeout(400) // Files starts open, so nothing else waits out the project view's opening transition: until it ends the pointer hits <html>
   const pane = (await p.locator('.files').boundingBox())!
   const at = { x: pane.x + 60, y: pane.y + pane.height - 120 }
   console.log('element under the pointer:', await p.evaluate(({ x, y }) => { const e = document.elementFromPoint(x, y)!; return `${e.tagName}.${e.className}` }, at))

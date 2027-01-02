@@ -254,6 +254,7 @@ test('left pane stacks Source control directly under Files', async () => {
   const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(4)
   const bottom = async () => { const r = await box('.pane.files'); return r.y + r.height }
 
+  await setPanel('Files', false) // Files starts open
   await page_settle()
   await shot('both-closed')
   const fh0 = await box('.filesbody .ghead'); let s = await sc()
@@ -385,7 +386,7 @@ test('preview: pencil edits the raw file, saves to disk, Preview shows the draft
   await p.getByRole('button', { name: 'Open alpha', exact: true }).click()
   await expandPanel(h, 'Files')
   await p.getByRole('tree').getByRole('treeitem', { name: 'n.md' }).click()
-  await expect(p.getByRole('heading', { name: 'Old' })).toBeVisible()
+  await expect(p.getByRole('heading', { name: 'Old', exact: true })).toBeVisible() // exact: the Files heading holds "New folder"
   await p.getByRole('button', { name: 'Edit file' }).click()
   const box = p.getByRole('textbox', { name: 'File contents' })
   await expect(box).toHaveValue('# Old\n')

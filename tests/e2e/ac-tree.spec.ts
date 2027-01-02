@@ -215,6 +215,7 @@ test('reveal waits for a shut Files pane, then centres the open file; Refresh th
   h = await launchWith({ setup: (f) => { const a = fill(f); writeFileSync(join(a, 'README.md'), '[go](f59.txt)\n') } })
   await tab(h, 'Projects')
   await h.page.getByRole('button', { name: 'Open alpha', exact: true }).click()
+  await h.page.getByRole('button', { name: 'Files', exact: true }).click() // shut it: Files starts open
   await h.page.getByRole('link', { name: 'go', exact: true }).click()
   await expandPanel(h, 'Files')
   await expect.poll(() => inView('f59.txt')).toBe(true)

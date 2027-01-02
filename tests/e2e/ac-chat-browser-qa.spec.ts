@@ -277,7 +277,6 @@ test('Show browsers waits for unsaved edits before switching to the other chat o
   await api.start(h, 'alpha', 'b')
   await tab(h, 'Chats')
   await card(h, 'b').getByRole('button', { name: 'Open b' }).click()
-  await h.page.getByRole('button', { name: 'Files', exact: true }).click()
   await h.page.getByText('a.txt').click()
   await h.page.getByRole('button', { name: /Edit/ }).click()
   await h.page.getByRole('textbox', { name: 'File contents' }).fill('unsaved text')
